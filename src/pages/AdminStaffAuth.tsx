@@ -223,13 +223,13 @@ export default function AdminStaffAuth() {
                   Operations Hub
                 </span>
               </h1>
-              <p className="text-lg text-white/40 max-w-md leading-relaxed">
+              <p className="text-lg text-white/60 max-w-md leading-relaxed">
                 Secure access for administrators and staff. Manage users, audit logs, system health, schedules, and facility operations.
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-6 text-sm text-white/25">
+          <div className="flex items-center gap-6 text-sm text-white/60">
             <span>Role-Based Access</span>
             <span className="h-1 w-1 rounded-full bg-white/20" />
             <span>Audit Logged</span>
@@ -248,7 +248,7 @@ export default function AdminStaffAuth() {
           {/* Back to main site */}
           <button
             onClick={() => navigate("/")}
-            className="flex items-center gap-2 text-sm text-white/40 hover:text-white/70 transition-colors mb-8 group"
+            className="flex items-center gap-2 text-sm text-white/60 hover:text-white/70 transition-colors mb-8 group"
           >
             <ArrowLeft className="h-4 w-4 group-hover:-translate-x-1 transition-transform" />
             Back to MediConnect
@@ -269,7 +269,7 @@ export default function AdminStaffAuth() {
                       onClick={() => setSelectedRegion(r)}
                       className={`px-4 py-1.5 rounded-md text-xs font-medium transition-all ${
                         selectedRegion === r
-                          ? 'bg-rose-500 text-white shadow-sm'
+                          ? 'bg-rose-600 text-white shadow-sm'
                           : 'text-white/50 hover:text-white/70'
                       }`}
                     >
@@ -286,7 +286,7 @@ export default function AdminStaffAuth() {
                     <ShieldCheck className="h-7 w-7 text-white" />
                   </div>
                   <h2 className="font-display text-2xl font-bold text-white mb-1.5">Operations Portal</h2>
-                  <p className="text-sm text-white/40">Sign in with your admin or staff credentials</p>
+                  <p className="text-sm text-white/60">Sign in with your admin or staff credentials</p>
                 </div>
 
                 <div className="px-8 pb-8">
@@ -297,7 +297,7 @@ export default function AdminStaffAuth() {
                       className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition-all ${
                         portalType === "admin"
                           ? 'bg-white/10 text-white shadow-sm'
-                          : 'text-white/40 hover:text-white/60'
+                          : 'text-white/60 hover:text-white/80'
                       }`}
                     >
                       <Building className="h-4 w-4" /> Admin
@@ -307,7 +307,7 @@ export default function AdminStaffAuth() {
                       className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition-all ${
                         portalType === "staff"
                           ? 'bg-white/10 text-white shadow-sm'
-                          : 'text-white/40 hover:text-white/60'
+                          : 'text-white/60 hover:text-white/80'
                       }`}
                     >
                       <Users className="h-4 w-4" /> Staff
@@ -316,9 +316,11 @@ export default function AdminStaffAuth() {
 
                   <form onSubmit={handleLogin} className="space-y-4">
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-white/60">Email Address</label>
+                      <label htmlFor="admin-email" className="text-sm font-medium text-white/60">Email Address</label>
                       <input
+                        id="admin-email"
                         type="email"
+                        autoComplete="username"
                         placeholder="admin@mediconnect.com"
                         value={email}
                         onChange={e => setEmail(e.target.value)}
@@ -327,9 +329,11 @@ export default function AdminStaffAuth() {
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-white/60">Password</label>
+                      <label htmlFor="admin-password" className="text-sm font-medium text-white/60">Password</label>
                       <input
+                        id="admin-password"
                         type="password"
+                        autoComplete="current-password"
                         value={password}
                         onChange={e => setPassword(e.target.value)}
                         required
@@ -355,7 +359,7 @@ export default function AdminStaffAuth() {
                   </form>
 
                   <div className="mt-6 pt-5 border-t border-white/5 text-center">
-                    <p className="text-xs text-white/25">
+                    <p className="text-xs text-white/60">
                       Patient or Doctor? <button onClick={() => navigate("/auth")} className="text-rose-400/70 hover:text-rose-400 transition-colors font-medium">Use the main portal</button>
                     </p>
                   </div>
@@ -364,8 +368,8 @@ export default function AdminStaffAuth() {
 
               {/* Security notice */}
               <div className="flex items-start gap-3 rounded-xl border border-white/5 bg-white/[0.02] p-4">
-                <Lock className="h-4 w-4 text-white/25 mt-0.5 flex-shrink-0" />
-                <p className="text-xs text-white/30 leading-relaxed">
+                <Lock className="h-4 w-4 text-white/60 mt-0.5 flex-shrink-0" />
+                <p className="text-xs text-white/60 leading-relaxed">
                   All login attempts are recorded in the audit log. Unauthorized access attempts will trigger a security alert via SNS.
                 </p>
               </div>
@@ -380,12 +384,15 @@ export default function AdminStaffAuth() {
                     <KeyRound className="h-7 w-7 text-white" />
                   </div>
                   <h2 className="font-display text-2xl font-bold text-white mb-1.5">MFA Verification</h2>
-                  <p className="text-sm text-white/40">Enter the code from your authenticator app</p>
+                  <p className="text-sm text-white/60">Enter the code from your authenticator app</p>
                 </div>
 
                 <div className="space-y-4">
                   <input
                     type="text"
+                    aria-label="Six-digit authenticator code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     placeholder="000000"
                     value={otpValue}
                     onChange={e => setOtpValue(e.target.value.replace(/\D/g, '').slice(0, 6))}

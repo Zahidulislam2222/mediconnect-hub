@@ -84,10 +84,11 @@ export function ChatWidget() {
         return (
             <Button
                 onClick={handleOpen}
+                aria-label="Open the MediConnect AI assistant"
                 className="fixed bottom-6 right-6 h-14 w-14 rounded-full shadow-elevated bg-accent text-accent-foreground z-50 hover:scale-105 transition-transform"
                 size="icon"
             >
-                <MessageCircle className="h-6 w-6" />
+                <MessageCircle className="h-6 w-6" aria-hidden="true" />
             </Button>
         );
     }

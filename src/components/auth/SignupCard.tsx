@@ -65,8 +65,8 @@ export const SignupCard: React.FC<SignupCardProps> = ({
         </div>
         <Tabs value={selectedRegion} onValueChange={(v) => setSelectedRegion(v as Region)} className="w-[130px]">
           <TabsList className="grid w-full grid-cols-2 h-8 rounded-lg bg-background">
-            <TabsTrigger value="US" className="text-xs rounded-md data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">US</TabsTrigger>
-            <TabsTrigger value="EU" className="text-xs rounded-md data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">EU</TabsTrigger>
+            <TabsTrigger value="US" aria-controls={undefined} className="text-xs rounded-md data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">US</TabsTrigger>
+            <TabsTrigger value="EU" aria-controls={undefined} className="text-xs rounded-md data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">EU</TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -81,10 +81,10 @@ export const SignupCard: React.FC<SignupCardProps> = ({
         <CardContent className="px-7 pb-8">
           <Tabs value={userType} onValueChange={(v) => setUserType(v as any)} className="mb-6">
             <TabsList className="grid w-full grid-cols-2 rounded-xl h-11 bg-secondary/70">
-              <TabsTrigger value="patient" className="gap-2 rounded-lg text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm">
+              <TabsTrigger value="patient" aria-controls={undefined} className="gap-2 rounded-lg text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm">
                 <User className="h-4 w-4" /> Patient
               </TabsTrigger>
-              <TabsTrigger value="provider" className="gap-2 rounded-lg text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm">
+              <TabsTrigger value="provider" aria-controls={undefined} className="gap-2 rounded-lg text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm">
                 <Building2 className="h-4 w-4" /> Doctor
               </TabsTrigger>
             </TabsList>
