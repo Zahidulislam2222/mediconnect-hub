@@ -1,8 +1,8 @@
 // Regressions for the 2026-12-04 axe-core WCAG 2.2 AA scan of the public pages (memory/a11y-20261204):
-// muted text contrast, the unnamed assistant launcher, unlabeled admin sign-in fields and tab triggers that
-// pointed aria-controls at panels that are never rendered.
+// muted text contrast, the unnamed assistant launcher and phone navigation toggle, unlabeled admin sign-in fields
+// and tab triggers that pointed aria-controls at panels that are never rendered.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -13,11 +13,13 @@ vi.mock('aws-amplify/auth', () => ({ getCurrentUser: mocks.currentUser, fetchAut
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('@/lib/chatbot', () => ({ chatbotApi: { sendMessage: vi.fn() } }));
+vi.mock('@/lib/secure-storage', () => ({ getUser: () => null, setUser: vi.fn(), markAuthenticated: vi.fn(), clearAllSensitive: vi.fn() }));
 vi.mock('@/config/env', () => ({ publicEnv: (name: string) => `test-${name.toLowerCase()}` }));
 
 import { ChatWidget } from '@/components/chat/ChatWidget';
 import { LoginCard } from '@/components/auth/LoginCard';
 import AdminStaffAuth from '@/pages/AdminStaffAuth';
+import { PublicHeader } from '@/components/PublicHeader';
 
 /** Reads an HSL triplet token from the light-theme :root block of src/index.css. */
 function lightToken(name: string): [number, number, number] {
@@ -63,5 +65,13 @@ describe('public page accessibility regressions', () => {
     render(<AdminStaffAuth />);
     await waitFor(() => expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password'));
     expect(screen.getByLabelText('Email Address')).toHaveAttribute('type', 'email');
+  });
+
+  it('the phone navigation toggle is named and reports its state', () => {
+    render(<PublicHeader />);
+    const toggle = screen.getByRole('button', { name: 'Open navigation' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(screen.getByRole('button', { name: 'Close navigation' })).toHaveAttribute('aria-expanded', 'true');
   });
 });

@@ -360,7 +360,7 @@ export default function AdminStaffAuth() {
 
                   <div className="mt-6 pt-5 border-t border-white/5 text-center">
                     <p className="text-xs text-white/60">
-                      Patient or Doctor? <button onClick={() => navigate("/auth")} className="text-rose-400/70 hover:text-rose-400 transition-colors font-medium">Use the main portal</button>
+                      Patient or Doctor? <button onClick={() => navigate("/auth")} className="text-rose-400 hover:text-rose-300 transition-colors font-medium">Use the main portal</button>
                     </p>
                   </div>
                 </div>
