@@ -137,5 +137,8 @@
   "bugs": {
     "url": "https://github.com/Zahidulislam2222/mediconnect-hub/issues"
   },
-  "homepage": "https://github.com/Zahidulislam2222/mediconnect-hub#readme"
+  "homepage": "https://github.com/Zahidulislam2222/mediconnect-hub#readme",
+  "overrides": {
+    "ws": "^8.23.1"
+  }
 }
