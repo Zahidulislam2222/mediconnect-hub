@@ -4,7 +4,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -134,34 +133,68 @@ class WorkspaceFeaturesTest {
         assertEquals("High", controller.state.value.result!!.risk)
     }
 
-    // ---- booking
-    private val schedule = JSONObject().put("timezone", "America/New_York")
-        .put("schedule", JSONObject().put("Thursday", "09:00-10:30").put("Friday", "OFF").put("Monday", "bad"))
+    // ---- booking (expected values follow the web's bookingSlots in src/lib/booking-availability.ts)
+    private fun week(vararg days: Pair<String, String>) = JSONObject().also { schedule ->
+        listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday").forEach { schedule.put(it, "OFF") }
+        days.forEach { (day, shift) -> schedule.put(day, shift) }
+    }
+    private val schedule = JSONObject().put("timezone", "America/New_York").put("schedule", week("Thursday" to "09:00-10:30"))
+    private val newYork = ZoneId.of("America/New_York")
 
     @Test fun slotsFollowTheDoctorsTimeZoneAndSkipTakenAndPast() {
         val now = Instant.parse("2026-12-24T14:10:00Z") // 09:10 in New York, Thursday
-        val taken = setOf(Instant.parse("2026-12-24T15:00:00Z"))
+        val taken = listOf(Instant.parse("2026-12-24T15:00:00Z"))
         val slots = BookingController.slots(schedule, taken, catalog.booking, now)
-        val zone = ZoneId.of("America/New_York")
-        val firstDay = slots.filter { it.atZone(zone).toLocalDate().toString() == "2026-12-24" }
+        val firstDay = slots.filter { it.atZone(newYork).toLocalDate().toString() == "2026-12-24" }
         assertEquals(listOf("2026-12-24T14:30:00Z"), firstDay.map { it.toString() })
         assertEquals(listOf("2026-12-31T14:00:00Z", "2026-12-31T14:30:00Z", "2026-12-31T15:00:00Z"),
-            slots.filter { it.atZone(zone).toLocalDate().toString() == "2026-12-31" }.map { it.toString() })
+            slots.filter { it.atZone(newYork).toLocalDate().toString() == "2026-12-31" }.map { it.toString() })
         assertTrue(slots.all { it.isAfter(now) })
-        assertThrows(ApiFailure::class.java) { BookingController.slots(JSONObject().put("timezone", "Mars/Base"), emptySet(), catalog.booking, now) }
+        assertThrows(ApiFailure::class.java) { BookingController.slots(JSONObject().put("timezone", "Mars/Base").put("schedule", week()), emptyList(), catalog.booking, now) }
+    }
+
+    @Test fun aBookingHidesEverySlotItOverlapsNotOnlyItsExactStart() {
+        val day = java.time.LocalDate.parse("2026-12-31")
+        val taken = listOf(Instant.parse("2026-12-31T14:15:00Z")) // 09:15 New York
+        assertEquals(listOf("2026-12-31T15:00:00Z"),
+            BookingController.daySlots(day, newYork, "09:00-10:30", taken, 30, Instant.EPOCH).map { it.toString() })
+    }
+
+    @Test fun clockChangesNeverOfferSkippedOrRepeatedTimes() {
+        // 2026-11-01 New York repeats 01:00-01:59; 2026-03-08 skips 02:00-02:59.
+        val back = BookingController.daySlots(java.time.LocalDate.parse("2026-11-01"), newYork, "00:00-03:00", emptyList(), 30, Instant.EPOCH)
+        assertEquals(listOf("00:00", "00:30", "02:00", "02:30"), back.map { it.atZone(newYork).toLocalTime().toString() })
+        val forward = BookingController.daySlots(java.time.LocalDate.parse("2026-03-08"), newYork, "01:00-04:00", emptyList(), 30, Instant.EPOCH)
+        assertEquals(listOf("01:00", "01:30", "03:00", "03:30"), forward.map { it.atZone(newYork).toLocalTime().toString() })
+    }
+
+    @Test fun shiftsAndOccupiedTimesAreReadStrictlyAsOnTheWeb() {
+        val day = java.time.LocalDate.parse("2026-12-31")
+        assertEquals(listOf("23:00"), BookingController.daySlots(day, newYork, "23:00-23:59", emptyList(), 30, Instant.EPOCH)
+            .map { it.atZone(newYork).toLocalTime().toString() })
+        assertTrue(BookingController.daySlots(day, newYork, "OFF", emptyList(), 30, Instant.EPOCH).isEmpty())
+        for (bad in listOf("22:00-24:00", "10:00-09:00", "09:00", "9:00-10:00", "09:00-10:00-11:00")) {
+            assertThrows(bad, ApiFailure::class.java) { BookingController.daySlots(day, newYork, bad, emptyList(), 30, Instant.EPOCH) }
+        }
+        val missingDay = JSONObject().put("timezone", "America/New_York").put("schedule", week().also { it.remove("Sunday") })
+        assertThrows(ApiFailure::class.java) { BookingController.slots(missingDay, emptyList(), catalog.booking, Instant.parse("2026-12-24T14:10:00Z")) }
+        for (row in listOf("{\"status\":\"CONFIRMED\",\"timeSlot\":\"not a time\"}", "{\"status\":\"CONFIRMED\",\"timeSlot\":\"2026-12-24T15:00:00\"}",
+            "{\"timeSlot\":\"2026-12-24T15:00:00Z\"}", "{\"status\":\"CONFIRMED\"}")) {
+            assertThrows(row, ApiFailure::class.java) { BookingController.takenSlots(JSONObject("{\"existingBookings\":[$row]}"), catalog.booking) }
+        }
     }
 
     @Test fun cancelledBookingsFreeTheirSlot() {
         val body = JSONObject("{\"existingBookings\":[{\"timeSlot\":\"2026-12-24T15:00:00Z\",\"status\":\"CANCELLED\"}," +
-            "{\"resource\":{\"start\":\"2026-12-24T15:30:00Z\",\"status\":\"booked\"}}]}")
-        assertEquals(setOf(Instant.parse("2026-12-24T15:30:00Z")), BookingController.takenSlots(body, catalog.booking))
+            "{\"status\":\"booked\",\"resource\":{\"start\":\"2026-12-24T15:30:00+00:00\"}}]}")
+        assertEquals(listOf(Instant.parse("2026-12-24T15:30:00Z")), BookingController.takenSlots(body, catalog.booking))
     }
 
     @Test fun bookingWithoutPaymentProviderSendsNothing() {
         val transport = FakeTransport(ok("{\"doctors\":[{\"doctorId\":\"d1\",\"name\":\"Test Doctor\"}]}"),
             ok(schedule.toString()), ok("{\"existingBookings\":[]}"))
         var booked = 0
-        val controller = BookingController(transport, catalog.booking, scope, { null }, { booked++ }, { Instant.parse("2026-12-24T14:10:00Z") })
+        val controller = BookingController(transport, catalog.booking, scope, { null }, { booked++; true }, { Instant.parse("2026-12-24T14:10:00Z") })
         controller.open(patient)
         controller.choose(controller.state.value.doctors.single())
         assertEquals("/doctors/d1/schedule", transport.calls[1].path)
@@ -172,12 +205,15 @@ class WorkspaceFeaturesTest {
         assertEquals(3, transport.calls.size); assertEquals(0, booked)
     }
 
-    @Test fun bookingPostsPaymentTokenAndHandlesTakenSlot() {
-        for ((reply, step) in listOf(ok("{\"id\":\"a1\"}") to BookingStep.BOOKED, fail(409) to BookingStep.TAKEN)) {
+    @Test fun bookingIsShownOnlyAfterTheAppointmentListReloads() {
+        for ((case, step) in listOf(Pair(ok("{\"id\":\"a1\"}"), true) to BookingStep.BOOKED, Pair(ok("{\"id\":\"a1\"}"), false) to BookingStep.UNCONFIRMED,
+            Pair(fail(409), true) to BookingStep.TAKEN, Pair(fail(500), true) to BookingStep.FAILED)) {
+            val (reply, reloads) = case
             val transport = FakeTransport(ok("{\"doctors\":[{\"doctorId\":\"d1\",\"name\":\"Test Doctor\"}]}"),
                 ok(schedule.toString()), ok("{\"existingBookings\":[]}"), reply)
-            val controller = BookingController(transport, catalog.booking, scope, { PaymentMethodSource { "pm_test_synthetic" } }, {},
-                { Instant.parse("2026-12-24T14:10:00Z") })
+            var reloaded = 0
+            val controller = BookingController(transport, catalog.booking, scope, { PaymentMethodSource { "pm_test_synthetic" } },
+                { reloaded++; reloads }, { Instant.parse("2026-12-24T14:10:00Z") })
             controller.open(patient)
             controller.choose(controller.state.value.doctors.single())
             val slot = controller.state.value.slots.first()
@@ -185,15 +221,29 @@ class WorkspaceFeaturesTest {
             val body = transport.calls.last().body!!
             assertEquals(slot.toString(), body.getString("timeSlot")); assertEquals("pm_test_synthetic", body.getString("paymentToken"))
             assertEquals(step, controller.state.value.step)
+            assertEquals(4, transport.calls.size) // never retried
+            assertEquals(if (step == BookingStep.BOOKED || step == BookingStep.UNCONFIRMED) 1 else 0, reloaded)
         }
     }
 
-    @Test fun availabilityThatDoesNotFinishWithinThePageLimitOffersNoSlots() {
+    @Test fun availabilityWithARepeatedCursorOffersNoSlots() {
         val page = ok("{\"existingBookings\":[],\"lastEvaluatedKey\":{\"k\":\"same\"}}")
         val transport = FakeTransport(ok("{\"doctors\":[{\"doctorId\":\"d1\",\"name\":\"Test Doctor\"}]}"), ok(schedule.toString()), page, page)
-        val controller = BookingController(transport, catalog.booking, scope, { null }, {})
+        val controller = BookingController(transport, catalog.booking, scope, { null }, { true })
         controller.open(patient); controller.choose(controller.state.value.doctors.single())
         assertEquals("failed", controller.state.value.error); assertTrue(controller.state.value.slots.isEmpty())
+        assertEquals(4, transport.calls.size)
+    }
+
+    @Test fun availabilityThatDoesNotFinishWithinThePageLimitOffersNoSlots() {
+        val limit = catalog.booking.maxAvailabilityPages
+        val pages = (1..limit).map { ok("{\"existingBookings\":[],\"lastEvaluatedKey\":{\"k\":\"page-$it\"}}") }
+        val transport = FakeTransport(ok("{\"doctors\":[{\"doctorId\":\"d1\",\"name\":\"Test Doctor\"}]}"), ok(schedule.toString()), *pages.toTypedArray())
+        val controller = BookingController(transport, catalog.booking, scope, { null }, { true })
+        controller.open(patient); controller.choose(controller.state.value.doctors.single())
+        assertEquals("failed", controller.state.value.error); assertTrue(controller.state.value.slots.isEmpty())
+        assertEquals(2 + limit, transport.calls.size)
+        assertEquals("{\"k\":\"page-${limit - 1}\"}", transport.calls.last().query["startKey"])
     }
 
     // ---- avatar
@@ -259,6 +309,6 @@ class WorkspaceFeaturesTest {
         assertEquals("image/jpeg", AvatarController.imageType(jpeg))
         assertEquals("image/png", AvatarController.imageType(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0)))
         assertNull(AvatarController.imageType(byteArrayOf(0x47, 0x49, 0x46)))
-        assertArrayEquals(ByteArray(0), ByteArray(0))
+        assertNull(AvatarController.imageType(ByteArray(0)))
     }
 }

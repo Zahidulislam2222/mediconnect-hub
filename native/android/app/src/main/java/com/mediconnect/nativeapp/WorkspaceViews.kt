@@ -26,7 +26,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
-/** Copy for the role destinations, from `native/shared/mobile-workspace-content.json`. */
+/** Copy for the role destinations, from `native/shared/mobile-workspace-android-content.json`. */
 class WorkspaceContent(private val source: JSONObject) {
     fun common(key: String): String = source.getJSONObject("common").getString(key)
     fun section(group: String, key: String): String = source.getJSONObject(group).getString(key)
@@ -125,7 +125,7 @@ private fun ViewSection(key: String, spec: ViewSpec, state: ViewState, catalog: 
             }
         }
         if (state.truncated) Text(content.common("truncated"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (state.busy) CircularProgressIndicator()
+        if (state.busy) Loading(content.common("loading"))
         if (state.cursor != null && !state.busy) Button(onClick = { navigator.load(key, more = true) }) { Text(content.common("loadMore")) }
     }
 }
@@ -170,7 +170,7 @@ private fun ActionDialog(state: ActionState, content: WorkspaceContent, formatte
                             }
                         }
                     }
-                    ActionStep.RUNNING -> { Text(content.common("working")); CircularProgressIndicator() }
+                    ActionStep.RUNNING -> { Text(content.common("working")); Loading(content.common("loading")) }
                     ActionStep.DONE -> {
                         Text(content.common("done"))
                         state.result.forEach { (label, value) -> Text("${content.field(label)}: $value") }

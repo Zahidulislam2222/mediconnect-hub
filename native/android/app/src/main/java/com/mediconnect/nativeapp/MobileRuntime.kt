@@ -9,7 +9,7 @@ class MediConnectApplication : Application() {
     val content by lazy { MobileContent(JSONObject(assets.open("mobile-content.json").bufferedReader().use { it.readText() })) }
     val publicSite by lazy { PublicSite(JSONObject(assets.open("public-site.json").bufferedReader().use { it.readText() })) }
     val journey by lazy { NativeJourney(JSONObject(assets.open("journey.json").bufferedReader().use { it.readText() })) }
-    val workspaceContent by lazy { WorkspaceContent(JSONObject(assets.open("mobile-workspace-content.json").bufferedReader().use { it.readText() })) }
+    val workspaceContent by lazy { WorkspaceContent(JSONObject(assets.open("mobile-workspace-android-content.json").bufferedReader().use { it.readText() })) }
     val policies by lazy { MobilePolicies(
         JSONObject(assets.open("legal.json").bufferedReader().use { it.readText() }),
         JSONObject(assets.open("consent.json").bufferedReader().use { it.readText() })) }
@@ -24,7 +24,7 @@ class MobileRuntime(private val context: Context) : WorkspaceServices {
     override val patientExport = PatientExportApi(NativeApi(config, sessions, NativeHttp.client(config)), contract, config.maxResponseBytes, sessions)
     override val profiles = ProfileApi(NativeApi(config, sessions, NativeHttp.client(config)), contract)
     override val appointments = AppointmentsApi(config, contract, sessions, NativeHttp.client(config))
-    override val catalog = WorkspaceCatalog(read("mobile-workspace.json")).also { require(config.services.keys.containsAll(it.services)) }
+    override val catalog = WorkspaceCatalog(read("mobile-workspace-android.json")).also { require(config.services.keys.containsAll(it.services)) }
     override val workspace = WorkspaceApi(NativeApi(config, sessions, NativeHttp.client(config)))
     override val features = NativeFeatureTransport(NativeApi(config, sessions, NativeHttp.client(config)))
     override val avatarStorage = config.patientStorage?.takeIf { config.identityPoolId != null }?.let {

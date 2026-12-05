@@ -46,6 +46,7 @@ class WorkspaceModelLifetimeTest {
         override val appointments: WorkspaceAppointments get() = this
         override val contract = MobileContract(read("mobile-contract.json"), read("session-policy.json"))
         override var requiresExplicitSignIn = true
+        override val catalog = WorkspaceCatalog(read("mobile-workspace-android.json"))
         override val patientSettings = object : PatientSettingsService {
             override suspend fun load(identity: Identity) = settingsLoad(identity)
             override suspend fun save(identity: Identity, snapshot: PatientSettingsSnapshot, draft: PatientSettingsDraft) {}
@@ -172,6 +173,32 @@ class WorkspaceModelLifetimeTest {
         model.signOut()
         assertEquals(SettingsState(), editor.state.value)
         assertNull(model.state.value.identity)
+    }
+    @Test fun photoPickerKeepsOnlyThePickerAndReopensSettings() {
+        val fake = Fake(); val model = settingsModel(fake)
+        model.openDestination("patientSettings")
+        assertEquals("patientSettings", model.navigator.state.value.destination?.id)
+        assertEquals(SettingsStep.EDITING, model.settings!!.state.value.step)
+        assertTrue(model.beginAvatarPick()); assertTrue(model.pauseForAvatarPicker())
+        // While the picker is in front only the verified session and the photo request remain.
+        assertFalse(model.state.value.visible)
+        assertNull(model.navigator.state.value.destination)
+        assertEquals(SettingsState(), model.settings!!.state.value)
+        assertTrue(model.state.value.appointments.isEmpty())
+        assertEquals(identity, model.state.value.identity)
+        model.resume()
+        model.finishAvatarPick(null, null)
+        assertTrue(model.state.value.visible)
+        assertEquals("patientSettings", model.navigator.state.value.destination?.id)
+        assertEquals(SettingsStep.EDITING, model.settings!!.state.value.step)
+        assertEquals(1, fake.fetches) // no new sign-in round trip
+    }
+    @Test fun pickerPauseIsRefusedWithoutAPendingPick() {
+        val fake = Fake(); val model = settingsModel(fake)
+        model.openDestination("patientSettings")
+        assertFalse(model.pauseForAvatarPicker())
+        model.hide()
+        assertNull(model.state.value.identity); assertNull(model.navigator.state.value.destination)
     }
     @Test fun workspaceUnauthorizedRefreshClearsSettingsAndIdentity() {
         val fake = Fake(); val model = settingsModel(fake)

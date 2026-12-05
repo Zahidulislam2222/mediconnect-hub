@@ -11,6 +11,12 @@ import kotlin.coroutines.coroutineContext
 object PatientExportDocument {
     const val mimeType = "application/json"
     const val extension = ".json"
+    /** Best-effort removal of a document the picker created but that was not completely written. */
+    suspend fun discard(resolver: ContentResolver, destination: Uri) {
+        if (destination.scheme != "content") return
+        withContext(Dispatchers.IO) { runCatching { android.provider.DocumentsContract.deleteDocument(resolver, destination) } }
+    }
+
     suspend fun write(resolver: ContentResolver, destination: Uri, bytes: ByteArray, valid: () -> Unit) {
         require(destination.scheme == "content")
         withContext(Dispatchers.IO) {

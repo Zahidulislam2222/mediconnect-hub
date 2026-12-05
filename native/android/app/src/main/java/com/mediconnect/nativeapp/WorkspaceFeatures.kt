@@ -14,7 +14,7 @@ import org.json.JSONTokener
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalTime
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
@@ -107,7 +107,8 @@ data class MessagingState(val counterparts: List<Counterpart> = emptyList(), val
 class MessagingController(private val transport: FeatureTransport?, private val contract: MessagingContract?, scope: CoroutineScope)
     : FeatureController<MessagingState>(MessagingState(), scope) {
     private var poll: Job? = null
-    override fun close() { poll?.cancel(); poll = null; super.close() }
+    private var history: Job? = null
+    override fun close() { poll?.cancel(); poll = null; history?.cancel(); history = null; super.close() }
 
     fun open(identity: Identity) {
         close()
@@ -139,7 +140,7 @@ class MessagingController(private val transport: FeatureTransport?, private val 
         }
     }
 
-    fun back() { poll?.cancel(); poll = null; mutable.value = mutable.value.copy(selected = null, messages = emptyList(), error = null) }
+    fun back() { poll?.cancel(); poll = null; history?.cancel(); history = null; mutable.value = mutable.value.copy(selected = null, messages = emptyList(), error = null) }
 
     fun refresh(quiet: Boolean = false) {
         val transport = transport ?: return; val contract = contract ?: return
@@ -148,7 +149,9 @@ class MessagingController(private val transport: FeatureTransport?, private val 
         if (identity.expired()) { close(); return }
         if (!quiet) mutable.value = mutable.value.copy(busy = true, error = null)
         val token = generation
-        scope.launch {
+        // Newest request wins: a slower, older history response can never replace a newer one.
+        history?.cancel()
+        history = scope.launch {
             try {
                 val response = transport.call(identity, contract.historyService, contract.historyPath, mapOf("recipientId" to selected.id))
                 if (token != generation || mutable.value.selected != selected) return@launch
@@ -289,13 +292,13 @@ class SymptomController(private val transport: FeatureTransport?, private val co
 // ---------------------------------------------------------------- Booking
 
 data class Doctor(val id: String, val name: String, val specialization: String?, val fee: String?)
-enum class BookingStep { CLOSED, DOCTORS, SLOTS, CONFIRM, WORKING, BOOKED, FAILED, TAKEN, PAYMENT_UNAVAILABLE }
+enum class BookingStep { CLOSED, DOCTORS, SLOTS, CONFIRM, WORKING, BOOKED, UNCONFIRMED, FAILED, TAKEN, PAYMENT_UNAVAILABLE }
 data class BookingState(val step: BookingStep = BookingStep.CLOSED, val doctors: List<Doctor> = emptyList(),
                         val doctor: Doctor? = null, val slots: List<Instant> = emptyList(), val slot: Instant? = null,
                         val busy: Boolean = false, val error: String? = null)
 
 class BookingController(private val transport: FeatureTransport?, private val contract: BookingContract?, scope: CoroutineScope,
-                        private val payments: () -> PaymentMethodSource?, private val booked: () -> Unit,
+                        private val payments: () -> PaymentMethodSource?, private val booked: suspend () -> Boolean,
                         private val clock: () -> Instant = { Instant.now() }) : FeatureController<BookingState>(BookingState(), scope) {
     fun open(identity: Identity) {
         val transport = transport ?: return; val contract = contract ?: return
@@ -318,7 +321,7 @@ class BookingController(private val transport: FeatureTransport?, private val co
                 BindingContext(identity, null, JSONObject().put("doctorId", doctor.id), null, emptyMap()))
             val schedule = JSONTokener(transport.call(identity, contract.doctorsService, schedulePath).body).nextValue() as? JSONObject
                 ?: throw ApiFailure()
-            val taken = mutableSetOf<Instant>()
+            val taken = mutableListOf<Instant>()
             var cursor: String? = null
             val seen = mutableSetOf<String>()
             for (page in 0 until contract.maxAvailabilityPages) {
@@ -361,8 +364,10 @@ class BookingController(private val transport: FeatureTransport?, private val co
             transport.call(identity, contract.availabilityService, contract.bookPath, body = JSONObject()
                 .put("doctorId", doctor.id).put("doctorName", doctor.name).put("timeSlot", slot.toString()).put("paymentToken", paymentToken))
             if (!current(token)) return@launch
-            mutable.value = mutable.value.copy(step = BookingStep.BOOKED)
-            booked()
+            // Booked is shown only after the appointment list was reloaded from the server.
+            val confirmed = booked()
+            if (!current(token)) return@launch
+            mutable.value = mutable.value.copy(step = if (confirmed) BookingStep.BOOKED else BookingStep.UNCONFIRMED)
         }) { failure ->
             mutable.value = mutable.value.copy(step = when {
                 failure is NoPayment -> BookingStep.CONFIRM
@@ -376,7 +381,6 @@ class BookingController(private val transport: FeatureTransport?, private val co
 
     companion object {
         private val idPattern = Regex("[A-Za-z0-9._-]{1,128}")
-        private val window = Regex("([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-4]):([0-5][0-9])")
 
         fun doctors(body: String, contract: BookingContract): List<Doctor> {
             val source = JSONTokener(body).nextValue()
@@ -389,41 +393,64 @@ class BookingController(private val transport: FeatureTransport?, private val co
             }.distinctBy { it.id }
         }
 
-        fun takenSlots(body: Any?, contract: BookingContract): Set<Instant> {
+        /**
+         * Start instants of active bookings, as the web's `occupiedStarts`: every row needs a status, cancelled rows
+         * are ignored, and an active row without a valid offset timestamp fails the whole availability (no guessing).
+         */
+        fun takenSlots(body: Any?, contract: BookingContract): List<Instant> {
             val rows = body as? JSONArray ?: (body as? JSONObject)?.let { root -> contract.availabilityListKeys.firstNotNullOfOrNull { root.optJSONArray(it) } }
                 ?: throw ApiFailure()
-            return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.mapNotNull { row ->
-                val status = (row.opt("status") as? String) ?: row.optJSONObject("resource")?.opt("status") as? String
-                if (status != null && status.uppercase() in contract.inactiveStatuses) return@mapNotNull null
-                val time = (row.opt("timeSlot") as? String) ?: row.optJSONObject("resource")?.opt("start") as? String
-                time?.let { WorkspaceFormatter.instant(it) }
-            }.toSet()
+            return (0 until rows.length()).map { rows.opt(it) as? JSONObject ?: throw ApiFailure() }.mapNotNull { row ->
+                val status = (row.opt("status") as? String)?.takeIf { it.isNotEmpty() } ?: throw ApiFailure()
+                if (status.uppercase() in contract.inactiveStatuses) return@mapNotNull null
+                val raw = (row.optJSONObject("resource")?.opt("start") as? String)?.takeIf { it.isNotEmpty() } ?: row.opt("timeSlot") as? String
+                try { OffsetDateTime.parse(raw ?: throw ApiFailure()).toInstant() } catch (_: java.time.format.DateTimeParseException) { throw ApiFailure() }
+            }
         }
 
-        /** Free slots in the doctor's own time zone, from now until the horizon, minus active bookings. */
-        fun slots(schedule: JSONObject, taken: Set<Instant>, contract: BookingContract, now: Instant): List<Instant> {
-            val zone = (schedule.opt("timezone") as? String)?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: throw ApiFailure()
+        private val clock = Regex("([01][0-9]|2[0-3]):([0-5][0-9])")
+        private fun minutes(value: String): Int = clock.matchEntire(value)?.let { it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt() }
+            ?: throw ApiFailure()
+
+        /**
+         * Free slots for one date, ported from the web's `bookingSlots` (src/lib/booking-availability.ts): wall-clock
+         * slots in the doctor's zone aligned to the shift start; times skipped or repeated by a clock change are not
+         * offered; a slot must end inside the shift on the same date, start after now and not overlap any booking.
+         */
+        fun daySlots(date: LocalDate, zone: ZoneId, shift: String, taken: List<Instant>, slotMinutes: Int, now: Instant): List<Instant> {
+            if (shift == "OFF") return emptyList()
+            val range = shift.split("-")
+            if (range.size != 2) throw ApiFailure()
+            val start = minutes(range[0]); val end = minutes(range[1])
+            if (end <= start || slotMinutes <= 0) throw ApiFailure()
+            val duration = Duration.ofMinutes(slotMinutes.toLong())
+            val result = mutableListOf<Instant>()
+            var wall = start
+            while (wall + slotMinutes <= end) {
+                val local = date.atTime(wall / 60, wall % 60)
+                val offsets = zone.rules.getValidOffsets(local)
+                if (offsets.size == 1) {
+                    val instant = local.atOffset(offsets.single()).toInstant()
+                    val finish = instant.plus(duration).atZone(zone)
+                    val finishMinutes = finish.hour * 60 + finish.minute
+                    val overlaps = taken.any { instant < it.plus(duration) && instant.plus(duration) > it }
+                    if (instant.isAfter(now) && finish.toLocalDate() == date && finishMinutes <= end && !overlaps) result += instant
+                }
+                wall += slotMinutes
+            }
+            return result.sorted()
+        }
+
+        /** Free slots from today until the horizon in the doctor's zone. A weekday missing from the schedule is an error, as on the web. */
+        fun slots(schedule: JSONObject, taken: List<Instant>, contract: BookingContract, now: Instant): List<Instant> {
+            val zone = (schedule.opt("timezone") as? String)?.takeIf { it.isNotEmpty() }?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: throw ApiFailure()
             val days = schedule.optJSONObject("schedule") ?: throw ApiFailure()
             val today = now.atZone(zone).toLocalDate()
-            val step = Duration.ofMinutes(contract.slotMinutes.toLong())
-            val result = mutableListOf<Instant>()
-            for (offset in 0 until contract.horizonDays) {
+            return (0 until contract.horizonDays).flatMap { offset ->
                 val date: LocalDate = today.plusDays(offset.toLong())
-                val name = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-                val value = (days.opt(name) as? String)?.trim() ?: continue
-                val match = window.matchEntire(value) ?: continue
-                val start = LocalTime.of(match.groupValues[1].toInt(), match.groupValues[2].toInt())
-                val endHour = match.groupValues[3].toInt()
-                val end = if (endHour == 24) LocalTime.MAX else LocalTime.of(endHour, match.groupValues[4].toInt())
-                var slot = date.atTime(start).atZone(zone)
-                val close = date.atTime(end).atZone(zone)
-                while (!slot.plus(step).isAfter(close)) {
-                    val instant = slot.toInstant()
-                    if (instant.isAfter(now) && instant !in taken) result += instant
-                    slot = slot.plus(step)
-                }
+                val shift = days.opt(date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)) as? String ?: throw ApiFailure()
+                daySlots(date, zone, shift, taken, contract.slotMinutes, now)
             }
-            return result
         }
     }
 }

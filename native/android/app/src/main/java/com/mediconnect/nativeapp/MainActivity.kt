@@ -44,6 +44,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -55,15 +59,18 @@ class MainActivity : ComponentActivity() {
     private val exportDestination = registerForActivityResult(ActivityResultContracts.CreateDocument(PatientExportDocument.mimeType)) { uri ->
         val ticket = exportRequest.finish()
         if (ticket != null) {
-            if (uri == null) model.export?.cancel(ticket)
+            if (uri == null) model.cancelExportPick(ticket)
             else if (model.returnFromExportPicker(ticket)) {
-                model.export?.save(ticket) { bytes, valid -> PatientExportDocument.write(contentResolver, uri, bytes, valid) }
-            }
+                model.export?.save(ticket, write = { bytes, valid -> PatientExportDocument.write(contentResolver, uri, bytes, valid) },
+                    discard = { PatientExportDocument.discard(contentResolver, uri) })
+            } else lifecycleScope.launch { PatientExportDocument.discard(contentResolver, uri) }
         }
     }
     private val avatarPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        val bytes = uri?.let { readBounded(it, (model.catalog?.avatar?.maxBytes ?: 0) + 1) }
-        model.finishAvatarPick(bytes, uri?.let { contentResolver.getType(it) })
+        lifecycleScope.launch {
+            val bytes = uri?.let { withContext(Dispatchers.IO) { readBounded(it, (model.catalog?.avatar?.maxBytes ?: 0) + 1) } }
+            model.finishAvatarPick(bytes, uri?.let { contentResolver.getType(it) })
+        }
     }
     /** Reads at most [limit] bytes; a larger file is returned truncated and then rejected by size. */
     private fun readBounded(uri: android.net.Uri, limit: Int): ByteArray? = try {
@@ -85,8 +92,11 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        exportRequest.restorePending(savedInstanceState?.getBoolean(ExportPickerRequest.savedStateKey) == true)
-        if (savedInstanceState != null) model.export?.state?.value?.ticket?.let { model.export?.cancel(it) }
+        // A configuration change keeps the ViewModel, so a pending picker keeps its ticket; after process death the
+        // model is new and nothing is pending. Any other retained ticket is cancelled.
+        val retained = model.export?.state?.value?.takeIf { it.step == ExportStep.SELECTING }?.ticket
+        exportRequest.restorePending(savedInstanceState?.getBoolean(ExportPickerRequest.savedStateKey) == true, retained)
+        if (savedInstanceState != null && exportRequest.ticket == null) model.export?.state?.value?.ticket?.let { model.export?.cancel(it) }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent {

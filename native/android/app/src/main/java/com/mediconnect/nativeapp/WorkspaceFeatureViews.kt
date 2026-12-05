@@ -23,7 +23,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -41,12 +45,18 @@ private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.
 private fun Status(text: String, error: Boolean = false) = Text(text, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
 
+/** Progress indicator with a spoken label. */
+@Composable
+fun Loading(label: String) = CircularProgressIndicator(Modifier.semantics { contentDescription = label })
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BookingPanel(model: WorkspaceModel) {
     val content = model.workspaceContent
     val state by model.booking.state.collectAsStateWithLifecycle()
     val locale = LocalConfiguration.current.locales[0]
     val format = remember(locale) { DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale) }
+    val dayFormat = remember(locale) { DateTimeFormatter.ofPattern("EEE d MMM", locale) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (state.step == BookingStep.CLOSED) {
             Button(onClick = model::openBooking) { Text(content.section("booking", "book")) }
@@ -73,9 +83,21 @@ fun BookingPanel(model: WorkspaceModel) {
                 Text(content.section("booking", "chooseSlot"))
                 Text(content.section("booking", "timezoneNote"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!state.busy && state.error == null && state.slots.isEmpty()) Text(content.section("booking", "noSlots"))
-                state.slots.take(60).forEach { slot ->
+                // As on the web, a day is chosen first; every free slot of the horizon stays reachable.
+                val zone = ZoneId.systemDefault()
+                val days = state.slots.groupBy { it.atZone(zone).toLocalDate() }
+                var day by remember(state.slots) { mutableStateOf(days.keys.firstOrNull()) }
+                if (days.isNotEmpty()) {
+                    Text(content.section("booking", "chooseDay"), style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        days.keys.forEach { date ->
+                            FilterChip(selected = date == day, onClick = { day = date }, label = { Text(date.format(dayFormat)) })
+                        }
+                    }
+                }
+                days[day].orEmpty().forEach { slot ->
                     OutlinedButton(onClick = { model.booking.pick(slot) }, modifier = Modifier.fillMaxWidth()) {
-                        Text(slot.atZone(ZoneId.systemDefault()).format(format))
+                        Text(slot.atZone(zone).format(format))
                     }
                 }
             }
@@ -89,12 +111,13 @@ fun BookingPanel(model: WorkspaceModel) {
                 dismissButton = { TextButton(onClick = { model.booking.back() }) { Text(content.common("cancel")) } })
             BookingStep.WORKING -> Status(content.common("working"))
             BookingStep.BOOKED -> Status(content.section("booking", "booked"))
+            BookingStep.UNCONFIRMED -> Status(content.section("booking", "unconfirmed"), error = true)
             BookingStep.FAILED -> Status(content.section("booking", "failed"), error = true)
             BookingStep.TAKEN -> Status(content.section("booking", "slotTaken"), error = true)
             BookingStep.PAYMENT_UNAVAILABLE -> Status(content.section("booking", "paymentUnavailable"), error = true)
             BookingStep.CLOSED -> Unit
         }
-        if (state.busy) CircularProgressIndicator()
+        if (state.busy) Loading(content.common("loading"))
     }
 }
 
@@ -119,8 +142,10 @@ fun MessagesPanel(model: WorkspaceModel) {
             Heading(selected.name)
             Text(content.section("messaging", "refreshNote"), color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!state.busy && state.messages.isEmpty() && state.error == null) Text(content.section("messaging", "empty"))
-            state.messages.forEach { message ->
-                Card(Modifier.fillMaxWidth()) {
+            state.messages.forEachIndexed { index, message ->
+                // The newest message is a polite live region, so arrivals are announced by screen readers.
+                val announce = if (index == state.messages.lastIndex) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier
+                Card(Modifier.fillMaxWidth().then(announce)) {
                     Column(Modifier.padding(12.dp)) {
                         Text(if (message.mine) content.section("messaging", "you") else selected.name, style = MaterialTheme.typography.labelLarge)
                         Text(message.text)
@@ -136,7 +161,7 @@ fun MessagesPanel(model: WorkspaceModel) {
                 TextButton(onClick = { model.messaging.refresh() }, enabled = !state.busy) { Text(content.common("refresh")) }
             }
         }
-        if (state.busy) CircularProgressIndicator()
+        if (state.busy) Loading(content.common("loading"))
     }
 }
 
@@ -151,7 +176,7 @@ fun SymptomsPanel(model: WorkspaceModel) {
         OutlinedTextField(text, { text = it.take(model.catalog?.symptoms?.maxLength ?: 0) }, Modifier.fillMaxWidth(), enabled = !state.busy,
             label = { Text(content.section("symptoms", "describe")) }, minLines = 3)
         Button(onClick = { model.symptoms.check(text) }, enabled = text.isNotBlank() && !state.busy) { Text(content.section("symptoms", "check")) }
-        if (state.busy) CircularProgressIndicator()
+        if (state.busy) Loading(content.common("loading"))
         state.error?.let { Status(content.section("symptoms", it), error = true) }
         state.result?.let { result ->
             Card(Modifier.fillMaxWidth()) {
@@ -174,9 +199,13 @@ fun AssistantPanel(model: WorkspaceModel) {
         Text(content.section("assistant", "title"), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
         Text(content.section("assistant", "disclosure"))
         Text(content.section("assistant", "human"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        state.turns.forEach { turn ->
-            Card(Modifier.fillMaxWidth()) {
-                Text(turn.text, Modifier.padding(12.dp))
+        state.turns.forEachIndexed { index, turn ->
+            val announce = if (index == state.turns.lastIndex && !turn.mine) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier
+            Card(Modifier.fillMaxWidth().then(announce)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(content.section("assistant", if (turn.mine) "you" else "author"), style = MaterialTheme.typography.labelLarge)
+                    Text(turn.text)
+                }
             }
         }
         state.remaining?.let { Text("${content.section("assistant", "remaining")}: $it") }
@@ -189,7 +218,7 @@ fun AssistantPanel(model: WorkspaceModel) {
                 Text(content.section("assistant", "send"))
             }
         }
-        if (state.busy) CircularProgressIndicator()
+        if (state.busy) Loading(content.common("loading"))
     }
 }
 

@@ -3,6 +3,8 @@ package com.mediconnect.nativeapp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,7 +70,8 @@ class PatientExportController(private val service: PatientExportService, private
         if (mutable.value.ticket != ticket) return
         generation++; operation?.cancel(); operation = null; finish(ExportStep.CANCELLED)
     }
-    fun save(ticket: UUID, write: suspend (ByteArray, () -> Unit) -> Unit) {
+    /** Writes the bundle; on any failure or cancellation [discard] removes the partly written document. */
+    fun save(ticket: UUID, discard: suspend () -> Unit = {}, write: suspend (ByteArray, () -> Unit) -> Unit) {
         val identity = owner ?: return
         if (mutable.value != ExportState(ExportStep.SELECTING, ticket)) return
         val payload = bytes?.copyOf() ?: return
@@ -89,9 +92,13 @@ class PatientExportController(private val service: PatientExportService, private
                 require(fresh.expiresAt > Instant.now())
                 finish(ExportStep.SAVED)
             } catch (cancelled: CancellationException) {
+                withContext(NonCancellable) { runCatching { discard() } }
                 if (current == generation) finish(ExportStep.CANCELLED)
                 throw cancelled
-            } catch (_: Exception) { if (current == generation) finish(ExportStep.FAILED) }
+            } catch (_: Exception) {
+                runCatching { discard() }
+                if (current == generation) finish(ExportStep.FAILED)
+            }
             finally { payload.fill(0) }
         }
     }

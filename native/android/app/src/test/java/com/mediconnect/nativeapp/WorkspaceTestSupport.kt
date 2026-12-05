@@ -9,9 +9,9 @@ import java.time.Instant
 /** Shared fixtures for workspace tests. Synthetic identifiers only. */
 object WorkspaceTestSupport {
     fun resource(name: String) = javaClass.classLoader!!.getResourceAsStream(name)!!.bufferedReader().use { it.readText() }
-    fun catalogSource() = JSONObject(resource("mobile-workspace.json"))
+    fun catalogSource() = JSONObject(resource("mobile-workspace-android.json"))
     fun catalog() = WorkspaceCatalog(catalogSource())
-    fun content() = WorkspaceContent(JSONObject(resource("mobile-workspace-content.json")))
+    fun content() = WorkspaceContent(JSONObject(resource("mobile-workspace-android-content.json")))
     fun identity(role: Role = Role.PATIENT, subject: String = "test-$role".lowercase()) =
         Identity(subject, role, Instant.now().plusSeconds(600))
 

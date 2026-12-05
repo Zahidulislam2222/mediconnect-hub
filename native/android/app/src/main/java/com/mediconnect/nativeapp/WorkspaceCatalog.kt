@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Parsed form of `native/shared/mobile-workspace.json`: the role destinations that mirror the web routes.
+ * Parsed form of `native/shared/mobile-workspace-android.json`: the role destinations that mirror the web routes.
  * Every value is validated at load, so a malformed contract stops the workspace instead of building requests.
  */
 enum class DestinationKind { VIEWS, BOOKING, CONSULTATION, SYMPTOMS, SCAN, MESSAGES, SETTINGS, LIBRARY }

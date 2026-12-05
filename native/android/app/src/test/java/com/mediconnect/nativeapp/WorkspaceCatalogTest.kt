@@ -31,7 +31,10 @@ class WorkspaceCatalogTest {
         val detailRoutes = setOf("/doctor/knowledge/:slug") // reader inside the knowledge destination
         // Deliberate, recorded difference: the web route has no RoleGuard, but the page lists and books the
         // caller's own patient appointments, so other roles only ever see an empty patient screen.
-        val narrowed = mapOf("/appointments" to setOf(Role.PATIENT))
+        // Documented narrowings of unguarded web routes: each page only works for one role on the backend
+        // (own patient bookings and prescriptions; dispensing is limited to approved clinicians).
+        val narrowed = mapOf("/appointments" to setOf(Role.PATIENT), "/pharmacy" to setOf(Role.PATIENT),
+            "/pharmacy/scan" to setOf(Role.DOCTOR))
         for ((path, roles) in routes) {
             if (path in detailRoutes) continue
             val destination = native[path] ?: throw AssertionError("No native destination for $path")

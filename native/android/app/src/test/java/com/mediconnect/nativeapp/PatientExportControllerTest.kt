@@ -25,8 +25,17 @@ class PatientExportControllerTest {
         val ticket = model.selectDestination()!!; assertNull(model.selectDestination())
         var writes = 0
         val write: suspend (ByteArray, () -> Unit) -> Unit = { bytes, valid -> valid(); assertArrayEquals(byteArrayOf(1, 2, 3), bytes); writes++ }
-        model.save(ticket, write); model.save(ticket, write); yield()
-        assertEquals(1, writes); assertEquals(ExportStep.SAVED, model.state.value.step); model.close()
+        var discards = 0
+        model.save(ticket, { discards++ }, write); model.save(ticket, { discards++ }, write); yield()
+        assertEquals(1, writes); assertEquals(0, discards); assertEquals(ExportStep.SAVED, model.state.value.step); model.close()
+    }
+    @Test fun aFailedWriteDiscardsThePartlyWrittenDocument() = runBlocking {
+        val service = Fake(); val model = PatientExportController(service, service, this)
+        model.open(owner); model.download(); yield()
+        val ticket = model.selectDestination()!!
+        var discards = 0
+        model.save(ticket, discard = { discards++ }) { _, _ -> throw java.io.IOException("disk full") }; yield()
+        assertEquals(1, discards); assertEquals(ExportStep.FAILED, model.state.value.step); model.close()
     }
     @Test fun closedNoncooperativeDownloadCannotRestoreData() = runBlocking {
         val delayed = CompletableDeferred<ByteArray>(); val service = Fake()

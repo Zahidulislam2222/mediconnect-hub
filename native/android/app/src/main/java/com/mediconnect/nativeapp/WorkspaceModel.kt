@@ -49,13 +49,17 @@ class WorkspaceModel @JvmOverloads constructor(
     val registration = AccountRegistration(runtime?.sessions, scope)
     val workspaceContent = (application as MediConnectApplication).workspaceContent
     val catalog = runtime?.catalog
-    val navigator = WorkspaceNavigator(runtime?.catalog, runtime?.workspace, scope, onSessionEnded = ::expireSession)
+    val navigator = WorkspaceNavigator(runtime?.catalog, runtime?.workspace, scope, onSessionEnded = ::expireSession, formatter = {
+        catalog?.let { WorkspaceFormatter(java.util.Locale.getDefault(), java.time.ZoneId.systemDefault(), it.currency,
+            workspaceContent.common("yes"), workspaceContent.common("no")) }
+    })
     val erasure = ErasureController(runtime?.features, catalog?.erasure, scope) { completeErasure() }
     val messaging = MessagingController(runtime?.features, catalog?.messaging, scope)
     val assistant = AssistantController(runtime?.features, catalog?.assistant, scope)
     val symptoms = SymptomController(runtime?.features, catalog?.symptoms, catalog?.symptomRisks ?: emptySet(), scope)
     val booking = BookingController(runtime?.features, catalog?.booking, scope, { navigator.payments }, booked = {
-        navigator.load("0:" + (catalog?.destinations?.firstOrNull { it.kind == DestinationKind.BOOKING }?.views?.firstOrNull() ?: ""))
+        val view = catalog?.destinations?.firstOrNull { it.kind == DestinationKind.BOOKING }?.views?.firstOrNull()
+        view != null && navigator.confirmReload("0:$view")
     })
     val avatar = AvatarController(runtime?.avatarStorage, runtime?.features, catalog?.avatar,
         runtime?.contract?.profiles?.get(Role.PATIENT), runtime?.contract?.patientSettings?.updatePath, scope)
@@ -211,7 +215,7 @@ class WorkspaceModel @JvmOverloads constructor(
     fun pauseForExportPicker(ticket: java.util.UUID): Boolean {
         val identity = mutable.value.identity ?: return false
         if (export?.state?.value != ExportState(ExportStep.SELECTING, ticket) || identity.expiresAt <= Instant.now()) return false
-        mutable.value = mutable.value.copy(visible = false)
+        closeForPicker(keepExport = true)
         return true
     }
 
@@ -221,7 +225,35 @@ class WorkspaceModel @JvmOverloads constructor(
             export?.cancel(ticket); return false
         }
         mutable.value = mutable.value.copy(visible = true)
+        reopenSettingsAfterPicker(identity, keepExport = true)
         return true
+    }
+
+    /** The export picker was cancelled: the export ends and the settings destination reopens. */
+    fun cancelExportPick(ticket: java.util.UUID) {
+        export?.cancel(ticket)
+        val identity = mutable.value.identity ?: return
+        if (identity.expired()) return
+        mutable.value = mutable.value.copy(visible = true)
+        reopenSettingsAfterPicker(identity, keepExport = true)
+    }
+
+    /**
+     * A system picker is in front: everything except the picker's own pending state (export ticket and bytes, or the
+     * photo request) and the verified session is cleared, as for any backgrounding. Settings reopen on return.
+     */
+    private fun closeForPicker(keepExport: Boolean) {
+        navigator.close(); booking.close(); messaging.close(); symptoms.close(); assistant.close(); erasure.close()
+        settings?.close(); cancellation.close()
+        if (keepExport) avatar.close() else export?.close()
+        mutable.value = mutable.value.copy(visible = false, appointments = emptyList(), next = null, notice = null)
+    }
+
+    private fun reopenSettingsAfterPicker(identity: Identity, keepExport: Boolean) {
+        val destination = destinations().firstOrNull { it.kind == DestinationKind.SETTINGS } ?: return
+        navigator.open(identity, profile.state.value.profile?.name, destination.id)
+        settings?.open(identity); erasure.open(identity)
+        if (keepExport) avatar.open(identity) else export?.open(identity)
     }
 
     fun openCancellation(appointment: Appointment) {
@@ -298,15 +330,16 @@ class WorkspaceModel @JvmOverloads constructor(
     fun finishAvatarPick(bytes: ByteArray?, type: String?) {
         avatarPicking = false
         val identity = mutable.value.identity
-        if (bytes == null || identity == null || identity.expired()) { bytes?.fill(0); return }
+        if (identity == null || identity.expired()) { bytes?.fill(0); return }
         mutable.value = mutable.value.copy(visible = true)
-        avatar.upload(bytes, type)
+        reopenSettingsAfterPicker(identity, keepExport = false)
+        if (bytes != null) avatar.upload(bytes, type)
     }
 
     fun pauseForAvatarPicker(): Boolean {
         val identity = mutable.value.identity ?: return false
         if (!avatarPicking || identity.expired()) return false
-        mutable.value = mutable.value.copy(visible = false)
+        closeForPicker(keepExport = false)
         return true
     }
 

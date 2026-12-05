@@ -8,7 +8,7 @@ React website. No store listing exists; release builds are signed with a demo ke
 - Public, signed out: the journey welcome, knowledge and journal readers, policy pages, fictional demo workspaces,
   and the About, Services, For clinicians, Help and Contact pages from `src/content/public-site.json`.
 - Account: sign-in, registration, recovery, MFA selection and setup (email and authenticator), own-profile setup.
-- Role workspaces: one destination per protected web route, from `native/shared/mobile-workspace.json`.
+- Role workspaces: one destination per protected web route, from `native/shared/mobile-workspace-android.json`.
   Patients, doctors, clinic staff and administrators each see only their own destinations (the web `RoleGuard`
   roles). `/appointments` is offered to patients only, because the page lists the caller's own patient bookings.
 - Declared views and actions run through one engine (`WorkspaceCatalog`, `WorkspaceNavigator`, `WorkspaceViews`):

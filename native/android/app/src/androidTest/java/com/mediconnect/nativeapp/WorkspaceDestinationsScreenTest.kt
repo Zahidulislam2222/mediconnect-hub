@@ -32,8 +32,8 @@ class WorkspaceDestinationsScreenTest {
     private val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
     private fun read(name: String) = JSONObject(assets.open(name).bufferedReader().use { it.readText() })
     private val content = MobileContent(read("mobile-content.json"))
-    private val workspace = WorkspaceContent(read("mobile-workspace-content.json"))
-    private val catalog = WorkspaceCatalog(read("mobile-workspace.json"))
+    private val workspace = WorkspaceContent(read("mobile-workspace-android-content.json"))
+    private val catalog = WorkspaceCatalog(read("mobile-workspace-android.json"))
     private val patient = Identity("test-patient", Role.PATIENT, Instant.now().plusSeconds(600))
 
     private class Gateway(private val body: String) : WorkspaceGateway {

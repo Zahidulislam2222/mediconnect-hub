@@ -8,7 +8,8 @@ class ExportPickerRequest {
         private set
     var ticket: UUID? = null
         private set
-    fun restorePending(value: Boolean) { pending = value; ticket = null }
+    /** Restores after recreation; [retained] is the ticket still held by a surviving model, if any. */
+    fun restorePending(value: Boolean, retained: UUID? = null) { pending = value; ticket = if (value) retained else null }
     fun begin(select: () -> UUID?): UUID? {
         if (pending) return null
         val selected = select() ?: return null

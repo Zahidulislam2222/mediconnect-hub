@@ -108,6 +108,61 @@ class WorkspaceNavigatorTest {
         assertEquals("CANCELLED", nav.state.value.views.getValue("0:patientAppointments").rows.single().data.getString("status"))
     }
 
+    @Test fun successIsShownOnlyAfterTheServerReloadConfirmsIt() {
+        val gateway = FakeGateway()
+        gateway.responses += { bookings(booking("a1")) }
+        val nav = navigator(gateway)
+        nav.open(patient, null, "appointments")
+        val row = nav.state.value.views.getValue("0:patientAppointments").rows.single()
+        nav.startAction("0:patientAppointments", "cancelAppointment", row)
+        gateway.responses += { "{}" }
+        gateway.responses += { throw ApiFailure(500) }
+        nav.submitAction()
+        assertEquals(1, gateway.performs.size)
+        assertEquals(ActionStep.FAILED, nav.state.value.action!!.step); assertEquals("unconfirmed", nav.state.value.action!!.error)
+        val view = nav.state.value.views.getValue("0:patientAppointments")
+        assertTrue("no stale row stays next to the error", view.rows.isEmpty()); assertEquals("failed", view.error)
+    }
+
+    @Test fun failedRefreshClearsRowsSoNoActionRunsOnStaleData() {
+        val gateway = FakeGateway()
+        gateway.responses += { bookings(booking("a1")) }
+        gateway.responses += { throw ApiFailure(503) }
+        val nav = navigator(gateway)
+        nav.open(patient, null, "appointments")
+        nav.load("0:patientAppointments")
+        val view = nav.state.value.views.getValue("0:patientAppointments")
+        assertTrue(view.rows.isEmpty()); assertNull(view.cursor); assertFalse(view.loaded); assertEquals("failed", view.error)
+    }
+
+    @Test fun pickupWithoutTheTypedResultIsNotShownAsDone() {
+        val doctor = WorkspaceTestSupport.identity(Role.DOCTOR)
+        for ((reply, step) in listOf("{\"message\":\"ok\",\"prescription\":{\"medication\":\"Synthetic\",\"dosage\":\"1\",\"patientName\":\"Test\"}}" to ActionStep.DONE,
+            "{\"message\":\"ok\"}" to ActionStep.FAILED)) {
+            val gateway = FakeGateway()
+            val nav = navigator(gateway)
+            nav.open(doctor, null, "pharmacyScan")
+            assertTrue(gateway.loads.isEmpty())
+            nav.startAction("0:pickupFulfilment", "fulfilPickup", null)
+            nav.editActionInput("token", "PICKUP-test")
+            gateway.responses += { reply }
+            nav.submitAction()
+            assertEquals(step, nav.state.value.action!!.step)
+            assertEquals("/pharmacy/fulfill", gateway.performs.single().path); assertTrue(gateway.loads.isEmpty())
+            if (step == ActionStep.DONE) assertEquals(listOf("medication" to "Synthetic", "dosage" to "1", "patient" to "Test"), nav.state.value.action!!.result)
+        }
+    }
+
+    @Test fun pagingStopsAtTheDeclaredPageLimit() {
+        val gateway = FakeGateway()
+        repeat(catalog.maxPages + 2) { page -> gateway.responses += { "{\"existingBookings\":[${booking("a$page")}],\"lastEvaluatedKey\":{\"k\":\"$page\"}}" } }
+        val nav = navigator(gateway)
+        nav.open(patient, null, "appointments")
+        repeat(catalog.maxPages + 1) { nav.load("0:patientAppointments", more = true) }
+        val view = nav.state.value.views.getValue("0:patientAppointments")
+        assertEquals(catalog.maxPages, gateway.loads.size); assertNull(view.cursor); assertTrue(view.truncated)
+    }
+
     @Test fun actionConditionIsEnforcedOutsideTheUi() {
         val gateway = FakeGateway()
         gateway.responses += { bookings(booking("a1", "CANCELLED")) }

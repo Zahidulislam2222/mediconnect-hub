@@ -14,7 +14,9 @@
     "cancel": "Cancel",
     "close": "Close",
     "working": "Working…",
-    "done": "Done. The list was refreshed from the server.",
+    "done": "Done. The server confirmed the change.",
+    "unconfirmed": "The request was sent, but the result couldn't be confirmed from the server. Nothing was retried automatically; refresh before trying again.",
+    "loading": "Loading",
     "yes": "Yes",
     "no": "No",
     "required": "Required",
@@ -142,8 +144,10 @@
     "confirmTitle": "Book this visit?", "confirmBody": "Payment is taken by card. Use test cards only in this demo.",
     "paymentUnavailable": "Card payment is not configured in this app build, so new visits can't be booked here yet.",
     "booked": "Your visit was booked. The appointment list was refreshed from the server.",
+    "unconfirmed": "The booking request was accepted, but the appointment list couldn't be reloaded. Check your appointments before booking again.",
+    "chooseDay": "Choose a day",
     "failed": "The visit couldn't be booked. Nothing was retried automatically; refresh your appointments before trying again.",
-    "slotTaken": "That time is no longer free. Choose another time.", "timezoneNote": "Times are shown in your device time zone."
+    "slotTaken": "That visit could not be booked: the time is no longer free, or a free visit is no longer available. Nothing was charged. Choose another time.", "timezoneNote": "Times are shown in your device time zone."
   },
   "payment": {
     "cardTitle": "Card details", "cardNumber": "Card number", "expiry": "Expiry (MM/YY)", "cvc": "Security code",
@@ -165,7 +169,8 @@
     "message": "Your question", "send": "Send", "start": "Start a conversation",
     "limit": "You have reached today's assistant limit. Try again tomorrow or contact the clinic.",
     "failed": "The assistant is unavailable right now. Nothing was retried automatically.",
-    "remaining": "Questions left today", "human": "Need a person? Use Messages to contact your clinician."
+    "remaining": "Questions left today", "human": "Need a person? Use Messages to contact your clinician.",
+    "you": "You", "author": "MediConnect assistant (AI)"
   },
   "symptoms": {
     "intro": "Describe your symptoms. An AI model gives general guidance; it is not a diagnosis.",
