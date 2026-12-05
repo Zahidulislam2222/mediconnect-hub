@@ -83,6 +83,39 @@ describe('Messages page send', () => {
     expect(betaInput.value).toBe('');
   });
 
+  it('keeps text typed during a failed send and says the failed message was not put back', async () => {
+    const send = deferred<unknown>();
+    mocks.post.mockReturnValue(send.promise);
+    const input = await openConversationWithAlpha() as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'First message' } });
+    fireEvent.click(screen.getByRole('button', { name: messagesContent.sendLabel }));
+    fireEvent.change(input, { target: { value: 'Second thought' } });
+    send.reject(new Error('TEST_SEND_FAILED'));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({
+      description: messagesContent.sendFailedKeptDraft })));
+    expect(input.value).toBe('Second thought');
+  });
+
+  it('clears the draft and the previous history when another conversation opens', async () => {
+    const betaHistory = deferred<unknown[]>();
+    mocks.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/appointments')) return bookings;
+      if (path === '/chat/history?recipientId=doctor-a') return [{ senderId: 'doctor-a', text: 'Alpha history', timestamp: '2026-12-05T09:00:00Z' }];
+      if (path === '/chat/history?recipientId=doctor-b') return betaHistory.promise;
+      throw new Error('TEST_NO_PROFILE');
+    });
+    render(<MemoryRouter initialEntries={['/messages?appointmentId=apt-a']}><Messages /></MemoryRouter>);
+    const alphaInput = await screen.findByPlaceholderText('Message Doctor Alpha...');
+    expect(await screen.findByText('Alpha history')).toBeTruthy();
+    fireEvent.change(alphaInput, { target: { value: 'Draft for Alpha' } });
+    fireEvent.click(screen.getByRole('button', { name: /Doctor Beta/ }));
+    const betaInput = await screen.findByPlaceholderText('Message Doctor Beta...') as HTMLInputElement;
+    expect(betaInput.value).toBe('');
+    expect(screen.queryByText('Alpha history')).toBeNull();
+    betaHistory.resolve([]);
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
   it('does not offer to send text over the API limit', async () => {
     const input = await openConversationWithAlpha() as HTMLInputElement;
     expect(input.maxLength).toBe(CHAT_MESSAGE_MAX_LENGTH);

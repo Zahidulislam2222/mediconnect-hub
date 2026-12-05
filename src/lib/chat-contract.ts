@@ -7,8 +7,9 @@
 /** Protocol constant: must equal ChatWsEventBody content .max(10000) in the backend shared/validation.ts. */
 export const CHAT_MESSAGE_MAX_LENGTH = 10000;
 
-/** Prefix of a value encrypted by the backend's encryptPHI; such a value must never be shown as message text. */
-const ENCRYPTED_VALUE_PREFIX = 'phi:';
+/** A value encrypted by the backend's encryptPHI ("phi:aes1:..." or legacy "phi:kms:...", backend isPhiCiphertext);
+ * such a value must never be shown as message text. Plain text that merely starts with "phi:" is shown. */
+const ENCRYPTED_VALUE = /^phi:(?:aes1|kms):/;
 
 export interface ChatMessagePayload {
     type: 'message';
@@ -35,8 +36,8 @@ interface ChatHistoryItem {
  * Returns null when there is no readable text.
  */
 export function chatMessageText(message: ChatHistoryItem): string | null {
-    if (typeof message.text === 'string' && message.text && !message.text.startsWith(ENCRYPTED_VALUE_PREFIX)) return message.text;
+    if (typeof message.text === 'string' && message.text && !ENCRYPTED_VALUE.test(message.text)) return message.text;
     const fhirText = message.resource?.payload?.[0]?.contentString;
-    if (typeof fhirText === 'string' && fhirText && !fhirText.startsWith(ENCRYPTED_VALUE_PREFIX)) return fhirText;
+    if (typeof fhirText === 'string' && fhirText && !ENCRYPTED_VALUE.test(fhirText)) return fhirText;
     return null;
 }

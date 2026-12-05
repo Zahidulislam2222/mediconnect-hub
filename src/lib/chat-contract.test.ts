@@ -31,5 +31,6 @@ describe("chat message display text", () => {
         expect(chatMessageText({ text: "phi:aes1:k:CIPHER", resource: { payload: [{ contentString: "phi:kms:CIPHER" }] } })).toBeNull();
         expect(chatMessageText({ resource: { payload: [{ contentString: "Plain FHIR text" }] } })).toBe("Plain FHIR text");
         expect(chatMessageText({})).toBeNull();
+        expect(chatMessageText({ text: "phi: question about my dosage" })).toBe("phi: question about my dosage");
     });
 });

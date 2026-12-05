@@ -58,9 +58,21 @@ export default function Messages() {
     const [messages, setMessages] = useState<Message[]>([]);
     const [loadingMessages, setLoadingMessages] = useState(false);
     const [inputMessage, setInputMessage] = useState("");
-    // The conversation on screen, read by a send that finishes after the user switched contact (T7-22 review).
+    // The open conversation and the draft, read by a send that finishes after the user switched contact or typed
+    // again (T7-22 reviews 1-2). Updated together with their state, never during render.
     const selectedRecipientRef = useRef<string | null>(null);
-    selectedRecipientRef.current = selectedRecipientId;
+    const draftRef = useRef("");
+    const updateDraft = (value: string) => { draftRef.current = value; setInputMessage(value); };
+
+    /** Opens a conversation. The draft and the previous history are cleared so nothing typed or shown for one
+     * contact can be sent to, or seen under, another. */
+    const selectConversation = (recipientId: string | null) => {
+        if (recipientId === selectedRecipientRef.current) return;
+        selectedRecipientRef.current = recipientId;
+        updateDraft("");
+        setMessages([]);
+        setSelectedRecipientId(recipientId);
+    };
 
     // --- 1. INITIALIZATION & DEDUPLICATION ---
     useEffect(() => {
@@ -133,7 +145,7 @@ export default function Messages() {
                     const targetApt = rawList.find((a: any) => a.appointmentId === targetAptId);
                     if (targetApt) {
                         const personId = isDoctor ? targetApt.patientId : targetApt.doctorId;
-                        setSelectedRecipientId(personId);
+                        selectConversation(personId);
                     }
                 }
             } catch (error: any) {
@@ -245,17 +257,20 @@ export default function Messages() {
             isOptimistic: true
         };
         setMessages(prev => [...prev, tempMsg]);
-        setInputMessage("");
+        updateDraft("");
 
         try {
             await api.post('/chat/ws-event', payload);
         } catch (error) {
             console.error("Send Error:", error);
             setMessages(prev => prev.filter(message => message !== tempMsg));
-            if (selectedRecipientRef.current === payload.recipientId) {
-                // Still the same conversation: put the text back so it can be sent again.
-                setInputMessage(current => current || payload.content);
+            if (selectedRecipientRef.current === payload.recipientId && !draftRef.current) {
+                // Still the same conversation and nothing new typed: put the text back so it can be sent again.
+                updateDraft(payload.content);
                 toast({ variant: "destructive", title: messagesContent.sendFailedTitle, description: messagesContent.sendFailedDescription });
+            } else if (selectedRecipientRef.current === payload.recipientId) {
+                // New text was typed while sending: keep it and say the failed message was not put back.
+                toast({ variant: "destructive", title: messagesContent.sendFailedTitle, description: messagesContent.sendFailedKeptDraft });
             } else {
                 // Another conversation is open: never put this text in its message box, where it could go to the wrong person.
                 const name = contacts.find(contact => contact.id === payload.recipientId)?.name || messagesContent.unknownContact;
@@ -303,8 +318,8 @@ export default function Messages() {
                                 <button
                                     type="button"
                                     key={contact.id}
-                                    onClick={() => setSelectedRecipientId(contact.id)}
-                                    aria-pressed={selectedRecipientId === contact.id}
+                                    onClick={() => selectConversation(contact.id)}
+                                    aria-current={selectedRecipientId === contact.id ? "true" : undefined}
                                     className={cn(
                                         "w-full text-left p-4 flex items-center gap-3 cursor-pointer border-b hover:bg-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                         selectedRecipientId === contact.id ? "bg-white border-l-4 border-l-primary" : "border-l-4 border-l-transparent"
@@ -338,7 +353,7 @@ export default function Messages() {
                                 <div className="flex items-center gap-3">
                                     <Button 
                                         variant="ghost" size="icon" className="md:hidden"
-                                        onClick={() => setSelectedRecipientId(null)}
+                                        onClick={() => selectConversation(null)}
                                     >
                                         <ChevronLeft className="h-5 w-5" />
                                     </Button>
@@ -415,7 +430,7 @@ export default function Messages() {
                                         value={inputMessage}
                                         maxLength={CHAT_MESSAGE_MAX_LENGTH}
                                         aria-describedby={inputMessage.length > CHAT_MESSAGE_MAX_LENGTH * 0.9 ? "message-length" : undefined}
-                                        onChange={(e) => setInputMessage(e.target.value)}
+                                        onChange={(e) => updateDraft(e.target.value)}
                                         onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
                                     />
                                     <Button onClick={handleSendMessage} aria-label={messagesContent.sendLabel}
@@ -429,7 +444,7 @@ export default function Messages() {
                                     </p>
                                 )}
                                 <p className="text-[10px] text-center text-muted-foreground mt-2 flex items-center justify-center gap-1">
-                                    <Lock className="h-3 w-3" /> End-to-end encrypted for HIPAA compliance
+                                    <Lock className="h-3 w-3" /> {messagesContent.encryptionNotice}
                                 </p>
                             </div>
                         </>
