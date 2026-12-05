@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
         catch (_: Exception) { model.finishAvatarPick(null, null) }
     }
     fun selectExportDestination() {
+        if (model.erasure.inFlight) return
         val ticket = exportRequest.begin { model.export?.selectDestination() } ?: return
         try { exportDestination.launch(model.content.label("export", "filenamePrefix") + PatientExportDocument.extension) }
         catch (_: Exception) { exportRequest.finish(); model.export?.cancel(ticket) }
@@ -98,7 +99,8 @@ class MainActivity : ComponentActivity() {
         // model is new and nothing is pending. Any other retained ticket is cancelled.
         val retained = model.export?.state?.value?.takeIf { it.step == ExportStep.SELECTING }?.ticket
         exportRequest.restorePending(savedInstanceState?.getBoolean(ExportPickerRequest.savedStateKey) == true, retained)
-        if (savedInstanceState != null && exportRequest.ticket == null) model.export?.state?.value?.ticket?.let { model.export?.cancel(it) }
+        if (savedInstanceState != null && exportRequest.ticket == null)
+            model.export?.state?.value?.takeIf { it.step == ExportStep.SELECTING }?.ticket?.let { model.export?.cancel(it) }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent {

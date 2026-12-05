@@ -111,7 +111,7 @@ private fun ViewSection(key: String, spec: ViewSpec, state: ViewState, catalog: 
         if (!spec.manualOnly) state.rows.forEach { row ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    spec.title?.let { path -> WorkspaceRows.text(row.data, path)?.let { Text(it.take(200), style = MaterialTheme.typography.titleSmall) } }
+                    spec.title?.let { path -> WorkspaceRows.text(row.data, path)?.let { Text(it.take(catalog.limits.name), style = MaterialTheme.typography.titleSmall) } }
                     spec.fields.forEach { field ->
                         val value = formatter.format(WorkspaceRows.value(row.data, field.path), field.format)
                         Text("${content.field(field.label)}: ${value ?: content.common("notProvided")}")
@@ -122,7 +122,7 @@ private fun ViewSection(key: String, spec: ViewSpec, state: ViewState, catalog: 
                         actions.forEach { action ->
                             val label = content.action(action.id, "label")
                             TextButton(onClick = { navigator.startAction(key, action.id, row) }, enabled = !state.busy,
-                                modifier = Modifier.semantics { contentDescription = rowTitle?.let { "$label: ${it.take(80)}" } ?: label }) {
+                                modifier = Modifier.semantics { contentDescription = rowTitle?.let { content.common("rowAction").replace("{action}", label).replace("{row}", it.take(catalog.limits.name)) } ?: label }) {
                                 Text(content.action(action.id, "label"))
                             }
                         }

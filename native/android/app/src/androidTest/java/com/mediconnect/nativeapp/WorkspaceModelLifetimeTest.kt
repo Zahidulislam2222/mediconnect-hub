@@ -212,6 +212,9 @@ class WorkspaceModelLifetimeTest {
         assertEquals(ErasureStep.WORKING, model.erasure.state.value.step); assertEquals(1, fake.featureCalls)
         model.back(); model.openAssistant(); model.openDestination("patientDashboard")
         assertEquals("patientSettings", model.navigator.state.value.destination?.id)
+        // No system picker may open (and silently cancel the DELETE) while the outcome is pending.
+        assertFalse(model.beginAvatarPick()); assertFalse(model.pauseForAvatarPicker())
+        assertEquals(ErasureStep.WORKING, model.erasure.state.value.step)
         val before = fake.signOuts
         model.hide()
         // The outcome is unknown: the session ends and is not restored on return.

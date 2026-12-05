@@ -113,7 +113,12 @@ class MessagingController(private val transport: FeatureTransport?, private val 
     private var sending: Job? = null
     /** Identifies the open conversation; reloading the conversation list does not stop its polling. */
     private var selection = 0L
-    private fun stopConversation() { selection++; poll?.cancel(); poll = null; history?.cancel(); history = null; sending?.cancel(); sending = null }
+    /** Stops the open conversation; returns true when a send was cancelled before its outcome was known. */
+    private fun stopConversation(): Boolean {
+        val interrupted = sending?.isActive == true
+        selection++; poll?.cancel(); poll = null; history?.cancel(); history = null; sending?.cancel(); sending = null
+        return interrupted
+    }
     override fun close() { stopConversation(); super.close() }
 
     fun open(identity: Identity) {
@@ -136,8 +141,8 @@ class MessagingController(private val transport: FeatureTransport?, private val 
 
     fun select(counterpart: Counterpart) {
         if (mutable.value.counterparts.none { it == counterpart }) return
-        stopConversation()
-        mutable.value = mutable.value.copy(selected = counterpart, messages = emptyList(), error = null, sending = false)
+        val interrupted = stopConversation()
+        mutable.value = mutable.value.copy(selected = counterpart, messages = emptyList(), error = if (interrupted) "sendInterrupted" else null, sending = false)
         refresh()
         val interval = (contract ?: return).refreshSeconds * 1000L
         val mine = selection
@@ -146,7 +151,10 @@ class MessagingController(private val transport: FeatureTransport?, private val 
         }
     }
 
-    fun back() { stopConversation(); mutable.value = mutable.value.copy(selected = null, messages = emptyList(), error = null) }
+    fun back() {
+        val interrupted = stopConversation()
+        mutable.value = mutable.value.copy(selected = null, messages = emptyList(), sending = false, error = if (interrupted) "sendInterrupted" else null)
+    }
 
     fun refresh(quiet: Boolean = false) {
         val transport = transport ?: return; val contract = contract ?: return
@@ -164,8 +172,10 @@ class MessagingController(private val transport: FeatureTransport?, private val 
                 mutable.value = mutable.value.copy(messages = history(response.body, identity, contract), busy = false, error = null)
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (_: Exception) {
-                // No stale conversation stays next to the error.
-                if (token == generation && mutable.value.selected == selected) mutable.value = mutable.value.copy(messages = emptyList(), busy = false, error = "failed")
+                // A requested refresh that fails clears the thread (no stale data next to the error); a failed background
+                // poll keeps what was last confirmed and shows the error.
+                if (token == generation && mutable.value.selected == selected)
+                    mutable.value = mutable.value.copy(messages = if (quiet) mutable.value.messages else emptyList(), busy = false, error = "failed")
             }
         }
     }
@@ -322,7 +332,7 @@ class BookingController(private val transport: FeatureTransport?, private val co
     fun choose(doctor: Doctor) {
         val transport = transport ?: return; val contract = contract ?: return
         if (mutable.value.doctors.none { it == doctor }) return
-        mutable.value = mutable.value.copy(step = BookingStep.SLOTS, doctor = doctor, slots = emptyList(), busy = true, error = null)
+        mutable.value = mutable.value.copy(step = BookingStep.SLOTS, doctor = doctor, slots = emptyList(), zone = null, busy = true, error = null)
         launch({ token, identity ->
             val schedulePath = WorkspaceBindings.path(contract.schedulePath,
                 BindingContext(identity, null, JSONObject().put("doctorId", doctor.id), null, emptyMap()))
@@ -352,7 +362,7 @@ class BookingController(private val transport: FeatureTransport?, private val co
     fun back() {
         when (mutable.value.step) {
             BookingStep.CONFIRM -> mutable.value = mutable.value.copy(step = BookingStep.SLOTS, slot = null)
-            BookingStep.SLOTS, BookingStep.TAKEN -> mutable.value = mutable.value.copy(step = BookingStep.DOCTORS, doctor = null, slots = emptyList(), error = null)
+            BookingStep.SLOTS, BookingStep.TAKEN -> mutable.value = mutable.value.copy(step = BookingStep.DOCTORS, doctor = null, slots = emptyList(), zone = null, error = null)
             else -> close()
         }
     }

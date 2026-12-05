@@ -17,6 +17,7 @@
     "done": "Done. The server confirmed the change.",
     "unconfirmed": "The request was sent, but the result couldn't be confirmed from the server. Nothing was retried automatically; refresh before trying again.",
     "loading": "Loading",
+    "rowAction": "{action}: {row}",
     "yes": "Yes",
     "no": "No",
     "required": "Required",
@@ -160,7 +161,7 @@
   "messaging": {
     "conversations": "Conversations", "noConversations": "Your conversations appear after a visit is booked.",
     "message": "Message", "send": "Send", "sending": "Sending…", "you": "You", "empty": "No messages yet.",
-    "sendFailed": "Your message wasn't sent. Nothing was retried automatically.",
+    "sendInterrupted": "Your last message was still sending when you left the conversation, so we can't tell whether it was delivered. Open the conversation to check before sending it again.", "sendFailed": "Your message wasn't sent. Nothing was retried automatically.",
     "refreshNote": "New messages appear while this screen is open."
   },
   "assistant": {
@@ -171,7 +172,7 @@
     "failed": "The assistant is unavailable right now. Nothing was retried automatically.",
     "remaining": "Questions left today", "human": "Need a person? Use Messages to contact your clinician.",
     "you": "You", "author": "MediConnect assistant (AI)",
-    "humanStaff": "Need a person? Contact your MediConnect administrator."
+    "humanStaff": "Need a person? Contact your clinic team."
   },
   "symptoms": {
     "intro": "Describe your symptoms. An AI model gives general guidance; it is not a diagnosis.",

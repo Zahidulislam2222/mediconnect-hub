@@ -77,6 +77,20 @@ class WorkspaceFeaturesTest {
         assertEquals(listOf(true, false), history.map { it.mine })
     }
 
+    @Test fun aFailedBackgroundPollKeepsTheThreadButARequestedRefreshClearsIt() {
+        val own = "{\"existingBookings\":[{\"patientId\":\"${patient.subject}\",\"doctorId\":\"d1\",\"doctorName\":\"Test Doctor\"}]}"
+        val thread = "[{\"senderId\":\"d1\",\"text\":\"Hi\",\"timestamp\":\"2026-12-01T10:00:00Z\"}]"
+        val transport = FakeTransport(ok(own), ok(thread), fail(503), fail(503))
+        val controller = MessagingController(transport, catalog.messaging, scope)
+        controller.open(patient); controller.select(controller.state.value.counterparts.single())
+        assertEquals(1, controller.state.value.messages.size)
+        controller.refresh(quiet = true)
+        assertEquals(1, controller.state.value.messages.size); assertEquals("failed", controller.state.value.error)
+        controller.refresh()
+        assertTrue(controller.state.value.messages.isEmpty()); assertEquals("failed", controller.state.value.error)
+        controller.close()
+    }
+
     @Test fun sendingPostsTheRouteEventOnceAndNeverRetries() {
         val transport = FakeTransport(ok("{\"existingBookings\":[{\"patientId\":\"${patient.subject}\",\"doctorId\":\"d1\",\"doctorName\":\"Dr\"}]}"),
             ok("[]"), fail(500))
@@ -196,6 +210,16 @@ class WorkspaceFeaturesTest {
         val body = JSONObject("{\"existingBookings\":[{\"timeSlot\":\"2026-12-24T15:00:00Z\",\"status\":\"CANCELLED\"}," +
             "{\"status\":\"booked\",\"resource\":{\"start\":\"2026-12-24T15:30:00+00:00\"}}]}")
         assertEquals(listOf(Instant.parse("2026-12-24T15:30:00Z")), BookingController.takenSlots(body, catalog.booking))
+    }
+
+    @Test fun theClinicianZoneIsShownOnlyForTheChosenClinician() {
+        val transport = FakeTransport(ok("{\"doctors\":[{\"doctorId\":\"d1\",\"name\":\"Test Doctor\"}]}"),
+            ok(schedule.toString()), ok("{\"existingBookings\":[]}"))
+        val controller = BookingController(transport, catalog.booking, scope, { null }, { true }, { Instant.parse("2026-12-24T14:10:00Z") })
+        controller.open(patient); controller.choose(controller.state.value.doctors.single())
+        assertEquals(newYork, controller.state.value.zone)
+        controller.back()
+        assertNull(controller.state.value.zone)
     }
 
     @Test fun bookingWithoutPaymentProviderSendsNothing() {

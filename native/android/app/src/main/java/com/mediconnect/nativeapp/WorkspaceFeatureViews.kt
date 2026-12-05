@@ -83,7 +83,7 @@ fun BookingPanel(model: WorkspaceModel) {
                 Text(content.section("booking", "chooseSlot"))
                 // As on the web, times are labelled in the clinician's zone (the schedule's zone).
                 val zone = state.zone ?: ZoneId.systemDefault()
-                Text("${content.section("booking", "timezoneNote")} ${zone.id}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                state.zone?.let { Text("${content.section("booking", "timezoneNote")} ${it.id}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 if (!state.busy && state.error == null && state.slots.isEmpty()) Text(content.section("booking", "noSlots"))
                 // As on the web, a day is chosen first; every free slot of the horizon stays reachable.
                 val days = state.slots.groupBy { it.atZone(zone).toLocalDate() }
@@ -128,7 +128,7 @@ fun MessagesPanel(model: WorkspaceModel) {
     val state by model.messaging.state.collectAsStateWithLifecycle()
     var draft by remember(state.selected) { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        state.error?.let { Status(if (it == "sendFailed") content.section("messaging", "sendFailed") else content.common("failed"), error = true) }
+        state.error?.let { Status(if (it == "sendFailed" || it == "sendInterrupted") content.section("messaging", it) else content.common("failed"), error = true) }
         val selected = state.selected
         if (selected == null) {
             Heading(content.section("messaging", "conversations"))
@@ -199,8 +199,8 @@ fun AssistantPanel(model: WorkspaceModel) {
         TextButton(onClick = { model.assistant.close() }) { Text(content.common("back")) }
         Text(content.section("assistant", "title"), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
         Text(content.section("assistant", "disclosure"))
-        val messagesOffered = model.state.collectAsStateWithLifecycle().value.identity?.role.let { it == Role.PATIENT || it == Role.DOCTOR }
-        Text(content.section("assistant", if (messagesOffered) "human" else "humanStaff"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val patient = model.state.collectAsStateWithLifecycle().value.identity?.role == Role.PATIENT
+        Text(content.section("assistant", if (patient) "human" else "humanStaff"), color = MaterialTheme.colorScheme.onSurfaceVariant)
         state.turns.forEachIndexed { index, turn ->
             val announce = if (index == state.turns.lastIndex && !turn.mine) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier
             Card(Modifier.fillMaxWidth().then(announce)) {
@@ -249,7 +249,9 @@ fun SettingsPanel(model: WorkspaceModel, activity: ComponentActivity) {
         when (avatar.step) {
             AvatarStep.UNAVAILABLE -> Text(content.section("avatar", "unavailable"))
             else -> {
-                Button(onClick = { host?.pickAvatar() }, enabled = avatar.step != AvatarStep.UPLOADING) { Text(content.section("avatar", "choose")) }
+                Button(onClick = { host?.pickAvatar() }, enabled = avatar.step != AvatarStep.UPLOADING && erasure.step != ErasureStep.WORKING) {
+                    Text(content.section("avatar", "choose"))
+                }
                 when (avatar.step) {
                     AvatarStep.UPLOADING -> Status(content.section("avatar", "uploading"))
                     AvatarStep.SAVED -> Status(content.section("avatar", "saved"))
@@ -259,7 +261,8 @@ fun SettingsPanel(model: WorkspaceModel, activity: ComponentActivity) {
                 }
             }
         }
-        PatientExportActions(export, model.content, { model.export?.download() }, { host?.selectExportDestination() })
+        // No system picker may open while an account deletion is being sent.
+        if (erasure.step != ErasureStep.WORKING) PatientExportActions(export, model.content, { model.export?.download() }, { host?.selectExportDestination() })
         ErasureSection(erasure, content) { model.erasure.submit(it, content.section("erasure", "phrase")) }
     }
 }
@@ -275,7 +278,7 @@ fun ErasureSection(erasure: ErasureState, content: WorkspaceContent, submit: (St
         val phrase = content.section("erasure", "phrase")
         when (erasure.step) {
             ErasureStep.IDLE, ErasureStep.FAILED, ErasureStep.CHANGED, ErasureStep.RETRY -> {
-                OutlinedTextField(typed, { typed = it.take(32) }, Modifier.fillMaxWidth(), singleLine = true,
+                OutlinedTextField(typed, { typed = it.take(phrase.length) }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text(content.section("erasure", "phraseLabel")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text))
                 OutlinedButton(onClick = { confirming = true }, enabled = typed == phrase) { Text(content.section("erasure", "start")) }
             }

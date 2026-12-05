@@ -69,6 +69,8 @@ class WorkspaceModel @JvmOverloads constructor(
     private val mutable = MutableStateFlow(WorkspaceState())
     val state = mutable.asStateFlow()
     private var operation: Job? = null
+    /** Sign-out started after an interrupted erasure; a new sign-in waits for it, so it cannot end the new session. */
+    private var pendingSignOut: Job? = null
     private var expiry: Job? = null
     private var generation = 0L
 
@@ -96,7 +98,7 @@ class WorkspaceModel @JvmOverloads constructor(
         mutable.value = WorkspaceState(visible = visible)
         if (erasureInterrupted) {
             runtime?.requiresExplicitSignIn = true
-            scope.launch { runCatching { runtime?.sessions?.signOut() } }
+            pendingSignOut = scope.launch { runCatching { runtime?.sessions?.signOut() } }
             mutable.value = mutable.value.copy(notice = workspaceContent.section("erasure", "interrupted"))
         }
     }
@@ -143,6 +145,7 @@ class WorkspaceModel @JvmOverloads constructor(
         if (email.isBlank() || password.isEmpty() || mutable.value.busy) return
         runtime.requiresExplicitSignIn = true
         runOperation("signInFailed") {
+            pendingSignOut?.join()
             runtime.sessions.signOut()
             currentCoroutineContext().ensureActive()
             val result = runtime.sessions.signIn(email.trim(), password)
@@ -222,6 +225,7 @@ class WorkspaceModel @JvmOverloads constructor(
 
     fun pauseForExportPicker(ticket: java.util.UUID): Boolean {
         val identity = mutable.value.identity ?: return false
+        if (erasure.inFlight) return false
         if (export?.state?.value != ExportState(ExportStep.SELECTING, ticket) || identity.expiresAt <= Instant.now()) return false
         closeForPicker(keepExport = true)
         return true
@@ -251,6 +255,8 @@ class WorkspaceModel @JvmOverloads constructor(
      * photo request) and the verified session is cleared, as for any backgrounding. Settings reopen on return.
      */
     private fun closeForPicker(keepExport: Boolean) {
+        // Pickers are refused while an erasure is in flight; if one is still running, end the session as for backgrounding.
+        if (erasure.inFlight) { reset(visible = false); return }
         navigator.close(); booking.close(); messaging.close(); symptoms.close(); assistant.close(); erasure.close()
         settings?.close(); cancellation.close()
         if (keepExport) avatar.close() else export?.close()
@@ -276,7 +282,7 @@ class WorkspaceModel @JvmOverloads constructor(
         if (confirmed) refresh()
     }
 
-    private fun expireSession() { reset(); mutable.value = WorkspaceState(error = "sessionExpired") }
+    private fun expireSession() { reset(); mutable.value = mutable.value.copy(error = "sessionExpired") }
 
     /** Destinations offered to the signed-in role; patient and doctor wait for a verified own profile. */
     fun destinations(): List<Destination> {
@@ -333,7 +339,7 @@ class WorkspaceModel @JvmOverloads constructor(
 
     fun beginAvatarPick(): Boolean {
         val identity = mutable.value.identity ?: return false
-        if (avatarPicking || identity.expired() || avatar.state.value.step == AvatarStep.UPLOADING) return false
+        if (avatarPicking || erasure.inFlight || identity.expired() || avatar.state.value.step == AvatarStep.UPLOADING) return false
         avatarPicking = true; return true
     }
 
@@ -349,7 +355,7 @@ class WorkspaceModel @JvmOverloads constructor(
 
     fun pauseForAvatarPicker(): Boolean {
         val identity = mutable.value.identity ?: return false
-        if (!avatarPicking || identity.expired()) return false
+        if (!avatarPicking || erasure.inFlight || identity.expired()) return false
         closeForPicker(keepExport = false)
         return true
     }
@@ -373,7 +379,7 @@ class WorkspaceModel @JvmOverloads constructor(
             catch (failure: Exception) {
                 if (current == generation) {
                     val authFailed = failure is ApiFailure && failure.status == 401
-                    if (authFailed) { reset(); mutable.value = WorkspaceState(error = "sessionExpired") }
+                    if (authFailed) { reset(); mutable.value = mutable.value.copy(error = "sessionExpired") }
                     else mutable.value = mutable.value.copy(error = when {
                         failure is ApiFailure && failure.status == 403 -> "accessDenied"
                         mutable.value.identity != null -> "unavailable"
