@@ -1,6 +1,7 @@
 package com.mediconnect.nativeapp
 
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -28,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,8 +51,42 @@ import com.amplifyframework.auth.cognito.challengeResponse
 
 class MainActivity : ComponentActivity() {
     private val model: WorkspaceModel by viewModels()
+    private val exportRequest = ExportPickerRequest()
+    private val exportDestination = registerForActivityResult(ActivityResultContracts.CreateDocument(PatientExportDocument.mimeType)) { uri ->
+        val ticket = exportRequest.finish()
+        if (ticket != null) {
+            if (uri == null) model.export?.cancel(ticket)
+            else if (model.returnFromExportPicker(ticket)) {
+                model.export?.save(ticket) { bytes, valid -> PatientExportDocument.write(contentResolver, uri, bytes, valid) }
+            }
+        }
+    }
+    private val avatarPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val bytes = uri?.let { readBounded(it, (model.catalog?.avatar?.maxBytes ?: 0) + 1) }
+        model.finishAvatarPick(bytes, uri?.let { contentResolver.getType(it) })
+    }
+    /** Reads at most [limit] bytes; a larger file is returned truncated and then rejected by size. */
+    private fun readBounded(uri: android.net.Uri, limit: Int): ByteArray? = try {
+        contentResolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream(); val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (out.size() < limit) { val read = input.read(buffer, 0, minOf(buffer.size, limit - out.size())); if (read < 0) break; out.write(buffer, 0, read) }
+            out.toByteArray()
+        }
+    } catch (_: Exception) { null }
+    fun pickAvatar() {
+        if (!model.beginAvatarPick()) return
+        try { avatarPicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+        catch (_: Exception) { model.finishAvatarPick(null, null) }
+    }
+    fun selectExportDestination() {
+        val ticket = exportRequest.begin { model.export?.selectDestination() } ?: return
+        try { exportDestination.launch(model.content.label("export", "filenamePrefix") + PatientExportDocument.extension) }
+        catch (_: Exception) { exportRequest.finish(); model.export?.cancel(ticket) }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        exportRequest.restorePending(savedInstanceState?.getBoolean(ExportPickerRequest.savedStateKey) == true)
+        if (savedInstanceState != null) model.export?.state?.value?.ticket?.let { model.export?.cancel(it) }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent {
@@ -62,12 +98,20 @@ class MainActivity : ComponentActivity() {
             val profile by model.profile.state.collectAsStateWithLifecycle()
             val registration by model.registration.state.collectAsStateWithLifecycle()
             val settings = model.settings?.state?.collectAsStateWithLifecycle()?.value ?: SettingsState()
+            val export = model.export?.state?.collectAsStateWithLifecycle()?.value ?: ExportState()
+            val workspace by model.navigator.state.collectAsStateWithLifecycle()
+            val assistant by model.assistant.state.collectAsStateWithLifecycle()
             MobileTheme(model.content) {
                 val canReturnHome = state.identity == null && !state.busy && !state.challenge &&
                     recovery.step == RecoveryStep.CLOSED && registration.step == RegistrationStep.CLOSED
                 BackHandler(enabled = !welcome && canReturnHome) { welcome = true }
+                BackHandler(enabled = workspace.destination != null) { model.back() }
+                BackHandler(enabled = assistant.open) { model.assistant.close() }
+                workspace.link?.let { link -> LaunchedEffect(link) { model.navigator.consumeLink(); openExternal(link) } }
                 if (welcome && state.identity == null && !state.challenge) {
                     JourneyWelcome(journey) { welcome = false }
+                } else if (state.identity != null && workspace.destination?.kind == DestinationKind.LIBRARY && state.visible) {
+                    JourneyLibrary(journey, EditorialKind.KNOWLEDGE) { model.back() }
                 } else {
                 WorkspaceScreen(state, model.content, model.configured, BuildConfig.RESIDENCY,
                     model::signIn, model::confirm, model::signOut, model::refresh,
@@ -79,14 +123,38 @@ class MainActivity : ComponentActivity() {
                     settings = settings, openSettings = model::openSettings,
                     editSettings = { model.settings?.edit(it) }, saveSettings = { model.settings?.save() },
                     discardSettings = { model.settings?.discard() }, reloadSettings = { model.settings?.reload() },
-                    closeSettings = { model.settings?.close() }, settingsAvailable = model.settings != null,
-                    homeLabel = journey.home, returnHome = if (canReturnHome) ({ welcome = true }) else null)
+                    closeSettings = model::closeSettings, settingsAvailable = model.settings != null,
+                    export = export, prepareExport = { model.export?.download() }, saveExport = ::selectExportDestination,
+                    homeLabel = journey.home, returnHome = if (canReturnHome) ({ welcome = true }) else null,
+                    workspaceHome = model.destinations().takeIf { it.isNotEmpty() }?.let { destinations ->
+                        { WorkspaceHome(destinations, model.workspaceContent, !state.busy, model::openDestination,
+                            if (model.assistant.available) model::openAssistant else null) }
+                    },
+                    destinationScreen = when {
+                        state.identity == null -> null
+                        assistant.open -> ({ AssistantPanel(model) })
+                        workspace.destination != null -> ({ DestinationScreen(workspace, model, this@MainActivity) })
+                        else -> null
+                    })
                 }
             }
         }
     }
     override fun onStart() { super.onStart(); model.resume() }
-    override fun onStop() { model.hide(); super.onStop() }
+    private fun openExternal(link: String) {
+        val safe = SafeLinks.https(link) ?: return
+        try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(safe))) }
+        catch (_: android.content.ActivityNotFoundException) { }
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(ExportPickerRequest.savedStateKey, exportRequest.pending)
+        super.onSaveInstanceState(outState)
+    }
+    override fun onStop() {
+        val ticket = exportRequest.ticket
+        if ((ticket == null || !model.pauseForExportPicker(ticket)) && !model.pauseForAvatarPicker()) model.hide()
+        super.onStop()
+    }
 }
 
 @Composable
@@ -115,7 +183,9 @@ fun WorkspaceScreen(state: WorkspaceState, content: MobileContent, configured: B
                     settings: SettingsState = SettingsState(), settingsAvailable: Boolean = false,
                     openSettings: () -> Unit = {}, editSettings: (PatientSettingsDraft) -> Unit = {},
                     saveSettings: () -> Unit = {}, discardSettings: () -> Unit = {}, reloadSettings: () -> Unit = {}, closeSettings: () -> Unit = {},
-                    homeLabel: String = "", returnHome: (() -> Unit)? = null) {
+                    export: ExportState = ExportState(), prepareExport: () -> Unit = {}, saveExport: () -> Unit = {},
+                    homeLabel: String = "", returnHome: (() -> Unit)? = null,
+                    workspaceHome: (@Composable () -> Unit)? = null, destinationScreen: (@Composable () -> Unit)? = null) {
     CancellationDialog(cancellation, content, confirmCancellation, checkCancellation, closeCancellation)
     Scaffold { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -142,6 +212,7 @@ fun WorkspaceScreen(state: WorkspaceState, content: MobileContent, configured: B
                 return@LazyColumn
             }
             state.error?.let { key -> item { Text(content.text(key), color = MaterialTheme.colorScheme.error) } }
+            state.notice?.let { notice -> item { Text(notice) } }
             if (state.identity == null) {
                 item { SignInForm(state, content, signIn, confirm, signOut, openRecovery, openRegistration) }
             } else {
@@ -151,6 +222,10 @@ fun WorkspaceScreen(state: WorkspaceState, content: MobileContent, configured: B
                         TextButton(onClick = signOut) { Text(content.text("signOut")) }
                     }
                 }
+                if (destinationScreen != null) {
+                    item { destinationScreen() }
+                    return@LazyColumn
+                }
                 if (state.identity.role == Role.PATIENT || state.identity.role == Role.DOCTOR) {
                     if (profile.step != ProfileStep.READY && profile.step != ProfileStep.CLOSED) {
                         item { ProfileSetup(profile, state.identity.role, content, policies, acceptProfile, saveProfile, checkProfile) }
@@ -159,10 +234,12 @@ fun WorkspaceScreen(state: WorkspaceState, content: MobileContent, configured: B
                     if (state.identity.role == Role.PATIENT && settingsAvailable && profile.step == ProfileStep.READY) {
                         if (settings.step != SettingsStep.CLOSED) {
                             item { PatientSettingsForm(settings, content, editSettings, saveSettings, discardSettings, reloadSettings, closeSettings) }
+                            item { PatientExportActions(export, content, prepareExport, saveExport) }
                             return@LazyColumn
                         }
                         item { TextButton(onClick = openSettings, enabled = !state.busy) { Text(content.label("settings", "open")) } }
                     }
+                    if (profile.step == ProfileStep.READY) workspaceHome?.let { home -> item { home() } }
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(content.text("appointments"), style = MaterialTheme.typography.headlineSmall)
@@ -183,7 +260,7 @@ fun WorkspaceScreen(state: WorkspaceState, content: MobileContent, configured: B
                     if (state.next != null) item {
                         Button(onClick = { refresh(true) }, enabled = !state.busy) { Text(content.text("loadMore")) }
                     }
-                } else item { Text(content.text("roleUnavailable")) }
+                } else if (workspaceHome != null) item { workspaceHome() } else item { Text(content.text("roleUnavailable")) }
             }
             if (state.busy) item { CircularProgressIndicator() }
         }

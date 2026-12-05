@@ -16,6 +16,11 @@ interface WorkspaceAppointments : CancellationService {
 interface WorkspaceServices {
     val sessions: SignInSession
     val patientSettings: PatientSettingsService? get() = null
+    val patientExport: PatientExportService? get() = null
+    val catalog: WorkspaceCatalog? get() = null
+    val workspace: WorkspaceGateway? get() = null
+    val features: FeatureTransport? get() = null
+    val avatarStorage: AvatarStorage? get() = null
     val profiles: ProfileService
     val appointments: WorkspaceAppointments
     val contract: MobileContract

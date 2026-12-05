@@ -1,6 +1,7 @@
 {
   "requestTimeoutSeconds": 30,
   "maxResponseBytes": 1048576,
+  "payments": { "publishableKey": "" },
   "regions": {
     "US": {
       "awsRegion": "",
@@ -14,7 +15,9 @@
         "staff": "",
         "admin": ""
       },
-      "issuer": ""
+      "issuer": "",
+      "identityPoolId": "",
+      "patientStorage": { "endpoint": "", "region": "" }
     },
     "EU": {
       "awsRegion": "",
@@ -28,7 +31,9 @@
         "staff": "",
         "admin": ""
       },
-      "issuer": ""
+      "issuer": "",
+      "identityPoolId": "",
+      "patientStorage": { "endpoint": "", "region": "" }
     }
   }
 }
