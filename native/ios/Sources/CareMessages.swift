@@ -190,7 +190,7 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
     @discardableResult func send(_ text: String) -> Bool {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let identity, let service, let contact = selected, !busy, !message.isEmpty else { return false }
-        // UTF-16 code units, the unit the server's JavaScript length check uses.
+        // UTF-16 code units, the same unit the assistant and web clients count (JavaScript string length).
         guard message.utf16.count <= maxMessageLength else { step = .tooLong; return false }
         run(.sending, failure: .unconfirmed) { [weak self] in
             try await service.send(identity: identity, contact: contact, text: message)

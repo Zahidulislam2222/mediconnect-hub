@@ -217,7 +217,15 @@ final class WorkspaceModelLifetimeTests: XCTestCase {
         model.refresh(); await model.operation?.value
         XCTAssertEqual(model.settings?.state, SettingsState()); XCTAssertNil(model.identity)
         XCTAssertEqual(model.profile.state.step, .closed); XCTAssertEqual(model.message, "sessionExpired")
-        XCTAssertFalse(model.busy)
+        XCTAssertFalse(model.busy); XCTAssertTrue(fake.required)
+    }
+    @MainActor func testRefreshWithSwitchedAccountEndsTheSession() async throws {
+        let fake = Fake(); let model = try await settingsModel(fake); defer { model.hide() }
+        let other = Identity(subject: "test-other", role: .patient, expiresAt: Date().addingTimeInterval(3600))
+        fake.session = { SessionAccess(identity: other, token: "test-token") }
+        model.refresh(); await model.operation?.value
+        XCTAssertNil(model.identity); XCTAssertTrue(model.appointments.isEmpty)
+        XCTAssertEqual(model.message, "sessionExpired"); XCTAssertTrue(fake.required); XCTAssertFalse(model.busy)
     }
 
 }

@@ -68,8 +68,12 @@ private func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).map { S
 /// Messages service whose send stays in flight briefly, so a test can interrupt it.
 @MainActor private final class CareMessagesFake: CareMessageService {
     var sends = 0
+    var slowHistory = false
     func contacts(identity: Identity) async throws -> [CareContact] { [CareContact(id: "doc-1", name: "Dr Test")] }
-    func history(identity: Identity, contact: CareContact) async throws -> [CareMessage] { [] }
+    func history(identity: Identity, contact: CareContact) async throws -> [CareMessage] {
+        if slowHistory { try await Task.sleep(nanoseconds: 2_000_000_000) }
+        return []
+    }
     func send(identity: Identity, contact: CareContact, text: String) async throws {
         sends += 1
         try await Task.sleep(nanoseconds: 200_000_000)
@@ -556,6 +560,12 @@ final class WorkspaceFeatureTests: XCTestCase {
             XCTAssertEqual(model.step, .loaded)
         }
         model.open(owner); await reach()
+        // The limit counts UTF-16 units: six emoji are 12 units against a limit of 10.
+        let small = CareMessages(service: fake, maxMessageLength: 10)
+        small.open(owner); small.loadContacts(); await small.operation?.value
+        small.select(small.contacts.first); await small.operation?.value
+        XCTAssertFalse(small.send(String(repeating: "😀", count: 6))); XCTAssertEqual(small.step, .tooLong)
+        small.close()
         XCTAssertTrue(model.send("Hello")); XCTAssertEqual(model.step, .sending)
         model.close()
         model.open(owner); XCTAssertTrue(model.interrupted)
@@ -567,6 +577,13 @@ final class WorkspaceFeatureTests: XCTestCase {
         // Reloading that conversation shows whether it arrived, which clears the note.
         await reach(); XCTAssertFalse(model.interrupted)
         model.send("Third"); model.forget(); model.open(owner); XCTAssertFalse(model.interrupted)
+        // Once the server accepted the send, closing during the history reload is not an interruption.
+        await reach()
+        fake.slowHistory = true
+        XCTAssertTrue(model.send("Accepted"))
+        for _ in 0..<100 where model.step == .sending { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(model.step, .loading)
+        model.close(); model.open(owner); XCTAssertFalse(model.interrupted)
     }
 
     @MainActor func testSignOutAndBackgroundClearEveryWorkspaceStore() async throws {
