@@ -45,8 +45,8 @@ export const LoginCard: React.FC<LoginCardProps> = ({
         </div>
         <Tabs value={selectedRegion} onValueChange={(v) => setSelectedRegion(v as Region)} className="w-[130px]">
           <TabsList className="grid w-full grid-cols-2 h-8 rounded-lg bg-background">
-            <TabsTrigger value="US" aria-controls={undefined} className="text-xs rounded-md data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">US</TabsTrigger>
-            <TabsTrigger value="EU" aria-controls={undefined} className="text-xs rounded-md data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">EU</TabsTrigger>
+            <TabsTrigger value="US" disabled={loading} aria-controls={undefined} className="text-xs rounded-md data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">US</TabsTrigger>
+            <TabsTrigger value="EU" disabled={loading} aria-controls={undefined} className="text-xs rounded-md data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">EU</TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -64,10 +64,10 @@ export const LoginCard: React.FC<LoginCardProps> = ({
             className="mb-6"
           >
             <TabsList className="grid w-full grid-cols-2 rounded-xl h-11 bg-secondary/70">
-              <TabsTrigger value="patient" aria-controls={undefined} className="gap-2 rounded-lg text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm">
+              <TabsTrigger value="patient" disabled={loading} aria-controls={undefined} className="gap-2 rounded-lg text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm">
                 <User className="h-4 w-4" /> Patient
               </TabsTrigger>
-              <TabsTrigger value="provider" aria-controls={undefined} className="gap-2 rounded-lg text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm">
+              <TabsTrigger value="provider" disabled={loading} aria-controls={undefined} className="gap-2 rounded-lg text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm">
                 <Building2 className="h-4 w-4" /> Doctor
               </TabsTrigger>
             </TabsList>
@@ -92,6 +92,7 @@ export const LoginCard: React.FC<LoginCardProps> = ({
                 <Label htmlFor="password" className="text-sm font-medium">Password</Label>
                 <button
                   type="button"
+                  disabled={loading}
                   onClick={() => setAuthStep('forgot-password')}
                   className="text-xs text-primary hover:text-primary/80 font-medium transition-colors"
                 >
@@ -124,6 +125,8 @@ export const LoginCard: React.FC<LoginCardProps> = ({
           <div className="mt-6 text-center text-sm text-muted-foreground">
             Don't have an account?{" "}
             <button
+              type="button"
+              disabled={loading}
               onClick={() => setAuthStep("signup")}
               className="text-primary font-semibold hover:text-primary/80 transition-colors"
             >

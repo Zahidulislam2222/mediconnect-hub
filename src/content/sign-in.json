@@ -1,0 +1,11 @@
+{
+  "checkingSession": "Checking your session…",
+  "serviceStartingTitle": "Service is starting",
+  "serviceStartingDescription": "Your account could not be loaded yet because the service is waking up. You have been signed out; please sign in again in a minute.",
+  "notCompletedTitle": "Sign-in not completed",
+  "notCompletedDescription": "Your account could not be loaded. Please try again.",
+  "termsDeclinedTitle": "Terms not accepted",
+  "termsDeclinedDescription": "You were not signed in. Accept the current terms to finish setting up your account.",
+  "termsAcceptedTitle": "Terms accepted",
+  "termsAcceptedDescription": "Sign in once more to finish setting up your account."
+}

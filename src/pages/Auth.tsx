@@ -3,7 +3,7 @@ import { getPendingAcceptance, recordTermsAcceptance, consentContent } from "@/l
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 // AWS Imports
 import { Amplify } from 'aws-amplify';
@@ -14,7 +14,8 @@ import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { HeartPulse, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { PublicHeader } from "@/components/PublicHeader";
-import { api, HttpResponseError } from "@/lib/api";
+import { api, HttpResponseError, isTransientFailure } from "@/lib/api";
+import { sessionRecovery, signInContent } from "@/lib/sign-in-recovery";
 import { isProfileMissing, verifyOwnProfile } from "@/lib/profile-bootstrap";
 import { publicEnv, isProductionBuild } from "@/config/env";
 import { setUser, getUser, markAuthenticated, clearAllSensitive } from "@/lib/secure-storage";
@@ -31,6 +32,9 @@ import { CredentialUpload } from "@/components/auth/CredentialUpload";
 
 type AuthStep = "login" | "signup" | "confirm-signup" | "mfa-setup" | "mfa-verify" | "identity" | "diploma-upload" | "forgot-password" | "reset-password";
 type Region = "US" | "EU";
+/** ok: routed; needs-terms: no profile and no terms acceptance for this account; signout: definite failure;
+ * retry-later: the service is still starting. Every outcome except ok ends the session. */
+type VerifyOutcome = 'ok' | 'needs-terms' | 'signout' | 'retry-later';
 
 interface PatientProfile {
   patientId?: string;
@@ -63,6 +67,13 @@ export default function Auth() {
   const [authStep, setAuthStep] = useState<AuthStep>("login");
   const [needsAcceptance, setNeedsAcceptance] = useState(false);
   const [acceptedCurrentTerms, setAcceptedCurrentTerms] = useState(false);
+  // Account the terms dialog is for (token email); its acceptance is recorded for that account only.
+  const [termsAccount, setTermsAccount] = useState("");
+  // The Cognito client configuration the current session was signed in with (see endSession).
+  const sessionClient = useRef<ReturnType<typeof Amplify.getConfig> | null>(null);
+  // A late result after the user left this page must not navigate or open dialogs.
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [loading, setLoading] = useState(false);
   
   const [selectedRegion, setSelectedRegion] = useState<Region>(
@@ -111,36 +122,127 @@ export default function Auth() {
     clearAllSensitive();
   };
 
-  async function checkSession(isFreshLogin: boolean = false) {
+  /** The terms dialog was closed without accepting; the session already ended when it opened (T8-32). */
+  const declineTermsAcceptance = () => {
+    setNeedsAcceptance(false);
+    setAcceptedCurrentTerms(false);
+    setTermsAccount("");
+    toast({ title: signInContent.termsDeclinedTitle, description: signInContent.termsDeclinedDescription });
+  };
+
+  /** Terms accepted for the account that needed them: the next password sign-in registers it (T8-32). */
+  const acceptTermsAndSignInAgain = () => {
+    recordTermsAcceptance(termsAccount);
+    setNeedsAcceptance(false);
+    setAcceptedCurrentTerms(false);
+    setTermsAccount("");
+    setAuthStep("login");
+    setOtpValue("");
+    toast({ title: signInContent.termsAcceptedTitle, description: signInContent.termsAcceptedDescription });
+  };
+
+  // Region/role choices re-point Amplify, so they wait while a sign-in is in flight (both cards).
+  const chooseUserType = (value: "patient" | "provider") => { if (!loading) setUserType(value); };
+  const chooseRegion = (value: Region) => { if (!loading) setSelectedRegion(value); };
+
+  /**
+   * Ends the Cognito session and local data. Amplify clears the stored tokens locally whatever the revoke call does;
+   * the revoke itself uses the configured pool, app client and region, so it runs under the configuration the sign-in
+   * used, even if the page re-pointed Amplify since (region or role switch). The page's choice is put back only if
+   * nothing else configured Amplify while the revoke was pending (another login page may have mounted) (T8-32
+   * reviews 4-5). signOut throws only for a missing Cognito configuration (no OAuth is configured).
+   */
+  const endSession = async () => {
+    const owner = sessionClient.current;
+    const before = Amplify.getConfig();
+    if (owner) Amplify.configure(owner);
+    const ours = Amplify.getConfig();
     try {
-      const user = await getCurrentUser();
-      if (user) {
-        const session = await fetchAuthSession();
-        const token = session.tokens?.idToken?.toString();
-        
-        if (token) {
-          const success = await strictVerifyAndRedirect(user.userId, token, isFreshLogin);
-          if (!success) {
-            await signOut();
-            clearAuthData(); 
-          }
+      await signOut().catch(() => undefined);
+    } finally {
+      if (owner && Amplify.getConfig() === ours) Amplify.configure(before);
+      sessionClient.current = null;
+    }
+    clearAuthData();
+  };
+
+  /**
+   * Loads the signed-in account and routes it. Any outcome other than ok ends the session, so a half-finished
+   * sign-in is never left on a shared device (dashboards accept any Cognito session). A missing terms acceptance
+   * opens the terms dialog after sign-out (T8-32); a service that is still starting gets its own message (T8-34).
+   * Returns the outcome so callers can reset their step.
+   */
+  async function checkSession(isFreshLogin: boolean = false): Promise<VerifyOutcome | 'none'> {
+    let signedIn = false;
+    try {
+      if (!isFreshLogin) sessionClient.current = Amplify.getConfig();
+      // No stored session is the normal signed-out case. Any other rejection (stored tokens that cannot be refreshed,
+      // or a just-completed sign-in that cannot be read) ends that session too, so its tokens do not stay behind.
+      let noSession = false;
+      const user = await getCurrentUser().catch((error: unknown) => {
+        noSession = (error as { name?: string } | null)?.name === 'UserUnAuthenticatedException';
+        return null;
+      });
+      if (!user) {
+        if (noSession && !isFreshLogin) clearAuthData(); else await endSession();
+        if (isFreshLogin) {
+          toast({ variant: "destructive", title: signInContent.notCompletedTitle, description: signInContent.notCompletedDescription });
+        }
+        return 'none';
+      }
+      signedIn = true;
+      const session = await fetchAuthSession();
+      const token = session.tokens?.idToken?.toString();
+      if (!token) throw new Error('SESSION_WITHOUT_TOKEN');
+      const outcome = await strictVerifyAndRedirect(user.userId, token, isFreshLogin);
+      if (outcome !== 'ok') {
+        await endSession();
+        if (outcome === 'needs-terms') {
+          // The dialog itself explains what is missing (no duplicate toast); after leaving the page, a toast does.
+          if (mounted.current) setNeedsAcceptance(true);
+          else toast({ variant: "destructive", title: consentContent.missingTitle, description: consentContent.missingDescription });
+        } else if (outcome === 'retry-later') {
+          toast({ variant: "destructive", title: signInContent.serviceStartingTitle, description: signInContent.serviceStartingDescription });
+        } else if (isFreshLogin) {
+          toast({ variant: "destructive", title: signInContent.notCompletedTitle, description: signInContent.notCompletedDescription });
         }
       }
+      return outcome;
     } catch (error) {
-      clearAuthData(); 
+      // A session whose token cannot be read or refreshed is ended too, not only forgotten locally.
+      if (signedIn) await endSession(); else clearAuthData();
+      if (signedIn && isFreshLogin) {
+        toast({ variant: "destructive", title: signInContent.notCompletedTitle, description: signInContent.notCompletedDescription });
+      }
+      return 'none';
     } finally {
       setIsCheckingSession(false);
     }
   }
 
-  const strictVerifyAndRedirect = async (userId: string, token: string, isFreshLogin: boolean = false) => {
+  // Reads the own profile, retrying while the service wakes up (a cold start can exceed the client timeout).
+  const readOwnProfile = async (profilePath: string) => {
+    // Bounded by config: each read already includes the API layer's own failover.
+    for (const delay of sessionRecovery.profileReadRetryDelaysMs) {
+      try { return await api.get(profilePath); }
+      catch (error) {
+        if (!isTransientFailure(error)) throw error;
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+    }
+    return api.get(profilePath);
+  };
+
+  const strictVerifyAndRedirect = async (userId: string, token: string, isFreshLogin: boolean = false): Promise<VerifyOutcome> => {
     try {
       let profile: PatientProfile | DoctorProfile | null = null;
       let roleKey = "";
 
       const session = await fetchAuthSession();
       const payload = session.tokens?.idToken?.payload;
-      const userEmail = payload?.email?.toString() || email;
+      // Terms acceptance is bound to the signed-in account: the token's email, never the typed one.
+      const tokenEmail = payload?.email?.toString() ?? "";
+      const userEmail = tokenEmail || email;
       const userName = payload?.name?.toString() || userEmail.split('@')[0];
 
       const groups = (payload?.['cognito:groups'] as string[]) || [];
@@ -150,15 +252,15 @@ export default function Auth() {
       const profilePath = isDoctor ? `/doctors/${userId}` : `/patients/${userId}`;
       let data;
       try {
-        data = await api.get(profilePath);
+        data = await readOwnProfile(profilePath);
       } catch (error) {
         // Only an explicit missing-profile response permits registration.
         if (!isProfileMissing(error) || !isFreshLogin) throw error;
-        const consentDetails = getPendingAcceptance();
+        if (!tokenEmail) return 'signout';
+        const consentDetails = getPendingAcceptance(tokenEmail);
         if (!consentDetails) {
-          toast({ variant: "destructive", title: consentContent.missingTitle, description: consentContent.missingDescription });
-          setNeedsAcceptance(true);
-          return false;
+          setTermsAccount(tokenEmail);
+          return 'needs-terms';
         }
         try {
           const response = await api.post(isDoctor ? '/register-doctor' : '/register-patient', {
@@ -179,7 +281,7 @@ export default function Auth() {
       profile = data;
       roleKey = role;
 
-      if (!profile) return false;
+      if (!profile) return 'signout';
 
       // ─── SECURE STORAGE FIX: Encrypted user data, no raw token ───
       // ORIGINAL: Stored plaintext user JSON + raw access_token in localStorage.
@@ -198,27 +300,27 @@ export default function Auth() {
         if (!profile.isIdentityVerified && profile.verificationStatus !== 'APPROVED') {
           setAuthStep('identity');
           setStatusMessage("Identity Verification Required");
-          return true;
+          return 'ok';
         }
         if (!profile.diplomaUrl && profile.verificationStatus !== 'APPROVED') {
           setAuthStep('diploma-upload');
-          return true;
+          return 'ok';
         }
       } else {
         const isVerified = profile.identityStatus === 'VERIFIED' || profile.isIdentityVerified;
         if (!isVerified) {
           setAuthStep('identity');
           setStatusMessage("Identity Verification Required");
-          return true;
+          return 'ok';
         }
       }
 
-      navigate(roleKey === 'doctor' ? "/doctor-dashboard" : "/patient-dashboard");
-      return true;
+      if (mounted.current) navigate(roleKey === 'doctor' ? "/doctor-dashboard" : "/patient-dashboard");
+      return 'ok';
 
     } catch (e) {
       console.error("Verification Error", e);
-      return false;
+      return isTransientFailure(e) ? 'retry-later' : 'signout';
     }
   };
 
@@ -262,21 +364,17 @@ export default function Auth() {
     e.preventDefault();
     setLoading(true);
     try {
+      // T8-32: a session left behind (for example while the terms dialog was open) is ended first; signing in
+      // always needs the password, and Amplify refuses a new sign-in while one exists.
+      sessionClient.current = Amplify.getConfig();
+      // Stored tokens that cannot be read (refresh failed) are a leftover session too.
+      const leftover = await getCurrentUser().then(() => true,
+        (error: unknown) => (error as { name?: string } | null)?.name !== 'UserUnAuthenticatedException');
+      if (leftover) await endSession();
+      sessionClient.current = Amplify.getConfig();
       const { isSignedIn, nextStep } = await signIn({ username: email, password });
       if (isSignedIn) {
-        const user = await getCurrentUser();
-        const session = await fetchAuthSession();
-        const token = session.tokens?.idToken?.toString();
-        if (token && user) {
-  const success = await strictVerifyAndRedirect(user.userId, token, true);
-  if (!success) {
-    toast({ 
-      variant: "destructive", 
-      title: "Server Unreachable", 
-      description: "Successfully authenticated, but unable to connect to the database." 
-    });
-  }
-}
+        await checkSession(true);
       } else if (nextStep.signInStep === 'CONTINUE_SIGN_IN_WITH_TOTP_SETUP') {
         const setupKey = nextStep.totpSetupDetails?.sharedSecret;
         setMfaSetupKey(setupKey || "");
@@ -295,7 +393,7 @@ export default function Auth() {
 
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!getPendingAcceptance()) {
+    if (!getPendingAcceptance(email)) {
       toast({ variant: "destructive", title: consentContent.missingTitle, description: consentContent.missingDescription });
       return;
     }
@@ -330,7 +428,7 @@ export default function Auth() {
     try {
       await confirmSignIn({ challengeResponse: otpValue });
       toast({ title: "MFA Active", description: "Authenticator linked successfully." });
-      await checkSession(true);
+      if (await checkSession(true) !== 'ok') { setAuthStep("login"); setOtpValue(""); }
     } catch (error: any) {
       toast({ variant: "destructive", title: "MFA Error", description: error.message });
     } finally {
@@ -342,7 +440,7 @@ export default function Auth() {
     setLoading(true);
     try {
       await confirmSignIn({ challengeResponse: otpValue });
-      await checkSession(true);
+      if (await checkSession(true) !== 'ok') { setAuthStep("login"); setOtpValue(""); }
     } catch (error: any) {
       toast({ variant: "destructive", title: "Invalid Code", description: "MFA Session expired. Please log in again." });
       setAuthStep("login"); 
@@ -505,14 +603,15 @@ export default function Auth() {
           </div>
           <div className="absolute inset-0 rounded-2xl bg-foreground animate-ping opacity-20" />
         </div>
-        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+        <Loader2 className="h-6 w-6 animate-spin text-primary" aria-hidden="true" />
+        <p role="status" className="text-sm text-muted-foreground">{signInContent.checkingSession}</p>
       </div>
     </div>
   );
 
   return (
     <div className="min-h-screen flex overflow-hidden">
-      <Dialog open={needsAcceptance} onOpenChange={setNeedsAcceptance}>
+      <Dialog open={needsAcceptance} onOpenChange={open => { if (!open) declineTermsAcceptance(); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>{consentContent.missingTitle}</DialogTitle>
             <DialogDescription>{consentContent.missingDescription}</DialogDescription></DialogHeader>
@@ -524,12 +623,7 @@ export default function Auth() {
             <a href={consentContent.termsPath} target="_blank" rel="noreferrer">Terms</a>
             <a href={consentContent.privacyPath} target="_blank" rel="noreferrer">Privacy notice</a>
           </div>
-          <Button disabled={!acceptedCurrentTerms || loading} onClick={async () => {
-            recordTermsAcceptance();
-            setNeedsAcceptance(false);
-            setAcceptedCurrentTerms(false);
-            await checkSession(true);
-          }}>Continue</Button>
+          <Button disabled={!acceptedCurrentTerms || !termsAccount} onClick={acceptTermsAndSignInAgain}>Continue</Button>
         </DialogContent>
       </Dialog>
       {!['identity', 'diploma-upload'].includes(authStep) && <PublicHeader />}
@@ -579,11 +673,11 @@ export default function Auth() {
         <div className="absolute top-0 right-0 w-80 h-80 bg-primary/3 rounded-full blur-3xl -translate-y-1/2 translate-x-1/3" />
         <div className="w-full max-w-md relative z-10">
           {authStep === "login" && (
-            <LoginCard userType={userType} setUserType={setUserType} selectedRegion={selectedRegion} setSelectedRegion={setSelectedRegion} email={email} setEmail={setEmail} password={password} setPassword={setPassword} loading={loading} handleLogin={handleLogin} setAuthStep={setAuthStep} />
+            <LoginCard userType={userType} setUserType={chooseUserType} selectedRegion={selectedRegion} setSelectedRegion={chooseRegion} email={email} setEmail={setEmail} password={password} setPassword={setPassword} loading={loading} handleLogin={handleLogin} setAuthStep={setAuthStep} />
           )}
 
           {authStep === "signup" && (
-            <SignupCard userType={userType} setUserType={setUserType} selectedRegion={selectedRegion} setSelectedRegion={setSelectedRegion} name={name} setName={setName} email={email} setEmail={setEmail} password={password} setPassword={setPassword} loading={loading} handleSignUp={handleSignUp} setAuthStep={setAuthStep} />
+            <SignupCard userType={userType} setUserType={chooseUserType} selectedRegion={selectedRegion} setSelectedRegion={chooseRegion} name={name} setName={setName} email={email} setEmail={setEmail} password={password} setPassword={setPassword} loading={loading} handleSignUp={handleSignUp} setAuthStep={setAuthStep} />
           )}
 
           {authStep === "confirm-signup" && (

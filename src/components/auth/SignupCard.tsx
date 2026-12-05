@@ -51,7 +51,7 @@ export const SignupCard: React.FC<SignupCardProps> = ({
       return;
     }
     setConsentError(false);
-    recordTermsAcceptance();
+    recordTermsAcceptance(email);
     handleSignUp(e);
   };
 

@@ -124,6 +124,13 @@ export const api = {
 };
 
 class RetryableReadError extends Error {}
+/**
+ * The service did not answer definitely: a read timed out, failed in transport or got a 5xx, or a write's outcome is
+ * unknown. A scale-to-zero service that is still starting looks like this, so the caller may keep state and retry.
+ */
+export function isTransientFailure(error: unknown): boolean {
+    return error instanceof RetryableReadError || error instanceof MutationOutcomeUnknownError;
+}
 export class HttpResponseError extends Error {
     /**
      * serverReason is the text the reply body carried; it is absent when the client had to describe the failure.
