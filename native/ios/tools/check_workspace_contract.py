@@ -1,7 +1,9 @@
 """Host gate for the role workspace contract and copy (native/shared/mobile-workspace*.json).
 
-Mirrors the Swift validation in WorkspaceContract.swift so a bad contract fails before any macOS minutes are used,
-and checks that every authenticated web route in src/App.tsx is named by a workspace section.
+Mirrors the main structural rules of WorkspaceContract.swift (services, paths, methods, templates, item fields,
+summary copy, search limits) so most bad contracts fail before any macOS minutes are used. It is not a full copy:
+the Swift initializer and its unit tests stay the authority. It also checks that every authenticated web route in
+src/App.tsx is named by a workspace section. Tests: native/ios/tools/test_check_workspace_contract.py.
 """
 from pathlib import Path
 import json
@@ -19,6 +21,10 @@ PUBLIC = {"/auth", "/admin-auth", "/knowledge", "/knowledge/:slug", "/privacy-po
 
 def safe_path(value):
     return bool(SAFE_PATH.fullmatch(value)) and "//" not in value and not value.endswith("/") and ".." not in value.split("/")
+
+
+def safe_name(value):
+    return isinstance(value, str) and bool(SAFE_NAME.fullmatch(value))
 
 
 def safe_field(value):
@@ -83,7 +89,7 @@ def check(contract, copy, services, web_routes):
         items = section.get("items")
         if items:
             fields = items["listKeys"] + items["id"] + items["title"] + items["detail"] + items["date"] + items["status"]
-            if not items["title"] or not all(safe_field(f) for f in fields + [items.get("owner", "x")]):
+            if not items["title"] or not all(safe_field(f) for f in fields) or not safe_name(items.get("owner", "x")):
                 errors.append(f"{sid}: item fields")
         for field in section.get("summary", []):
             if field["key"] not in copy["summary"] or not safe_field(field["path"]):

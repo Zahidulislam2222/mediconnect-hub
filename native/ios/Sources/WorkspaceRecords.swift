@@ -24,6 +24,8 @@ struct WorkspacePage: Equatable {
     var records: [WorkspaceRecord] = []
     var summary: [WorkspaceSummaryValue] = []
     var cursor: String?
+    /// The server returned more rows than the display cap; paging stops so no row is silently skipped.
+    var truncated = false
 }
 
 enum WorkspaceValue {
@@ -77,6 +79,11 @@ enum WorkspaceValue {
     }
 }
 
+extension Error {
+    /// A rejected token (401) or a session that now belongs to a different account ends the signed-in session.
+    var endsSession: Bool { (self as? HTTPFailure)?.status == 401 || (self as? MobileFailure) == .session }
+}
+
 enum WorkspaceRecordDecoder {
     /// `offset` numbers generated ids after rows already loaded, so later pages never reuse an earlier page's ids.
     static func decode(_ data: Data, section: WorkspaceSection, identity: Identity, maxItems: Int, offset: Int = 0) throws -> WorkspacePage {
@@ -117,7 +124,8 @@ enum WorkspaceRecordDecoder {
                                                     date: WorkspaceValue.date(dateText), dateText: dateText,
                                                     status: WorkspaceValue.first(row, items.status)))
             }
-            if let pagination = section.pagination {
+            page.truncated = rows.count > maxItems
+            if let pagination = section.pagination, !page.truncated {
                 page.cursor = WorkspaceValue.cursor(WorkspaceValue.lookup(object, pagination.cursorKey))
             }
         } else if object == nil { throw MobileFailure.response }
@@ -184,11 +192,13 @@ struct SectionState: Equatable {
 @MainActor final class WorkspaceRecordStore: ObservableObject {
     @Published private(set) var states: [String: SectionState] = [:]
     private let service: WorkspaceRecordService?
+    /// Total rows kept for one section across every "Load more"; paging stops at the cap.
+    let maxItems: Int
     private var identity: Identity?
     private var tasks: [String: Task<Void, Never>] = [:]
     private var generation = 0
     var unauthorized: (@MainActor () -> Void)?
-    init(service: WorkspaceRecordService?) { self.service = service }
+    init(service: WorkspaceRecordService?, maxItems: Int) { self.service = service; self.maxItems = max(1, maxItems) }
 
     var available: Bool { service != nil }
     func open(_ value: Identity) { close(); identity = value }
@@ -219,16 +229,21 @@ struct SectionState: Equatable {
                                                   offset: previous.count)
                 try Task.checkCancellation()
                 guard let self, generation == currentGeneration else { return }
-                var seen = Set<String>()
-                let records = (previous + page.records).filter { seen.insert($0.id).inserted }
+                // A later page repeating an id already shown means the list is not trustworthy: fail, never merge.
+                let shown = Set(previous.map(\.id))
+                guard page.records.allSatisfy({ !shown.contains($0.id) }) else { throw MobileFailure.response }
+                let room = max(0, maxItems - previous.count)
+                let records = previous + page.records.prefix(room)
+                let truncated = page.truncated || page.records.count > room || (records.count >= maxItems && page.cursor != nil)
                 states[section.id] = SectionState(phase: .loaded,
-                    page: WorkspacePage(records: records, summary: more ? previousSummary : page.summary, cursor: page.cursor),
+                    page: WorkspacePage(records: records, summary: more ? previousSummary : page.summary,
+                                        cursor: truncated ? nil : page.cursor, truncated: truncated),
                     search: term)
             } catch is CancellationError { return }
             catch {
                 guard let self, generation == currentGeneration, !Task.isCancelled else { return }
                 let status = (error as? HTTPFailure)?.status
-                if status == 401 { unauthorized?(); return }
+                if error.endsSession { unauthorized?(); return }
                 if more, status != 403 {
                     // Keep what is already on screen; only the extra page failed.
                     var kept = current; kept.loadingMore = false; kept.moreFailed = true

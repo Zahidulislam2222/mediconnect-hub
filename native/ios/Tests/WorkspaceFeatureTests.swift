@@ -65,6 +65,17 @@ private func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).map { S
     func resendRegistration(username: String) async throws { throw MobileFailure.configuration }
 }
 
+/// Messages service whose send stays in flight briefly, so a test can interrupt it.
+@MainActor private final class CareMessagesFake: CareMessageService {
+    var sends = 0
+    func contacts(identity: Identity) async throws -> [CareContact] { [CareContact(id: "doc-1", name: "Dr Test")] }
+    func history(identity: Identity, contact: CareContact) async throws -> [CareMessage] { [] }
+    func send(identity: Identity, contact: CareContact, text: String) async throws {
+        sends += 1
+        try await Task.sleep(nanoseconds: 200_000_000)
+    }
+}
+
 final class WorkspaceFeatureTests: XCTestCase {
     private static let services = ["patient", "doctor", "booking", "communication", "staff", "admin"]
     override func setUp() {
@@ -120,20 +131,24 @@ final class WorkspaceFeatureTests: XCTestCase {
         XCTAssertNoThrow(try WorkspaceContract(data: contractData(), services: Set(messageService)))
     }
 
+    /// Changes the billing section by id, so reordering the contract cannot silently retarget these cases.
+    private func changeBilling(_ doc: inout [String: Any], _ change: (inout [String: Any]) -> Void) {
+        var sections = doc["sections"] as! [[String: Any]]
+        let index = sections.firstIndex { $0["id"] as? String == "billing" }!
+        change(&sections[index]); doc["sections"] = sections
+    }
+    private func changeBillingRequest(_ doc: inout [String: Any], _ key: String, _ value: Any) {
+        changeBilling(&doc) { section in var request = section["request"] as! [String: Any]; request[key] = value; section["request"] = request }
+    }
+
     func testUnsafeOrInconsistentContractsAreRejected() throws {
         let changes: [(inout [String: Any]) -> Void] = [
-            { doc in var sections = doc["sections"] as! [[String: Any]]
-                var request = sections[13]["request"] as! [String: Any]; request["service"] = "unknown"
-                sections[13]["request"] = request; doc["sections"] = sections },
-            { doc in var sections = doc["sections"] as! [[String: Any]]
-                var request = sections[13]["request"] as! [String: Any]; request["path"] = "/billing/../admin"
-                sections[13]["request"] = request; doc["sections"] = sections },
-            { doc in var sections = doc["sections"] as! [[String: Any]]
-                var request = sections[13]["request"] as! [String: Any]; request["body"] = ["a": "b"]
-                sections[13]["request"] = request; doc["sections"] = sections },
-            { doc in var sections = doc["sections"] as! [[String: Any]]
-                var request = sections[13]["request"] as! [String: Any]; request["query"] = ["patientId": "{other}"]
-                sections[13]["request"] = request; doc["sections"] = sections },
+            { doc in self.changeBillingRequest(&doc, "service", "unknown") },
+            { doc in self.changeBillingRequest(&doc, "path", "/billing/../admin") },
+            { doc in self.changeBillingRequest(&doc, "body", ["a": "b"]) },
+            { doc in self.changeBillingRequest(&doc, "query", ["patientId": "{other}"]) },
+            { doc in self.changeBilling(&doc) { section in
+                var items = section["items"] as! [String: Any]; items["owner"] = "patient.id"; section["items"] = items } },
             { doc in var roles = doc["roles"] as! [String: Any]; roles["patient"] = ["missing-section"]; doc["roles"] = roles },
             { doc in var roles = doc["roles"] as! [String: Any]; roles.removeValue(forKey: "staff"); doc["roles"] = roles },
             { doc in var privacy = doc["privacy"] as! [String: Any]; privacy["exportPath"] = "//me"; doc["privacy"] = privacy },
@@ -161,7 +176,11 @@ final class WorkspaceFeatureTests: XCTestCase {
         XCTAssertEqual(page.records.count, 1)
         XCTAssertEqual(page.records.first?.title, "VISIT"); XCTAssertEqual(page.records.first?.detail, "40")
         XCTAssertNotNil(page.records.first?.date); XCTAssertEqual(page.records.first?.status, "PAID")
-        XCTAssertEqual(page.cursor, #"{"a":"1","b":"2"}"#)
+        // More rows than the cap: paging stops instead of skipping the rows that were not shown.
+        XCTAssertTrue(page.truncated); XCTAssertNil(page.cursor)
+        let full = try WorkspaceRecordDecoder.decode(Data(#"{"lastEvaluatedKey": {"b": "2", "a": "1"}, "transactions": [{"billId": "b1"}]}"#.utf8),
+                                                     section: billing, identity: owner, maxItems: 10)
+        XCTAssertFalse(full.truncated); XCTAssertEqual(full.cursor, #"{"a":"1","b":"2"}"#)
         XCTAssertEqual(page.summary, [WorkspaceSummaryValue(id: "outstandingBalance", value: .text("12.5"))])
         XCTAssertThrowsError(try WorkspaceRecordDecoder.decode(Data(#"{"transactions": [{"billId": "b1", "patientId": "test-other"}]}"#.utf8),
                                                                section: billing, identity: owner, maxItems: 10))
@@ -266,7 +285,7 @@ final class WorkspaceFeatureTests: XCTestCase {
             return .init(status: 200, body: Data(body.utf8), headers: [:])
         }
         let store = WorkspaceRecordStore(service: WorkspaceRecordsAPI(transport: try transport(), contract: contract,
-            fetch: { SessionAccess(identity: owner, token: "t") }))
+            fetch: { SessionAccess(identity: owner, token: "t") }), maxItems: contract.maxItems)
         let billing = try XCTUnwrap(contract.sections["billing"])
         store.open(owner); store.load(billing); await store.task(billing.id)?.value
         XCTAssertEqual(store.state(billing.id).page.records.map(\.id), ["b1"])
@@ -282,16 +301,66 @@ final class WorkspaceFeatureTests: XCTestCase {
         XCTAssertEqual(expired, 1)
     }
 
+    @MainActor func testStoreCapsTotalRowsAndRejectsRepeatedRowsAcrossPages() async throws {
+        let contract = try contract()
+        let owner = identity()
+        let billing = try XCTUnwrap(contract.sections["billing"])
+        func pages(_ second: String) {
+            WorkspaceStubProtocol.respond { request in
+                let body = stubQuery(request)["startKey"] != nil ? second : #"{"transactions": [{"billId": "b1"}], "lastEvaluatedKey": {"k": "1"}}"#
+                return .init(status: 200, body: Data(body.utf8), headers: [:])
+            }
+        }
+        pages(#"{"transactions": [{"billId": "b2"}, {"billId": "b3"}], "lastEvaluatedKey": {"k": "2"}}"#)
+        let client = WorkspaceRecordsAPI(transport: try transport(), contract: contract, fetch: { SessionAccess(identity: owner, token: "t") })
+        let store = WorkspaceRecordStore(service: client, maxItems: 2)
+        store.open(owner); store.load(billing); await store.task(billing.id)?.value
+        store.load(billing, more: true); await store.task(billing.id)?.value
+        XCTAssertEqual(store.state(billing.id).page.records.map(\.id), ["b1", "b2"])
+        XCTAssertTrue(store.state(billing.id).page.truncated); XCTAssertNil(store.state(billing.id).page.cursor)
+        _ = WorkspaceStubProtocol.drain()
+        store.load(billing, more: true)
+        XCTAssertFalse(store.state(billing.id).loadingMore); XCTAssertTrue(WorkspaceStubProtocol.drain().isEmpty)
+
+        let wide = WorkspaceRecordStore(service: client, maxItems: 10)
+        pages(#"{"transactions": [{"billId": "b1"}]}"#)
+        wide.open(owner); wide.load(billing); await wide.task(billing.id)?.value
+        wide.load(billing, more: true); await wide.task(billing.id)?.value
+        XCTAssertEqual(wide.state(billing.id).page.records.map(\.id), ["b1"])
+        XCTAssertTrue(wide.state(billing.id).moreFailed)
+
+        var expired = 0
+        let switched = WorkspaceRecordStore(service: WorkspaceRecordsAPI(transport: try transport(), contract: contract, fetch: {
+            SessionAccess(identity: Identity(subject: "test-other", role: .patient, expiresAt: owner.expiresAt), token: "t")
+        }), maxItems: 10)
+        switched.unauthorized = { expired += 1 }
+        switched.open(owner); switched.load(billing); await switched.task(billing.id)?.value
+        XCTAssertEqual(expired, 1)
+    }
+
+    @MainActor func testQueryValuesKeepPlusSigns() async throws {
+        let contract = try contract()
+        let doctor = identity(.doctor)
+        let drugs = try XCTUnwrap(contract.sections["clinical-drugs"])
+        let client = WorkspaceRecordsAPI(transport: try transport(), contract: contract, fetch: { SessionAccess(identity: doctor, token: "t") })
+        _ = try? await client.load(section: drugs, identity: doctor, cursor: nil, search: "a+b c", offset: 0)
+        let request = try XCTUnwrap(WorkspaceStubProtocol.drain().first)
+        let raw = try XCTUnwrap(request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.percentEncodedQuery)
+        XCTAssertTrue(raw.contains("a%2Bb%20c"), raw)
+        XCTAssertEqual(query(request)[try XCTUnwrap(drugs.search).queryKey], "a+b c")
+    }
+
     // MARK: Privacy
 
-    private func exportBody(owner: String) throws -> Data {
+    private func exportBody(owner: String, padding: Int = 0) throws -> Data {
         func entry(_ collection: String, _ records: Any) throws -> [String: Any] {
             let payload = try JSONSerialization.data(withJSONObject: ["collection": collection, "records": records])
             return ["fullUrl": "urn:uuid:test", "resource": ["resourceType": "Binary", "id": "test",
                     "contentType": "application/json", "data": payload.base64EncodedString()]]
         }
         let bundle: [String: Any] = ["resourceType": "Bundle", "type": "collection",
-                                     "entry": [try entry("patient", ["patientId": owner]), try entry("appointments", [])]]
+                                     "entry": [try entry("patient", ["patientId": owner]),
+                                               try entry("appointments", padding > 0 ? [["note": String(repeating: "x", count: padding)]] : [])]]
         return try JSONSerialization.data(withJSONObject: bundle)
     }
 
@@ -309,6 +378,12 @@ final class WorkspaceFeatureTests: XCTestCase {
         let request = try XCTUnwrap(WorkspaceStubProtocol.drain().first)
         XCTAssertEqual(request.httpMethod, "GET"); XCTAssertEqual(request.url?.path, contract.privacy.exportPath)
         XCTAssertEqual(request.value(forHTTPHeaderField: "x-user-region"), "EU")
+        // Exports may exceed the 1 MiB general response cap; the contract raises the limit for this call only.
+        let large = try exportBody(owner: owner.subject, padding: 1_200_000)
+        XCTAssertGreaterThan(large.count, 1_048_576)
+        WorkspaceStubProtocol.respond { _ in .init(status: 200, body: large, headers: ["X-Export-Integrity": sha256Hex(large)]) }
+        let largeBytes = try await client.export(identity: owner)
+        XCTAssertEqual(largeBytes, large)
         WorkspaceStubProtocol.respond { _ in .init(status: 200, body: good, headers: ["X-Export-Integrity": String(repeating: "0", count: 64)]) }
         do { _ = try await client.export(identity: owner); XCTFail("Checksum mismatch accepted") } catch MobileFailure.response {}
         let foreign = try exportBody(owner: "test-other")
@@ -452,6 +527,29 @@ final class WorkspaceFeatureTests: XCTestCase {
         model.close(); XCTAssertTrue(model.contacts.isEmpty); XCTAssertNil(model.selected)
     }
 
+    @MainActor func testInterruptedSendIsReportedToTheSameAccountOnly() async throws {
+        let owner = identity()
+        let fake = CareMessagesFake()
+        let model = CareMessages(service: fake, maxMessageLength: 100)
+        func reach() async {
+            model.loadContacts(); await model.operation?.value
+            model.select(model.contacts.first); await model.operation?.value
+            XCTAssertEqual(model.step, .loaded)
+        }
+        model.open(owner); await reach()
+        XCTAssertTrue(model.send("Hello")); XCTAssertEqual(model.step, .sending)
+        model.close()
+        model.open(owner); XCTAssertTrue(model.interrupted)
+        // Another account never sees the note, and it does not come back afterwards.
+        model.open(identity(.doctor)); XCTAssertFalse(model.interrupted)
+        model.open(owner); XCTAssertFalse(model.interrupted)
+        await reach()
+        model.send("Again"); model.close(); model.open(owner); XCTAssertTrue(model.interrupted)
+        // Reloading that conversation shows whether it arrived, which clears the note.
+        await reach(); XCTAssertFalse(model.interrupted)
+        model.send("Third"); model.forget(); model.open(owner); XCTAssertFalse(model.interrupted)
+    }
+
     @MainActor func testSignOutAndBackgroundClearEveryWorkspaceStore() async throws {
         let contract = try contract()
         let session = WorkspaceSessionStub()
@@ -462,7 +560,7 @@ final class WorkspaceFeatureTests: XCTestCase {
             records: WorkspaceRecordsAPI(transport: api, contract: contract, fetch: fetch),
             privacy: PatientPrivacyAPI(transport: api, contract: contract.privacy, fetch: fetch),
             assistant: AssistantAPI(transport: api, contract: contract.assistant, fetch: fetch),
-            messages: nil)
+            messages: CareMessagesFake())
         let model = WorkspaceModel(residency: "US", content: nil, policies: nil, auth: session, api: session, profileService: nil,
                                    cancellationService: nil, cancellationPolicy: nil, signInLatch: session, workspace: features)
         func signIn() async {
@@ -474,13 +572,18 @@ final class WorkspaceFeatureTests: XCTestCase {
         WorkspaceStubProtocol.respond { _ in .init(status: 200, body: Data(#"{"transactions": [{"billId": "b1"}]}"#.utf8), headers: [:]) }
         model.records.load(billing); await model.records.task(billing.id)?.value
         XCTAssertEqual(model.records.state(billing.id).page.records.count, 1)
+        model.messages.loadContacts(); await model.messages.operation?.value
+        XCTAssertEqual(model.messages.contacts.count, 1)
         model.hide()
         XCTAssertNil(model.identity); XCTAssertTrue(model.records.states.isEmpty); XCTAssertFalse(model.assistant.available)
+        XCTAssertTrue(model.messages.contacts.isEmpty); XCTAssertNil(model.messages.selected)
         model.privacy.askErasure(); XCTAssertEqual(model.privacy.step, .idle)
         await signIn()
         WorkspaceStubProtocol.respond { _ in .init(status: 401, body: Data("{}".utf8), headers: [:]) }
         model.records.load(billing); await model.records.task(billing.id)?.value
         XCTAssertNil(model.identity); XCTAssertEqual(model.message, "sessionExpired"); XCTAssertTrue(model.records.states.isEmpty)
+        // An expired session needs an explicit sign-in; resume must not restore it silently.
+        XCTAssertTrue(session.required)
         await signIn()
         WorkspaceStubProtocol.respond { _ in .init(status: 200, body: Data(#"{"status":"ERASED_WITH_RETENTION"}"#.utf8), headers: [:]) }
         model.privacy.askErasure(); model.privacy.confirmErasure(); await model.privacy.operation?.value

@@ -186,8 +186,10 @@ struct WorkspaceContract {
             default: throw MobileFailure.configuration
             }
             if let items = section.items {
-                let fields = items.listKeys + items.id + items.title + items.detail + items.date + items.status + [items.owner].compactMap { $0 }
-                guard fields.allSatisfy(Self.safeField), !items.title.isEmpty else { throw MobileFailure.configuration }
+                let fields = items.listKeys + items.id + items.title + items.detail + items.date + items.status
+                // The row owner is read as a top-level key, so it must be a plain name, not a dotted path.
+                guard fields.allSatisfy(Self.safeField), !items.title.isEmpty,
+                      items.owner.map(Self.safeName) ?? true else { throw MobileFailure.configuration }
             }
             if let summary = section.summary {
                 guard !summary.isEmpty, Set(summary.map(\.key)).count == summary.count,
@@ -217,7 +219,7 @@ struct WorkspaceContract {
 /// Shared workspace copy. Every key the views use is declared below and checked at load time.
 enum WorkspaceUIText: String, CaseIterable {
     case sections, loading, empty, failed, denied, retry, loadMore, search, searchHint, websiteOnly, readOnly, unknown, yes, no, close
-    case moreFailed
+    case moreFailed, truncated
 }
 enum PrivacyText: String, CaseIterable {
     case title, exportBody, export, exporting, exported, save, saved, saveFailed, discard, exportFailed, rateLimited, denied

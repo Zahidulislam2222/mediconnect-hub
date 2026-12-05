@@ -184,7 +184,7 @@ enum PrivacyStep: Equatable {
                 exportData = nil
                 let status = (error as? HTTPFailure)?.status
                 step = failure(status)
-                if status == 401 { unauthorized?() }
+                if error.endsSession { unauthorized?() }
             }
         }
     }

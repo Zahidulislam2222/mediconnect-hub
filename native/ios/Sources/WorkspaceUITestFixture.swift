@@ -82,7 +82,7 @@ import SwiftUI
 
     private init(content: MobileContent, contract: WorkspaceContract, copy: WorkspaceCopy, identity: Identity) {
         self.content = content; self.contract = contract; self.copy = copy; self.identity = identity
-        _records = StateObject(wrappedValue: WorkspaceRecordStore(service: SyntheticWorkspaceRecords()))
+        _records = StateObject(wrappedValue: WorkspaceRecordStore(service: SyntheticWorkspaceRecords(), maxItems: contract.maxItems))
         _privacy = StateObject(wrappedValue: PatientPrivacy(service: SyntheticPrivacy()))
         _assistant = StateObject(wrappedValue: AssistantChat(service: SyntheticAssistant(),
             maxMessageLength: contract.assistant.maxMessageLength, maxTranscript: contract.assistant.maxTranscript))

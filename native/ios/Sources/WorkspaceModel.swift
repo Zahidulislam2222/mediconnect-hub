@@ -96,7 +96,7 @@ final class WorkspaceModel: ObservableObject {
          workspace: WorkspaceFeatureSet = WorkspaceFeatureSet()) {
         self.residency = residency; self.content = content; self.policies = policies
         workspaceContract = workspace.contract; workspaceCopy = workspace.copy
-        records = WorkspaceRecordStore(service: workspace.records)
+        records = WorkspaceRecordStore(service: workspace.records, maxItems: workspace.contract?.maxItems ?? 1)
         privacy = PatientPrivacy(service: workspace.privacy)
         assistant = AssistantChat(service: workspace.assistant, maxMessageLength: workspace.contract?.assistant.maxMessageLength ?? 0,
                                   maxTranscript: workspace.contract?.assistant.maxTranscript ?? 2)
@@ -124,6 +124,8 @@ final class WorkspaceModel: ObservableObject {
     }
 
     private func expireSession() {
+        // A rejected session must not be restored silently on the next resume.
+        requiresExplicitSignIn = true
         clear()
         message = "sessionExpired"
     }
@@ -268,6 +270,7 @@ final class WorkspaceModel: ObservableObject {
         recovery.close()
         requiresExplicitSignIn = true
         clear()
+        messages.forget()
         guard let auth else { return }
         run(message: "signInFailed") { await auth.signOut() }
     }

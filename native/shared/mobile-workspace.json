@@ -13,7 +13,7 @@
   "assistant": {
     "service": "communication",
     "path": "/chatbot/message",
-    "maxMessageLength": 500,
+    "maxMessageLength": 1500,
     "maxTranscript": 40
   },
   "messages": {

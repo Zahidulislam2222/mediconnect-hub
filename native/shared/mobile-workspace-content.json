@@ -15,7 +15,8 @@
     "yes": "Yes",
     "no": "No",
     "close": "Close",
-    "moreFailed": "More items could not be loaded. Try again."
+    "moreFailed": "More items could not be loaded. Try again.",
+    "truncated": "Only the first {max} items are shown here. Use the website to see the rest."
   },
   "sections": {
     "patient-dashboard": "Dashboard",

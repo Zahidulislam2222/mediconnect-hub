@@ -115,7 +115,9 @@ final class NativeAPI {
               !path.contains("//"), !path.split(separator: "/").contains("..") else { throw MobileFailure.forbidden }
         url.path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path
         if !url.path.hasPrefix("/") { url.path = "/" + url.path }
-        url.queryItems = query.isEmpty ? nil : query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        url.queryItems = query.isEmpty ? nil : query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        // URLComponents leaves "+" as is, and servers decode it as a space; cursors and search terms need it literal.
+        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let endpoint = url.url else { throw MobileFailure.configuration }
         var request = URLRequest(url: endpoint)
         request.httpMethod = selectedMethod.rawValue

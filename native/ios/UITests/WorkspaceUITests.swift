@@ -99,6 +99,8 @@ final class WorkspaceUITests: XCTestCase {
         let copy = try loadCopy(); let app = launch("patient")
         open("assistant", in: app)
         expectText(try text(copy, "assistant", "disclosure"), in: app)
+        // The human contact route is reachable from the assistant itself.
+        XCTAssertTrue(app.buttons[NativeUITestProtocol.publicPagePrefix + "contact"].waitForExistence(timeout: 5))
         tapButton(try text(copy, "assistant", "start"), in: app)
         expectText("Synthetic greeting", in: app)
         let input = app.textFields[NativeUITestProtocol.assistantInput].exists

@@ -118,6 +118,10 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
     @Published private(set) var selected: CareContact?
     @Published private(set) var history: [CareMessage] = []
     @Published private(set) var step: CareMessagesStep = .idle
+    /// Set when a send was cut off (backgrounding, sign-out, expiry) before the server answered. Only the
+    /// account and contact ids are kept, never the text, so the same person is told to check before sending again.
+    @Published private(set) var interrupted = false
+    private var interruptedSend: (subject: String, contact: String)?
     private let service: CareMessageService?
     let maxMessageLength: Int
     private var identity: Identity?
@@ -129,11 +133,21 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
     }
     var busy: Bool { step == .loading || step == .sending }
 
-    func open(_ value: Identity) { close(); identity = value }
-    func close() {
-        generation += 1; operation?.cancel(); operation = nil
-        identity = nil; contacts = []; selected = nil; history = []; step = .idle
+    func open(_ value: Identity) {
+        close()
+        identity = value
+        if interruptedSend?.subject != value.subject { interruptedSend = nil }
+        interrupted = interruptedSend != nil
     }
+    func close() {
+        if step == .sending, let subject = identity?.subject, let contact = selected?.id {
+            interruptedSend = (subject: subject, contact: contact)
+        }
+        generation += 1; operation?.cancel(); operation = nil
+        identity = nil; contacts = []; selected = nil; history = []; step = .idle; interrupted = false
+    }
+    /// Signing out clears everything, including the note about an interrupted send.
+    func forget() { close(); interruptedSend = nil }
     func loadContacts() {
         guard let identity, let service, !busy else { return }
         selected = nil; history = []
@@ -159,7 +173,13 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
             guard self?.selected == contact else { return }
             self?.history = messages
             self?.step = .loaded
+            self?.acknowledgeInterruption(contact)
         }
+    }
+    /// A fresh history with that contact shows whether the cut-off message arrived, so the note can go.
+    private func acknowledgeInterruption(_ contact: CareContact) {
+        guard interruptedSend?.contact == contact.id else { return }
+        interrupted = false; interruptedSend = nil
     }
     /// A send that fails is never retried automatically: the server may have accepted it.
     @discardableResult func send(_ text: String) -> Bool {
@@ -174,6 +194,7 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
             guard self?.selected == contact else { return }
             if let messages { self?.history = messages }
             self?.step = .sent
+            if messages != nil { self?.acknowledgeInterruption(contact) }
         }
         return true
     }
@@ -188,8 +209,8 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
             catch is CancellationError { return }
             catch {
                 guard let self, current == generation, !Task.isCancelled else { return }
+                if error.endsSession { step = failure; unauthorized?(); return }
                 switch (error as? HTTPFailure)?.status {
-                case .some(401): step = failure; unauthorized?()
                 case .some(403): step = .denied
                 default: step = failure
                 }

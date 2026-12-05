@@ -111,7 +111,8 @@ struct RecordSectionView: View {
                 case .denied:
                     Text(copy.ui(.denied)).foregroundStyle(content.color("error"))
                 case .idle:
-                    EmptyView()
+                    // A pushed section can sit idle after a resume cleared it; offer a manual reload.
+                    if section.search == nil { Button(copy.ui(.retry), action: retry).buttonStyle(.bordered) }
                 case .loaded:
                     loaded
                 }
@@ -144,6 +145,7 @@ struct RecordSectionView: View {
                 .background(content.color("surface"), in: RoundedRectangle(cornerRadius: 10))
             }
             if state.moreFailed { Text(copy.ui(.moreFailed)).foregroundStyle(content.color("error")) }
+            if state.page.truncated { Text(WorkspaceCopy.fill(copy.ui(.truncated), ["max": store.maxItems])).font(.footnote) }
             if state.page.cursor != nil {
                 Button(copy.ui(.loadMore)) { store.load(section, more: true) }
                     .buttonStyle(.bordered).disabled(state.loadingMore)
@@ -269,6 +271,10 @@ struct AssistantView: View {
                 Text(copy.assistant(.disclosure)).padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     .background(content.color("surface"), in: RoundedRectangle(cornerRadius: 10))
                 Text(copy.assistant(.human)).font(.footnote)
+                if let site = PublicSiteStore.site {
+                    NavigationLink(site.contactLabel) { PublicSitePage(site: site, id: .contact, content: content) }
+                        .accessibilityIdentifier(NativeUITestProtocol.publicPagePrefix + PublicPageID.contact.rawValue)
+                }
                 if !model.started && model.step != .sending {
                     Button(copy.assistant(.start), action: model.start).buttonStyle(.borderedProminent).disabled(!model.available)
                 }
@@ -340,7 +346,8 @@ struct CareMessagesView: View {
                     }
                     TextField(copy.messages(.placeholder), text: $draft, axis: .vertical)
                         .textFieldStyle(.roundedBorder).accessibilityIdentifier(NativeUITestProtocol.messagesInput)
-                    Button(copy.messages(.send)) { if model.send(draft) { draft = "" } }
+                    // The draft stays until the server confirms the send, so an unconfirmed message is not lost.
+                    Button(copy.messages(.send)) { model.send(draft) }
                         .buttonStyle(.borderedProminent)
                         .disabled(model.busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } else {
@@ -357,8 +364,10 @@ struct CareMessagesView: View {
                 if model.step == .failed { Text(copy.ui(.failed)).foregroundStyle(content.color("error")) }
                 if model.step == .denied { Text(copy.ui(.denied)).foregroundStyle(content.color("error")) }
                 if let status { Text(WorkspaceCopy.fill(copy.messages(status), ["max": model.maxMessageLength])) }
+                else if model.interrupted { Text(copy.messages(.unconfirmed)).foregroundStyle(content.color("error")) }
             }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
         }
+        .onChange(of: model.step) { step in if step == .sent { draft = "" } }
         .navigationTitle(copy.messages(.title)).navigationBarTitleDisplayMode(.inline)
         .background(content.color("background")).foregroundStyle(content.color("foreground"))
         .task { if model.selected == nil && model.step == .idle { model.loadContacts() } }

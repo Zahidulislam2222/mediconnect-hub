@@ -126,8 +126,8 @@ enum AssistantStep: Equatable { case idle, sending, failed, limited, rejected, s
             } catch is CancellationError { return }
             catch {
                 guard let self, generation == current, !Task.isCancelled else { return }
+                if error.endsSession { step = .failed; unauthorized?(); return }
                 switch (error as? HTTPFailure)?.status {
-                case .some(401): step = .failed; unauthorized?()
                 case .some(429): step = .limited; remaining = 0
                 case .some(400): step = .rejected
                 case .some(403): step = .denied
