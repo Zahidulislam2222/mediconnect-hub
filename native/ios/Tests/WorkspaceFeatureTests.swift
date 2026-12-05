@@ -1,0 +1,413 @@
+import CryptoKit
+import Foundation
+import XCTest
+@testable import MediConnectApp
+
+private final class WorkspaceStubProtocol: URLProtocol {
+    struct Reply { let status: Int; let body: Data; let headers: [String: String] }
+    private static let lock = NSLock()
+    private static var captured: [URLRequest] = []
+    private static var responder: (URLRequest) -> Reply = { _ in Reply(status: 200, body: Data("{}".utf8), headers: [:]) }
+    static func respond(_ value: @escaping (URLRequest) -> Reply) { lock.lock(); responder = value; lock.unlock() }
+    static func drain() -> [URLRequest] {
+        lock.lock(); defer { lock.unlock() }
+        let result = captured; captured = []; return result
+    }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        var copy = request
+        if copy.httpBody == nil, let stream = request.httpBodyStream {
+            stream.open(); defer { stream.close() }
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            while true {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                data.append(contentsOf: buffer.prefix(count))
+            }
+            copy.httpBody = data
+        }
+        Self.lock.lock(); Self.captured.append(copy); let responder = Self.responder; Self.lock.unlock()
+        let reply = responder(copy)
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: reply.body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+private func stubQuery(_ request: URLRequest) -> [String: String] {
+    var result: [String: String] = [:]
+    guard let url = request.url else { return result }
+    for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { result[item.name] = item.value }
+    return result
+}
+private func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+
+final class WorkspaceFeatureTests: XCTestCase {
+    private static let services = ["patient", "doctor", "booking", "communication", "staff", "admin"]
+    override func setUp() {
+        super.setUp()
+        _ = WorkspaceStubProtocol.drain()
+        WorkspaceStubProtocol.respond { _ in .init(status: 200, body: Data("{}".utf8), headers: [:]) }
+    }
+    private func identity(_ role: Role = .patient) -> Identity {
+        Identity(subject: "test-" + role.rawValue, role: role, expiresAt: Date().addingTimeInterval(300))
+    }
+    private func contractData() throws -> Data { try BundledAssets.data("mobile-workspace") }
+    private func contract() throws -> WorkspaceContract {
+        try WorkspaceContract(data: contractData(), services: Set(Self.services))
+    }
+    private func transport(_ residency: String = "US") throws -> NativeAPI {
+        let awsRegion = residency == "US" ? "us-east-1" : "eu-central-1"
+        var hosts: [String: String] = [:]
+        for service in Self.services { hosts[service] = "https://" + service + ".example.test" }
+        let source: [String: Any] = ["requestTimeoutSeconds": 10, "maxResponseBytes": 1048576,
+            "regions": [residency: ["awsRegion": awsRegion, "userPoolId": awsRegion + "_testpool", "clientId": "testclient",
+                                    "issuer": "https://issuer.example.test/testpool", "services": hosts]]]
+        let config = try MobileConfiguration(data: JSONSerialization.data(withJSONObject: source), residency: residency)
+        return NativeAPI(config: config, protocolClasses: [WorkspaceStubProtocol.self])
+    }
+    private func json(_ request: URLRequest) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+    }
+    private func query(_ request: URLRequest) -> [String: String] { stubQuery(request) }
+    private func mutated(_ change: (inout [String: Any]) -> Void) throws -> Data {
+        var document = try XCTUnwrap(JSONSerialization.jsonObject(with: contractData()) as? [String: Any])
+        change(&document)
+        return try JSONSerialization.data(withJSONObject: document)
+    }
+
+    // MARK: Contract and copy
+
+    func testContractCopyAndRoutesCoverEveryAuthenticatedWebRoute() throws {
+        let contract = try contract()
+        let copy = try WorkspaceCopy(data: BundledAssets.data("mobile-workspace-content"))
+        XCTAssertTrue(copy.covers(contract))
+        for role in WorkspaceContract.roles { XCTAssertFalse(contract.sections(for: role).isEmpty) }
+        let expected: Set<String> = ["/patient-dashboard", "/billing", "/subscription", "/appointments", "/consultation",
+            "/symptom-checker", "/healthRecords", "/pharmacy", "/pharmacy/scan", "/patient/messages", "/patient/settings",
+            "/doctor-dashboard", "/patient-queue", "/analytics", "/doctor/messages", "/live-monitoring", "/doctor/settings",
+            "/patient-records", "/prescriptions", "/clinical-tools", "/doctor/knowledge", "/admin/dashboard", "/admin/users",
+            "/admin/closures", "/admin/audit-logs", "/admin/system", "/staff/dashboard", "/staff/schedule", "/staff/tasks",
+            "/staff/directory"]
+        XCTAssertEqual(Set(contract.sections.values.map(\.route)).subtracting([""]), expected)
+        XCTAssertTrue(contract.allows("billing", for: .patient)); XCTAssertFalse(contract.allows("billing", for: .doctor))
+        XCTAssertFalse(contract.allows("admin-overview", for: .staff)); XCTAssertTrue(contract.allows("assistant", for: .admin))
+        let messageService = try XCTUnwrap(try JSONDecoder().decode(ConfigurationDocument.self,
+            from: BundledAssets.data("mobile-config")).regions["US"]?.services.keys)
+        XCTAssertNoThrow(try WorkspaceContract(data: contractData(), services: Set(messageService)))
+    }
+
+    func testUnsafeOrInconsistentContractsAreRejected() throws {
+        let changes: [(inout [String: Any]) -> Void] = [
+            { doc in var sections = doc["sections"] as! [[String: Any]]
+                var request = sections[13]["request"] as! [String: Any]; request["service"] = "unknown"
+                sections[13]["request"] = request; doc["sections"] = sections },
+            { doc in var sections = doc["sections"] as! [[String: Any]]
+                var request = sections[13]["request"] as! [String: Any]; request["path"] = "/billing/../admin"
+                sections[13]["request"] = request; doc["sections"] = sections },
+            { doc in var sections = doc["sections"] as! [[String: Any]]
+                var request = sections[13]["request"] as! [String: Any]; request["body"] = ["a": "b"]
+                sections[13]["request"] = request; doc["sections"] = sections },
+            { doc in var sections = doc["sections"] as! [[String: Any]]
+                var request = sections[13]["request"] as! [String: Any]; request["query"] = ["patientId": "{other}"]
+                sections[13]["request"] = request; doc["sections"] = sections },
+            { doc in var roles = doc["roles"] as! [String: Any]; roles["patient"] = ["missing-section"]; doc["roles"] = roles },
+            { doc in var roles = doc["roles"] as! [String: Any]; roles.removeValue(forKey: "staff"); doc["roles"] = roles },
+            { doc in var privacy = doc["privacy"] as! [String: Any]; privacy["exportPath"] = "//me"; doc["privacy"] = privacy },
+            { doc in doc["maxItems"] = 0 },
+            { doc in var sections = doc["sections"] as! [[String: Any]]; sections.append(sections[0]); doc["sections"] = sections },
+        ]
+        XCTAssertEqual((try contractData()).isEmpty, false)
+        for (index, change) in changes.enumerated() {
+            XCTAssertThrowsError(try WorkspaceContract(data: mutated(change), services: Set(Self.services)), "case \(index)")
+        }
+    }
+
+    // MARK: Decoder
+
+    func testDecoderMapsFieldsCursorAndSummaryAndRejectsForeignOwners() throws {
+        let contract = try contract()
+        let billing = try XCTUnwrap(contract.sections["billing"])
+        let owner = identity()
+        let page = try WorkspaceRecordDecoder.decode(Data(#"""
+            {"outstandingBalance": 12.5, "lastEvaluatedKey": {"b": "2", "a": "1"},
+             "transactions": [{"billId": "b1", "patientId": "test-patient", "type": "VISIT", "amount": 40,
+                               "createdAt": "2026-12-01T10:00:00.000Z", "status": "PAID"},
+                              {"billId": "b2", "description": "Refill", "status": "DUE"}]}
+            """#.utf8), section: billing, identity: owner, maxItems: 1)
+        XCTAssertEqual(page.records.count, 1)
+        XCTAssertEqual(page.records.first?.title, "VISIT"); XCTAssertEqual(page.records.first?.detail, "40")
+        XCTAssertNotNil(page.records.first?.date); XCTAssertEqual(page.records.first?.status, "PAID")
+        XCTAssertEqual(page.cursor, #"{"a":"1","b":"2"}"#)
+        XCTAssertEqual(page.summary, [WorkspaceSummaryValue(id: "outstandingBalance", value: .text("12.5"))])
+        XCTAssertThrowsError(try WorkspaceRecordDecoder.decode(Data(#"{"transactions": [{"billId": "b1", "patientId": "test-other"}]}"#.utf8),
+                                                               section: billing, identity: owner, maxItems: 10))
+        XCTAssertThrowsError(try WorkspaceRecordDecoder.decode(Data(#"{"transactions": [{"billId": "b1"}, {"billId": "b1"}]}"#.utf8),
+                                                               section: billing, identity: owner, maxItems: 10))
+        XCTAssertThrowsError(try WorkspaceRecordDecoder.decode(Data(#"{"unexpected": []}"#.utf8),
+                                                               section: billing, identity: owner, maxItems: 10))
+        let subscription = try XCTUnwrap(contract.sections["subscription"])
+        let summary = try WorkspaceRecordDecoder.decode(Data(#"{"planId": "plus", "cancelAtPeriodEnd": true}"#.utf8),
+                                                        section: subscription, identity: owner, maxItems: 10)
+        XCTAssertEqual(summary.summary.first { $0.id == "cancelAtPeriodEnd" }?.value, .flag(true))
+        XCTAssertNil(summary.summary.first { $0.id == "cycleEnd" }?.value)
+        let doctor = identity(.doctor)
+        let profile = try XCTUnwrap(contract.sections["doctor-profile"])
+        let wrapped = try WorkspaceRecordDecoder.decode(Data(#"{"Item": {"doctorId": "test-doctor", "name": "Test Doctor"}}"#.utf8),
+                                                        section: profile, identity: doctor, maxItems: 10)
+        XCTAssertEqual(wrapped.summary.first?.value, .text("Test Doctor"))
+        XCTAssertThrowsError(try WorkspaceRecordDecoder.decode(Data(#"{"Item": {"doctorId": "test-other"}}"#.utf8),
+                                                               section: profile, identity: doctor, maxItems: 10))
+        let records = try XCTUnwrap(contract.sections["health-records"])
+        let list = try WorkspaceRecordDecoder.decode(Data(#"[{"fileName": "scan.pdf"}, {"type": "NOTE", "resource": {"description": "Nested"}}]"#.utf8),
+                                                     section: records, identity: owner, maxItems: 10)
+        XCTAssertEqual(list.records.map(\.id), ["health-records-0", "health-records-1"])
+        XCTAssertEqual(list.records.last?.detail, "Nested")
+    }
+
+    // MARK: Transport
+
+    @MainActor func testEverySectionRequestUsesContractPathSubjectAndRegionalSession() async throws {
+        let contract = try contract()
+        for region in ["US", "EU"] {
+            let api = try transport(region)
+            for role in WorkspaceContract.roles {
+                let owner = identity(role)
+                var fetches = 0
+                let client = WorkspaceRecordsAPI(transport: api, contract: contract, fetch: {
+                    fetches += 1; return SessionAccess(identity: owner, token: "test-token")
+                })
+                for section in contract.sections(for: role) where section.request != nil {
+                    _ = WorkspaceStubProtocol.drain()
+                    _ = try? await client.load(section: section, identity: owner, cursor: nil,
+                                               search: section.search == nil ? nil : "aspirin")
+                    let sent = WorkspaceStubProtocol.drain()
+                    let request = try XCTUnwrap(sent.first, section.id); XCTAssertEqual(sent.count, 1, section.id)
+                    let expected = try XCTUnwrap(section.request)
+                    XCTAssertEqual(request.httpMethod, expected.method, section.id)
+                    XCTAssertEqual(request.url?.host, expected.service + ".example.test", section.id)
+                    XCTAssertEqual(request.url?.path, contract.resolve(expected.path, subject: owner.subject), section.id)
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "x-user-region"), region)
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
+                    var wanted = (expected.query ?? [:]).mapValues { contract.resolve($0, subject: owner.subject) }
+                    if let search = section.search { wanted[search.queryKey] = "aspirin" }
+                    XCTAssertEqual(query(request), wanted, section.id)
+                    if let body = expected.body {
+                        let sentBody = try json(request) as? [String: String]
+                        XCTAssertEqual(sentBody, body.mapValues { contract.resolve($0, subject: owner.subject) }, section.id)
+                    }
+                }
+                XCTAssertGreaterThan(fetches, 0)
+            }
+        }
+    }
+
+    @MainActor func testForeignSectionSearchAndChangedIdentityRejectBeforeNetwork() async throws {
+        let contract = try contract()
+        let owner = identity()
+        var fetches = 0
+        let client = WorkspaceRecordsAPI(transport: try transport(), contract: contract, fetch: {
+            fetches += 1; return SessionAccess(identity: Identity(subject: "test-other", role: .patient, expiresAt: owner.expiresAt), token: "t")
+        })
+        do { _ = try await client.load(section: XCTUnwrap(contract.sections["admin-overview"]), identity: owner, cursor: nil, search: nil); XCTFail() }
+        catch MobileFailure.forbidden {}
+        let doctor = identity(.doctor)
+        let drugs = try XCTUnwrap(contract.sections["clinical-drugs"])
+        do { _ = try await client.load(section: drugs, identity: doctor, cursor: nil, search: "a"); XCTFail("Short search sent") }
+        catch MobileFailure.forbidden {}
+        XCTAssertEqual(fetches, 0)
+        do { _ = try await client.load(section: XCTUnwrap(contract.sections["billing"]), identity: owner, cursor: nil, search: nil); XCTFail() }
+        catch MobileFailure.session {}
+        XCTAssertTrue(WorkspaceStubProtocol.drain().isEmpty)
+    }
+
+    @MainActor func testStoreAppendsPagesAndClearsOnClose() async throws {
+        let contract = try contract()
+        let owner = identity()
+        WorkspaceStubProtocol.respond { request in
+            let more = stubQuery(request)["startKey"] != nil
+            let body = more ? #"{"transactions": [{"billId": "b2"}]}"# : #"{"transactions": [{"billId": "b1"}], "lastEvaluatedKey": {"k": "1"}}"#
+            return .init(status: 200, body: Data(body.utf8), headers: [:])
+        }
+        let store = WorkspaceRecordStore(service: WorkspaceRecordsAPI(transport: try transport(), contract: contract,
+            fetch: { SessionAccess(identity: owner, token: "t") }))
+        let billing = try XCTUnwrap(contract.sections["billing"])
+        store.open(owner); store.load(billing); await store.task(billing.id)?.value
+        XCTAssertEqual(store.state(billing.id).page.records.map(\.id), ["b1"])
+        store.load(billing, more: true); await store.task(billing.id)?.value
+        XCTAssertEqual(store.state(billing.id).page.records.map(\.id), ["b1", "b2"])
+        XCTAssertNil(store.state(billing.id).page.cursor)
+        store.close(); XCTAssertTrue(store.states.isEmpty)
+        store.load(billing); XCTAssertTrue(store.states.isEmpty)
+        WorkspaceStubProtocol.respond { _ in .init(status: 401, body: Data("{}".utf8), headers: [:]) }
+        var expired = 0
+        store.unauthorized = { expired += 1 }
+        store.open(owner); store.load(billing); await store.task(billing.id)?.value
+        XCTAssertEqual(expired, 1)
+    }
+
+    // MARK: Privacy
+
+    private func exportBody(owner: String) throws -> Data {
+        func entry(_ collection: String, _ records: Any) throws -> [String: Any] {
+            let payload = try JSONSerialization.data(withJSONObject: ["collection": collection, "records": records])
+            return ["fullUrl": "urn:uuid:test", "resource": ["resourceType": "Binary", "id": "test",
+                    "contentType": "application/json", "data": payload.base64EncodedString()]]
+        }
+        let bundle: [String: Any] = ["resourceType": "Bundle", "type": "collection",
+                                     "entry": [try entry("patient", ["patientId": owner]), try entry("appointments", [])]]
+        return try JSONSerialization.data(withJSONObject: bundle)
+    }
+
+    @MainActor func testExportChecksIntegrityAndOwnerAndErasureMapsOutcomes() async throws {
+        let contract = try contract()
+        let owner = identity()
+        var fetches = 0
+        let client = PatientPrivacyAPI(transport: try transport("EU"), contract: contract.privacy, fetch: {
+            fetches += 1; return SessionAccess(identity: owner, token: "test-token")
+        })
+        let good = try exportBody(owner: owner.subject)
+        WorkspaceStubProtocol.respond { _ in .init(status: 200, body: good, headers: ["X-Export-Integrity": sha256Hex(good)]) }
+        let bytes = try await client.export(identity: owner)
+        XCTAssertEqual(bytes, good)
+        let request = try XCTUnwrap(WorkspaceStubProtocol.drain().first)
+        XCTAssertEqual(request.httpMethod, "GET"); XCTAssertEqual(request.url?.path, contract.privacy.exportPath)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-user-region"), "EU")
+        WorkspaceStubProtocol.respond { _ in .init(status: 200, body: good, headers: ["X-Export-Integrity": String(repeating: "0", count: 64)]) }
+        do { _ = try await client.export(identity: owner); XCTFail("Checksum mismatch accepted") } catch MobileFailure.response {}
+        let foreign = try exportBody(owner: "test-other")
+        WorkspaceStubProtocol.respond { _ in .init(status: 200, body: foreign, headers: ["X-Export-Integrity": sha256Hex(foreign)]) }
+        do { _ = try await client.export(identity: owner); XCTFail("Foreign export accepted") } catch MobileFailure.response {}
+
+        let outcomes: [(Int, String, ErasureResult?)] = [
+            (202, #"{"status":"REVIEW_REQUIRED","requestId":"r1"}"#, .reviewRequired),
+            (200, #"{"status":"ERASED_WITH_RETENTION","requestId":"r1"}"#, .erased),
+            (409, #"{"status":"IN_PROGRESS","requestId":"r1"}"#, .inProgress),
+            (409, #"{"status":"REQUEST_CHANGED"}"#, .requestChanged),
+            (503, #"{"status":"RETRY_REQUIRED","requestId":"r1","code":"ERASURE_INCOMPLETE"}"#, .retryRequired),
+            (500, #"{"error":"x"}"#, nil),
+            (200, #"{"status":"REVIEW_REQUIRED"}"#, nil),
+        ]
+        for (status, body, expected) in outcomes {
+            WorkspaceStubProtocol.respond { _ in .init(status: status, body: Data(body.utf8), headers: [:]) }
+            let result = try? await client.requestErasure(identity: owner)
+            XCTAssertEqual(result, expected, "\(status) \(body)")
+            let sent = try XCTUnwrap(WorkspaceStubProtocol.drain().first)
+            XCTAssertEqual(sent.httpMethod, "DELETE"); XCTAssertEqual(sent.url?.path, contract.privacy.erasurePath)
+        }
+        let before = fetches
+        do { _ = try await client.export(identity: identity(.doctor)); XCTFail() } catch MobileFailure.forbidden {}
+        XCTAssertEqual(fetches, before)
+    }
+
+    @MainActor func testPrivacyModelStatesAndClose() async throws {
+        let owner = identity()
+        WorkspaceStubProtocol.respond { _ in .init(status: 429, body: Data("{}".utf8), headers: [:]) }
+        let model = PatientPrivacy(service: PatientPrivacyAPI(transport: try transport(), contract: try contract().privacy,
+            fetch: { SessionAccess(identity: owner, token: "t") }))
+        model.open(owner); model.export(); await model.operation?.value
+        XCTAssertEqual(model.step, .rateLimited); XCTAssertNil(model.exportData)
+        model.confirmErasure(); XCTAssertEqual(model.step, .rateLimited)
+        model.askErasure(); XCTAssertEqual(model.step, .confirmErasure)
+        model.keepAccount(); XCTAssertEqual(model.step, .idle)
+        WorkspaceStubProtocol.respond { _ in .init(status: 202, body: Data(#"{"status":"REVIEW_REQUIRED"}"#.utf8), headers: [:]) }
+        model.askErasure(); model.confirmErasure(); await model.operation?.value
+        XCTAssertEqual(model.step, .erasure(.reviewRequired))
+        model.close(); XCTAssertEqual(model.step, .idle); model.export(); XCTAssertEqual(model.step, .idle)
+        let doctor = PatientPrivacy(service: nil); doctor.open(identity(.doctor)); doctor.askErasure()
+        XCTAssertEqual(doctor.step, .idle)
+    }
+
+    // MARK: Assistant
+
+    @MainActor func testAssistantRequestsLimitsAndRestart() async throws {
+        let contract = try contract()
+        let owner = identity(.staff)
+        var reply = #"{"sessionId":"session-0001","message":"Hello","remaining":5}"#
+        WorkspaceStubProtocol.respond { _ in .init(status: 200, body: Data(reply.utf8), headers: [:]) }
+        let chat = AssistantChat(service: AssistantAPI(transport: try transport(), contract: contract.assistant,
+            fetch: { SessionAccess(identity: owner, token: "t") }), maxMessageLength: 10, maxTranscript: 3)
+        chat.open(owner); chat.start(); await chat.operation?.value
+        var sent = WorkspaceStubProtocol.drain()
+        let first = try json(XCTUnwrap(sent.first))
+        XCTAssertTrue(first["message"] is NSNull); XCTAssertNil(first["sessionId"])
+        XCTAssertEqual(sent.first?.url?.path, contract.assistant.path); XCTAssertEqual(sent.first?.httpMethod, "POST")
+        XCTAssertEqual(chat.turns.map(\.text), ["Hello"]); XCTAssertEqual(chat.remaining, 5)
+        XCTAssertFalse(chat.send("This is far too long")); XCTAssertEqual(chat.step, .tooLong)
+        XCTAssertTrue(WorkspaceStubProtocol.drain().isEmpty)
+        reply = #"{"sessionId":"session-0001","message":"<b>Reply</b>","remaining":4}"#
+        XCTAssertTrue(chat.send(" Hi ")); await chat.operation?.value
+        sent = WorkspaceStubProtocol.drain()
+        let second = try json(XCTUnwrap(sent.first))
+        XCTAssertEqual(second["message"] as? String, "Hi"); XCTAssertEqual(second["sessionId"] as? String, "session-0001")
+        XCTAssertEqual(chat.turns.map(\.text), ["Hello", "Hi", "<b>Reply</b>"])
+        reply = #"{"sessionId":"session-9999","message":"Other","remaining":3}"#
+        chat.send("Again"); await chat.operation?.value
+        XCTAssertEqual(chat.step, .failed); XCTAssertEqual(chat.turns.count, 3)
+        WorkspaceStubProtocol.respond { _ in .init(status: 429, body: Data(#"{"error":"RATE_LIMIT_EXCEEDED"}"#.utf8), headers: [:]) }
+        chat.send("Limit"); await chat.operation?.value
+        XCTAssertEqual(chat.step, .limited); XCTAssertEqual(chat.remaining, 0)
+        chat.restart(); XCTAssertTrue(chat.turns.isEmpty); XCTAssertFalse(chat.started)
+        chat.close(); chat.start(); XCTAssertEqual(chat.step, .idle)
+    }
+
+    // MARK: Messages
+
+    @MainActor func testMessagesContactsHistoryAndSend() async throws {
+        let contract = try contract()
+        let mobile = try MobileContract(data: BundledAssets.data("mobile-contract"), policy: BundledAssets.data("session-policy"))
+        let owner = identity()
+        let appointmentsPath = mobile.appointments.path
+        let historyPath = contract.messages.historyPath
+        WorkspaceStubProtocol.respond { request in
+            var body = "{}"
+            if request.url?.path == appointmentsPath {
+                body = #"{"existingBookings": [{"patientId": "test-patient", "doctorId": "doc-1", "doctorName": "Dr Test"},"# +
+                    #"{"patientId": "test-patient", "doctorId": "doc-1", "doctorName": "Dr Test"},"# +
+                    #"{"patientId": "test-patient", "doctorId": "bad id"}]}"#
+            } else if request.url?.path == historyPath {
+                body = #"[{"senderId": "doc-1", "text": "Hello"}, {"senderId": "intruder", "text": "Other"},"# +
+                    #"{"senderId": "test-patient", "resource": {"payload": [{"contentString": "Mine"}]}, "timestamp": "2026-12-05T09:00:00Z"}]"#
+            }
+            return .init(status: 200, body: Data(body.utf8), headers: [:])
+        }
+        let model = CareMessages(service: CareMessagesAPI(transport: try transport(), contract: contract.messages,
+            appointments: mobile.appointments, maxItems: contract.maxItems, fetch: { SessionAccess(identity: owner, token: "t") }),
+            maxMessageLength: contract.messages.maxMessageLength)
+        model.open(owner); model.loadContacts(); await model.operation?.value
+        XCTAssertEqual(model.contacts, [CareContact(id: "doc-1", name: "Dr Test")])
+        let contactsRequest = try XCTUnwrap(WorkspaceStubProtocol.drain().first)
+        XCTAssertEqual(query(contactsRequest), [mobile.appointments.query["patient"]!: "test-patient"])
+        model.select(model.contacts.first); await model.operation?.value
+        XCTAssertEqual(model.history.map(\.text), ["Hello", "Mine"]); XCTAssertEqual(model.history.map(\.fromMe), [false, true])
+        XCTAssertEqual(query(try XCTUnwrap(WorkspaceStubProtocol.drain().first)), [contract.messages.recipientQuery: "doc-1"])
+        XCTAssertTrue(model.send("  Test message ")); await model.operation?.value
+        let send = try XCTUnwrap(WorkspaceStubProtocol.drain().first)
+        let body = try json(send)
+        XCTAssertEqual(body["routeKey"] as? String, contract.messages.sendRouteKey)
+        XCTAssertEqual(body["body"] as? [String: String], ["recipientId": "doc-1", "text": "Test message"])
+        XCTAssertEqual(model.step, .sent)
+        WorkspaceStubProtocol.respond { _ in .init(status: 502, body: Data("{}".utf8), headers: [:]) }
+        model.send("Second"); await model.operation?.value
+        XCTAssertEqual(model.step, .unconfirmed); XCTAssertEqual(WorkspaceStubProtocol.drain().count, 1)
+        WorkspaceStubProtocol.respond { _ in
+            .init(status: 200, body: Data(#"{"existingBookings": [{"patientId": "test-other", "doctorId": "doc-2"}]}"#.utf8), headers: [:])
+        }
+        model.select(nil); model.loadContacts(); await model.operation?.value
+        XCTAssertEqual(model.step, .failed)
+        model.close(); XCTAssertTrue(model.contacts.isEmpty); XCTAssertNil(model.selected)
+    }
+
+    func testPublicSiteLoadsEveryPage() throws {
+        let site = try PublicSite(data: BundledAssets.data("public-site"))
+        XCTAssertEqual(Set(site.allPages), Set(PublicPageID.allCases))
+        for page in PublicPageID.allCases { XCTAssertNotNil(site.page(page)); XCTAssertFalse(site.label(page).isEmpty) }
+    }
+}

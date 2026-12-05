@@ -44,6 +44,12 @@ targets:
       - TestSupport/NativeUITestProtocol.swift
       - path: Resources
         buildPhase: resources
+      - path: ../shared/mobile-workspace.json
+        buildPhase: resources
+      - path: ../shared/mobile-workspace-content.json
+        buildPhase: resources
+      - path: ../../src/content/public-site.json
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mediconnect.nativeapp
@@ -92,6 +98,10 @@ targets:
       - path: Resources/legal.json
         buildPhase: resources
       - path: Resources/mobile-content.json
+        buildPhase: resources
+      - path: ../shared/mobile-workspace-content.json
+        buildPhase: resources
+      - path: ../../src/content/public-site.json
         buildPhase: resources
     settings:
       base:

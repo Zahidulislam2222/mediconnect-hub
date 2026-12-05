@@ -3,13 +3,14 @@ name: Native iOS verification
 on:
   workflow_dispatch:
   push:
-    branches: ["verify/native-ios/**"]
+    branches: ["verify/native-ios/**", "feat/native-ios-**"]
     paths:
       - "native/**"
       - "src/content/session-policy.json"
       - "src/content/consent.json"
       - "src/content/legal.json"
       - "src/content/journey.json"
+      - "src/content/public-site.json"
       - "public/media/journey/**"
       - ".github/workflows/native-ios.yml"
 

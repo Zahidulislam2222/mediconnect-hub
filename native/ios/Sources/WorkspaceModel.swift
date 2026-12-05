@@ -23,6 +23,12 @@ final class WorkspaceModel: ObservableObject {
     let recovery: PasswordRecovery
     let profile: ProfileEnrollment
     let settings: PatientSettingsEditor?
+    let workspaceContract: WorkspaceContract?
+    let workspaceCopy: WorkspaceCopy?
+    let records: WorkspaceRecordStore
+    let privacy: PatientPrivacy
+    let assistant: AssistantChat
+    let messages: CareMessages
     private var profileObservation: AnyCancellable?
     private let auth: WorkspaceSession?
     private let api: WorkspaceAppointments?
@@ -48,6 +54,11 @@ final class WorkspaceModel: ObservableObject {
         var settingsEditor: PatientSettingsEditor?
         var cancellationService: AppointmentCancellationAPI?
         var cancellationPolicy: CancellationContract?
+        var features = WorkspaceFeatureSet()
+        let services = (try? JSONDecoder().decode(ConfigurationDocument.self, from: BundledAssets.data("mobile-config")))
+            .map { Set($0.regions.values.flatMap { $0.services.keys }) } ?? []
+        features.contract = try? WorkspaceContract(data: BundledAssets.data("mobile-workspace"), services: services)
+        features.copy = try? WorkspaceCopy(data: BundledAssets.data("mobile-workspace-content"))
         do {
             let config = try MobileConfiguration(data: BundledAssets.data("mobile-config"), residency: residency)
             let contract = try MobileContract(data: BundledAssets.data("mobile-contract"), policy: BundledAssets.data("session-policy"))
@@ -60,17 +71,34 @@ final class WorkspaceModel: ObservableObject {
             api = appointments
             cancellationService = AppointmentCancellationAPI(appointments: appointments, transport: NativeAPI(config: config), contract: contract, fetch: { try await session.fetch() })
             cancellationPolicy = contract.cancellation
+            if let workspace = features.contract {
+                let transport = NativeAPI(config: config)
+                let fetch: () async throws -> SessionAccess = { try await session.fetch() }
+                features.records = WorkspaceRecordsAPI(transport: transport, contract: workspace, fetch: fetch)
+                features.privacy = PatientPrivacyAPI(transport: transport, contract: workspace.privacy, fetch: fetch)
+                features.assistant = AssistantAPI(transport: transport, contract: workspace.assistant, fetch: fetch)
+                features.messages = CareMessagesAPI(transport: transport, contract: workspace.messages,
+                                                    appointments: contract.appointments, maxItems: workspace.maxItems, fetch: fetch)
+            }
         } catch { auth = nil; api = nil }
         self.init(residency: residency, content: content, policies: policies, auth: auth, api: api,
                   profileService: profileService, cancellationService: cancellationService,
-                  cancellationPolicy: cancellationPolicy, signInLatch: StoredSignInLatch(defaults: .standard), settings: settingsEditor)
+                  cancellationPolicy: cancellationPolicy, signInLatch: StoredSignInLatch(defaults: .standard), settings: settingsEditor,
+                  workspace: features)
     }
 
     // Tests inject services into the same production model without configuring the SDK.
     init(residency: String, content: MobileContent?, policies: MobilePolicies?, auth: WorkspaceSession?,
          api: WorkspaceAppointments?, profileService: ProfileService?, cancellationService: CancellationService?,
-         cancellationPolicy: CancellationContract?, signInLatch: ExplicitSignInLatch, settings: PatientSettingsEditor? = nil) {
+         cancellationPolicy: CancellationContract?, signInLatch: ExplicitSignInLatch, settings: PatientSettingsEditor? = nil,
+         workspace: WorkspaceFeatureSet = WorkspaceFeatureSet()) {
         self.residency = residency; self.content = content; self.policies = policies
+        workspaceContract = workspace.contract; workspaceCopy = workspace.copy
+        records = WorkspaceRecordStore(service: workspace.records)
+        privacy = PatientPrivacy(service: workspace.privacy)
+        assistant = AssistantChat(service: workspace.assistant, maxMessageLength: workspace.contract?.assistant.maxMessageLength ?? 0,
+                                  maxTranscript: workspace.contract?.assistant.maxTranscript ?? 2)
+        messages = CareMessages(service: workspace.messages, maxMessageLength: workspace.contract?.messages.maxMessageLength ?? 0)
         self.auth = auth; self.api = api; self.signInLatch = signInLatch; self.settings = settings
         cancellation = AppointmentCancellation(service: cancellationService, policy: cancellationPolicy)
         profile = ProfileEnrollment(service: profileService, policyVersion: policies?.policyVersion ?? "")
@@ -82,12 +110,20 @@ final class WorkspaceModel: ObservableObject {
                 refresh()
             }
         }
+        let expire: @MainActor () -> Void = { [weak self] in self?.expireSession() }
+        records.unauthorized = expire; assistant.unauthorized = expire; messages.unauthorized = expire
+    }
+
+    private func expireSession() {
+        clear()
+        message = "sessionExpired"
     }
 
     private func clear(visible: Bool = true) {
         cancellation.close(clearSession: true)
         profile.close()
         settings?.close()
+        records.close(); privacy.close(); assistant.close(); messages.close()
         generation += 1
         operation?.cancel()
         expiry?.cancel()
@@ -186,6 +222,8 @@ final class WorkspaceModel: ObservableObject {
             self?.message = "sessionExpired"
         }
         profile.open(access.identity)
+        records.open(access.identity); privacy.open(access.identity)
+        assistant.open(access.identity); messages.open(access.identity)
     }
     func refresh(more: Bool = false) {
         guard !busy, profile.state.step == .ready, let identity, let auth, let api, !more || next != nil else { return }

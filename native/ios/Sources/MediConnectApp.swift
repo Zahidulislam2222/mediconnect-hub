@@ -31,6 +31,7 @@ struct MediConnectApp: App {
         } else if RegistrationUITestFixture.requested(), let policies = model.policies {
             RegistrationUITestFixture(content: content, policies: policies)
         } else if RecoveryUITestFixture.requested() { RecoveryUITestFixture(content: content) }
+        else if WorkspaceUITestFixture.requested(), let fixture = WorkspaceUITestFixture.make(content: content) { fixture }
         else { NativeEntry(model: model, content: content, journey: journey) }
         #else
         NativeEntry(model: model, content: content, journey: journey)
@@ -54,6 +55,7 @@ struct WorkspaceView: View {
     @ObservedObject var registration: AccountRegistration
     @ObservedObject var profile: ProfileEnrollment
     @ObservedObject var cancellation: AppointmentCancellation
+    var journey: NativeJourney?
     @State private var email = ""
     @State private var password = ""
     @State private var code = ""
@@ -130,6 +132,7 @@ struct WorkspaceView: View {
             if identity.role == .patient, let settings = model.settings {
                 PatientSettingsEntry(model: settings, content: content, busy: model.busy, open: model.openSettings)
             }
+            links(identity)
             HStack {
                 Text(content.text("appointments")).font(.title2.bold())
                 Spacer()
@@ -151,7 +154,15 @@ struct WorkspaceView: View {
             }
             if model.next != nil { Button(content.text("loadMore")) { model.refresh(more: true) }.disabled(model.busy) }
             }
-        } else { Text(content.text("roleUnavailable")) }
+        } else if model.workspaceContract != nil && model.workspaceCopy != nil { links(identity) }
+        else { Text(content.text("roleUnavailable")) }
+    }
+    @ViewBuilder private func links(_ identity: Identity) -> some View {
+        if let contract = model.workspaceContract, let copy = model.workspaceCopy {
+            RoleWorkspaceLinks(identity: identity, contract: contract, copy: copy, content: content, records: model.records,
+                               privacy: model.privacy, assistant: model.assistant, messages: model.messages,
+                               journey: journey, signOut: model.signOut)
+        }
     }
 }
 

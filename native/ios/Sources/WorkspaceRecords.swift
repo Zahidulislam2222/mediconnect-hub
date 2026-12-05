@@ -1,0 +1,225 @@
+import Combine
+import Foundation
+
+enum WorkspaceDisplay: Equatable {
+    case text(String)
+    case flag(Bool)
+}
+
+struct WorkspaceRecord: Identifiable, Equatable {
+    let id: String
+    let title: String?
+    let detail: String?
+    let date: Date?
+    let dateText: String?
+    let status: String?
+}
+
+struct WorkspaceSummaryValue: Identifiable, Equatable {
+    let id: String
+    let value: WorkspaceDisplay?
+}
+
+struct WorkspacePage: Equatable {
+    var records: [WorkspaceRecord] = []
+    var summary: [WorkspaceSummaryValue] = []
+    var cursor: String?
+}
+
+enum WorkspaceValue {
+    static let maxTextLength = 500
+    static let maxCursorLength = 2048
+
+    static func lookup(_ object: [String: Any]?, _ path: String) -> Any? {
+        var current: Any? = object
+        for part in path.split(separator: ".") {
+            guard let dictionary = current as? [String: Any] else { return nil }
+            current = dictionary[String(part)]
+        }
+        return current
+    }
+    static func isFlag(_ number: NSNumber) -> Bool { CFGetTypeID(number) == CFBooleanGetTypeID() }
+    static func display(_ value: Any?) -> WorkspaceDisplay? {
+        if let number = value as? NSNumber {
+            if isFlag(number) { return .flag(number.boolValue) }
+            guard number.doubleValue.isFinite else { return nil }
+            return .text(number.stringValue)
+        }
+        guard let string = value as? String else { return nil }
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : .text(String(trimmed.prefix(maxTextLength)))
+    }
+    static func text(_ value: Any?) -> String? {
+        if case .text(let text) = display(value) { return text }
+        return nil
+    }
+    static func first(_ row: [String: Any], _ paths: [String]) -> String? {
+        paths.lazy.compactMap { text(lookup(row, $0)) }.first
+    }
+    static func date(_ text: String?) -> Date? {
+        guard let text else { return nil }
+        let plain = ISO8601DateFormatter()
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions.insert(.withFractionalSeconds)
+        return plain.date(from: text) ?? fractional.date(from: text)
+    }
+    /// A cursor is either the server's opaque string or a key object re-encoded with sorted keys.
+    static func cursor(_ value: Any?) -> String? {
+        var encoded: String?
+        if let string = value as? String {
+            encoded = string.isEmpty ? nil : string
+        } else if let object = value as? [String: Any], !object.isEmpty,
+                  let data = try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys) {
+            encoded = String(data: data, encoding: .utf8)
+        }
+        guard let encoded, encoded.count <= maxCursorLength else { return nil }
+        return encoded
+    }
+}
+
+enum WorkspaceRecordDecoder {
+    static func decode(_ data: Data, section: WorkspaceSection, identity: Identity, maxItems: Int) throws -> WorkspacePage {
+        let source = try JSONSerialization.jsonObject(with: data)
+        var object = source as? [String: Any]
+        for key in section.rootKeys ?? [] {
+            if let inner = object?[key] as? [String: Any] { object = inner; break }
+        }
+        if let owner = section.owner, let value = object?[owner] {
+            guard value as? String == identity.subject else { throw MobileFailure.response }
+        }
+        var page = WorkspacePage()
+        if let items = section.items {
+            let rows: [[String: Any]]
+            if let array = source as? [[String: Any]] { rows = array }
+            else if let found = items.listKeys.lazy.compactMap({ object?[$0] as? [[String: Any]] }).first { rows = found }
+            else { throw MobileFailure.response }
+            var ids = Set<String>()
+            for (offset, row) in rows.prefix(maxItems).enumerated() {
+                // A declared owner field naming another account means the response is not this person's.
+                if let owner = items.owner, let value = row[owner] {
+                    guard value as? String == identity.subject else { throw MobileFailure.response }
+                }
+                let declared = WorkspaceValue.first(row, items.id)
+                let id = declared ?? "\(section.id)-\(offset)"
+                guard ids.insert(id).inserted else { throw MobileFailure.response }
+                let dateText = WorkspaceValue.first(row, items.date)
+                page.records.append(WorkspaceRecord(id: id, title: WorkspaceValue.first(row, items.title),
+                                                    detail: WorkspaceValue.first(row, items.detail),
+                                                    date: WorkspaceValue.date(dateText), dateText: dateText,
+                                                    status: WorkspaceValue.first(row, items.status)))
+            }
+            if let pagination = section.pagination {
+                page.cursor = WorkspaceValue.cursor(WorkspaceValue.lookup(object, pagination.cursorKey))
+            }
+        } else if object == nil { throw MobileFailure.response }
+        page.summary = (section.summary ?? []).map {
+            WorkspaceSummaryValue(id: $0.key, value: WorkspaceValue.display(WorkspaceValue.lookup(object, $0.path)))
+        }
+        return page
+    }
+}
+
+@MainActor protocol WorkspaceRecordService {
+    func load(section: WorkspaceSection, identity: Identity, cursor: String?, search: String?) async throws -> WorkspacePage
+}
+
+@MainActor final class WorkspaceRecordsAPI: WorkspaceRecordService {
+    private let transport: NativeAPI
+    private let contract: WorkspaceContract
+    private let fetch: () async throws -> SessionAccess
+    init(transport: NativeAPI, contract: WorkspaceContract, fetch: @escaping () async throws -> SessionAccess) {
+        self.transport = transport; self.contract = contract; self.fetch = fetch
+    }
+    func load(section: WorkspaceSection, identity: Identity, cursor: String?, search: String?) async throws -> WorkspacePage {
+        guard let request = section.request, identity.expiresAt > Date(),
+              contract.allows(section.id, for: identity.role) else { throw MobileFailure.forbidden }
+        var query: [String: String] = [:]
+        for (key, value) in request.query ?? [:] { query[key] = contract.resolve(value, subject: identity.subject) }
+        if let cursor {
+            guard let pagination = section.pagination, cursor.count <= WorkspaceValue.maxCursorLength else { throw MobileFailure.forbidden }
+            query[pagination.queryKey] = cursor
+        }
+        if let rule = section.search {
+            let term = (search ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard term.count >= rule.minLength, term.count <= rule.maxLength else { throw MobileFailure.forbidden }
+            query[rule.queryKey] = term
+        } else if search != nil { throw MobileFailure.forbidden }
+        var body: [String: Any]?
+        if let source = request.body {
+            var resolved: [String: Any] = [:]
+            for (key, value) in source { resolved[key] = contract.resolve(value, subject: identity.subject) }
+            body = resolved
+        }
+        let access = try await fetch()
+        try Task.checkCancellation()
+        guard access.identity.subject == identity.subject, access.identity.role == identity.role else { throw MobileFailure.session }
+        let data = try await transport.request(access: access, service: request.service,
+                                               path: contract.resolve(request.path, subject: identity.subject),
+                                               query: query, body: body, method: request.method == "POST" ? .post : .get)
+        try Task.checkCancellation()
+        return try WorkspaceRecordDecoder.decode(data, section: section, identity: identity, maxItems: contract.maxItems)
+    }
+}
+
+enum SectionPhase: Equatable { case idle, loading, loaded, failed, denied }
+
+struct SectionState: Equatable {
+    var phase: SectionPhase = .idle
+    var page = WorkspacePage()
+    var loadingMore = false
+    var search: String?
+}
+
+/// Holds every open section's records in memory only; `close()` runs on sign-out, expiry and backgrounding.
+@MainActor final class WorkspaceRecordStore: ObservableObject {
+    @Published private(set) var states: [String: SectionState] = [:]
+    private let service: WorkspaceRecordService?
+    private var identity: Identity?
+    private var tasks: [String: Task<Void, Never>] = [:]
+    private var generation = 0
+    var unauthorized: (@MainActor () -> Void)?
+    init(service: WorkspaceRecordService?) { self.service = service }
+
+    var available: Bool { service != nil }
+    func open(_ value: Identity) { close(); identity = value }
+    func close() {
+        generation += 1
+        for task in tasks.values { task.cancel() }
+        tasks = [:]; states = [:]; identity = nil
+    }
+    func state(_ id: String) -> SectionState { states[id] ?? SectionState() }
+    func task(_ id: String) -> Task<Void, Never>? { tasks[id] }
+
+    func load(_ section: WorkspaceSection, more: Bool = false, search: String? = nil) {
+        guard let identity, let service else { return }
+        let current = state(section.id)
+        guard current.phase != .loading, !current.loadingMore else { return }
+        let cursor = more ? current.page.cursor : nil
+        if more && cursor == nil { return }
+        let term = more ? current.search : search
+        let previous = more ? current.page.records : []
+        let previousSummary = current.page.summary
+        let currentGeneration = generation
+        tasks[section.id]?.cancel()
+        if more { var next = current; next.loadingMore = true; states[section.id] = next }
+        else { states[section.id] = SectionState(phase: .loading, search: term) }
+        tasks[section.id] = Task { [weak self] in
+            do {
+                let page = try await service.load(section: section, identity: identity, cursor: cursor, search: term)
+                try Task.checkCancellation()
+                guard let self, generation == currentGeneration else { return }
+                var seen = Set<String>()
+                let records = (previous + page.records).filter { seen.insert($0.id).inserted }
+                states[section.id] = SectionState(phase: .loaded,
+                    page: WorkspacePage(records: records, summary: more ? previousSummary : page.summary, cursor: page.cursor),
+                    search: term)
+            } catch is CancellationError { return }
+            catch {
+                guard let self, generation == currentGeneration, !Task.isCancelled else { return }
+                let status = (error as? HTTPFailure)?.status
+                if status == 401 { unauthorized?(); return }
+                states[section.id] = SectionState(phase: status == 403 ? .denied : .failed, search: term)
+            }
+        }
+    }
+}
