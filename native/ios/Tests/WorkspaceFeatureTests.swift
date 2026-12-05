@@ -315,6 +315,7 @@ final class WorkspaceFeatureTests: XCTestCase {
         WorkspaceStubProtocol.respond { _ in .init(status: 200, body: foreign, headers: ["X-Export-Integrity": sha256Hex(foreign)]) }
         do { _ = try await client.export(identity: owner); XCTFail("Foreign export accepted") } catch MobileFailure.response {}
 
+        _ = WorkspaceStubProtocol.drain()
         let outcomes: [(Int, String, ErasureResult?)] = [
             (202, #"{"status":"REVIEW_REQUIRED","requestId":"r1"}"#, .reviewRequired),
             (200, #"{"status":"ERASED_WITH_RETENTION","requestId":"r1"}"#, .erased),

@@ -27,8 +27,9 @@ import SwiftUI
         guard let items = section.items else { return object }
         var row: [String: Any] = [:]
         if let owner = items.owner { row[owner] = subject }
-        if let field = items.id.first { nest(field, "fixture-1", into: &row) }
+        // Title before id: when both use one field (for example `name`), the readable title wins.
         if let field = items.title.first { nest(field, "Synthetic " + section.id, into: &row) }
+        if let field = items.id.first { nest(field, "fixture-1", into: &row) }
         if let field = items.detail.first { nest(field, "Synthetic detail", into: &row) }
         if let field = items.date.first { nest(field, "2026-12-05T10:00:00Z", into: &row) }
         if let field = items.status.first { nest(field, "SYNTHETIC", into: &row) }

@@ -40,7 +40,9 @@ final class WorkspaceUITests: XCTestCase {
         reveal(button, in: app); button.tap()
     }
     private func expectText(_ value: String, in app: XCUIApplication, timeout: TimeInterval = 5) {
-        XCTAssertTrue(app.staticTexts[value].waitForExistence(timeout: timeout), value)
+        // Label predicate: identifier subscripts reject strings over 128 characters (long disclosure copy).
+        let element = app.staticTexts.matching(NSPredicate(format: "label == %@", value)).firstMatch
+        XCTAssertTrue(element.waitForExistence(timeout: timeout), value)
     }
 
     func testPatientListsWebsiteOnlyAndPrivacyRequests() throws {
