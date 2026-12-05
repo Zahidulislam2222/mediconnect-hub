@@ -2,6 +2,7 @@ package com.mediconnect.nativeapp
 
 import android.content.Context
 import com.amplifyframework.auth.cognito.AWSCognitoAuthPlugin
+import com.amplifyframework.auth.AWSTemporaryCredentials
 import com.amplifyframework.auth.cognito.AWSCognitoAuthSession
 import com.amplifyframework.auth.result.AuthSignInResult
 import com.amplifyframework.auth.AuthUserAttribute
@@ -17,12 +18,16 @@ import kotlin.coroutines.resumeWithException
 
 interface SessionProvider { suspend fun fetch(): SessionAccess }
 
-class CognitoSession(context: Context, private val config: MobileConfiguration, private val contract: MobileContract) : SignInSession {
+class CognitoSession(context: Context, private val config: MobileConfiguration, private val contract: MobileContract) : SignInSession, CredentialSource {
     init {
         val pool = JSONObject().put("PoolId", config.userPoolId).put("AppClientId", config.clientId).put("Region", config.awsRegion)
         val plugin = JSONObject()
             .put("CognitoUserPool", JSONObject().put("Default", pool))
             .put("Auth", JSONObject().put("Default", JSONObject().put("authenticationFlowType", "USER_SRP_AUTH")))
+        config.identityPoolId?.let { pool ->
+            plugin.put("CredentialsProvider", JSONObject().put("CognitoIdentity",
+                JSONObject().put("Default", JSONObject().put("PoolId", pool).put("Region", config.awsRegion))))
+        }
         val configuration = JSONObject().put("auth", JSONObject().put("plugins", JSONObject().put("awsCognitoAuthPlugin", plugin)))
         Amplify.addPlugin(AWSCognitoAuthPlugin())
         Amplify.configure(AmplifyConfiguration.fromJson(configuration), context.applicationContext)
@@ -39,6 +44,19 @@ class CognitoSession(context: Context, private val config: MobileConfiguration, 
                 } catch (_: Exception) { continuation.resumeWithException(IllegalStateException("SESSION_UNAVAILABLE")) }
             }
         }, { if (continuation.isActive) continuation.resumeWithException(IllegalStateException("SESSION_UNAVAILABLE")) })
+    }
+
+    /** Identity-pool credentials for the signed-in user; only used when an identity pool is configured. */
+    override suspend fun credentials(): TemporaryCredentials = suspendCancellableCoroutine { continuation ->
+        Amplify.Auth.fetchAuthSession({ result ->
+            if (continuation.isActive) {
+                try {
+                    require(result.isSignedIn && config.identityPoolId != null)
+                    val value = (result as AWSCognitoAuthSession).awsCredentialsResult.value as AWSTemporaryCredentials
+                    continuation.resume(TemporaryCredentials(value.accessKeyId, value.secretAccessKey, value.sessionToken))
+                } catch (_: Exception) { continuation.resumeWithException(IllegalStateException("CREDENTIALS_UNAVAILABLE")) }
+            }
+        }, { if (continuation.isActive) continuation.resumeWithException(IllegalStateException("CREDENTIALS_UNAVAILABLE")) })
     }
 
     override suspend fun signIn(email: String, password: String): AuthSignInResult = suspendCancellableCoroutine { continuation ->

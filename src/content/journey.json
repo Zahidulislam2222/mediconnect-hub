@@ -31,94 +31,146 @@
     "eyebrow": "From your first hello, to what comes next.",
     "title": "Care that stays",
     "emphasis": "with you.",
-    "body": "A conversation in the clinic. A familiar face at home. One connected care journey.",
+    "body": "From booking to follow-up, MediConnect is designed to keep every step of a visit connected: the conversation, the plan and what comes next.",
     "primary": "Account access",
-    "secondary": "Meet the care team",
-    "scroll": "Scroll to follow the story",
-    "skip": "Skip the journey",
-    "motionOff": "Reduce motion",
-    "motionOn": "Enable motion",
-    "motionStatic": "Static journey",
-    "openDetail": "Read about this step",
-    "closeDetail": "Close step information",
-    "chapters": "Journey chapters",
+    "secondary": "See how it connects",
+    "momentsLabel": "One appointment, four connected moments",
+    "illustrationNote": "Illustration only. The appointment and names shown are not real.",
     "knowledgeLink": "Find a clearer next step.",
     "journalLink": "Read the thinking behind the care.",
-    "illustration": "Connected-care animation",
-    "blockout": "Connected-care animation"
+    "illustration": "Connected-care illustration"
   },
+  "heroMotion": {
+    "startDelayMs": 400,
+    "stepMs": 700,
+    "segmentMs": 450,
+    "revealMs": 500
+  },
+  "moments": [
+    {
+      "id": "book",
+      "label": "Book",
+      "title": "A place to begin.",
+      "body": "Booking is designed around a time that suits you and the questions you want answered."
+    },
+    {
+      "id": "visit",
+      "label": "Visit",
+      "title": "Someone who listens.",
+      "body": "A video visit is designed to keep the same appointment in view for you and your clinician."
+    },
+    {
+      "id": "plan",
+      "label": "Plan",
+      "title": "Leave with a plan.",
+      "body": "Your care plan, prescriptions and next steps are meant to stay where you can read them again."
+    },
+    {
+      "id": "follow",
+      "label": "Follow up",
+      "title": "Room for what comes next.",
+      "body": "Follow-up is designed so you can return with new questions and continue the conversation."
+    }
+  ],
   "stages": [
     {
       "id": "arrive",
-      "at": 0,
       "label": "A place to begin",
       "title": "Care that stays",
       "emphasis": "with you.",
-      "body": "A conversation in the clinic. A familiar face at home. One connected care journey.",
-      "cardLabel": "Your next conversation",
-      "cardTitle": "Start with what matters to you.",
-      "cardBody": "Make room for your questions, your concerns, and your story.",
-      "cardStatus": "Your questions"
+      "body": "A conversation in the clinic. A familiar face at home. One connected care journey."
     },
     {
       "id": "listen",
-      "at": 0.12,
       "label": "Someone who listens",
       "title": "More than a visit.",
       "emphasis": "A connection.",
-      "body": "Space to ask. Time to understand. A care plan shaped around the conversation.",
-      "cardLabel": "Your conversation, connected",
-      "cardTitle": "Bring your questions with you.",
-      "cardBody": "The same appointment stays in view as patient and clinician come together.",
-      "cardStatus": "Your conversation"
+      "body": "Space to ask. Time to understand. A care plan shaped around the conversation."
     },
     {
       "id": "connect",
-      "at": 0.46,
       "label": "Beyond the clinic",
       "title": "Different places.",
       "emphasis": "The same care.",
-      "body": "Follow the story from the consultation room to a familiar space at home.",
-      "cardLabel": "A familiar face, wherever you are",
-      "cardTitle": "Keep the conversation going.",
-      "cardBody": "Explore how a video visit and shared appointment information could fit together.",
-      "cardStatus": "Staying connected"
+      "body": "Follow the story from the consultation room to a familiar space at home."
     },
     {
       "id": "continue",
-      "at": 0.8,
       "label": "Room for what comes next",
       "title": "Leave with a plan.",
       "emphasis": "Stay connected.",
-      "body": "Find your next step, revisit useful information, and return with new questions.",
-      "cardLabel": "Your next step",
-      "cardTitle": "A little more clarity.",
-      "cardBody": "Explore the patient workspace or learn how to prepare for a conversation.",
-      "cardStatus": "Your next step"
+      "body": "Find your next step, revisit useful information, and return with new questions."
     }
   ],
-  "motion": {
-    "scrollHeightVh": 400,
-    "mobileScrollHeightVh": 340,
-    "seekToleranceSeconds": 0.035,
-    "seekWatchdogMs": 1200,
-    "minimumHeight": 760,
-    "cardTravelPx": 28,
-    "cardTiltDegrees": 5,
-    "chapterFadeFraction": 0.035,
-    "seekMinimumIntervalMs": 32
+  "heroPreview": {
+    "book": {
+      "kicker": "Appointment",
+      "title": "Follow-up visit",
+      "mode": "Video visit",
+      "status": "Confirmed"
+    },
+    "visit": {
+      "kicker": "Video visit",
+      "status": "Connected",
+      "elapsed": "12:04"
+    },
+    "plan": {
+      "kicker": "After your visit",
+      "items": [
+        {
+          "label": "Visit summary shared with you",
+          "done": true
+        },
+        {
+          "label": "Prescription sent to your pharmacy",
+          "done": true
+        },
+        {
+          "label": "Book a check-in",
+          "done": false
+        }
+      ]
+    },
+    "follow": {
+      "kicker": "Check-in",
+      "when": "In two weeks",
+      "message": "New question? Message your care team."
+    }
+  },
+  "clinicPreview": {
+    "schedule": {
+      "kicker": "Today",
+      "unit": "visits",
+      "now": "Now",
+      "rows": [
+        {
+          "label": "New visit",
+          "initials": "MK"
+        },
+        {
+          "label": "Follow-up visit",
+          "initials": "AR"
+        },
+        {
+          "label": "Check-in",
+          "initials": "LN"
+        }
+      ]
+    },
+    "call": {
+      "kicker": "Video visit",
+      "status": "Connected"
+    },
+    "notes": {
+      "kicker": "Shared notes",
+      "status": "Visit summary shared"
+    },
+    "note": "Illustration only. The schedule and visit shown are not real."
   },
   "media": {
-    "film": "/media/journey/connected-care-v1.mp4",
-    "poster": "/media/journey/connected-care-v1.webp",
-    "homePoster": "/media/journey/home-followup-v1.webp",
-    "finished": true,
-    "alt": "A consultation space connected to a warm home environment.",
-    "duration": 22.333333,
-    "storyboard": [
-      "/media/journey/clinic-blockout-v1.webp",
-      "/media/journey/home-blockout-v1.webp"
-    ]
+    "poster": "/media/journey/care-thread-clinic-v2.webp",
+    "homePoster": "/media/journey/care-thread-home-v2.webp",
+    "alt": "Illustration with no people: appointment and video visit screens joined by one glowing thread."
   },
   "explore": {
     "eyebrow": "One connection. Different perspectives.",

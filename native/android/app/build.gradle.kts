@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -11,6 +13,7 @@ val prepareMobileAssets by tasks.registering(Sync::class) {
     from("../../../src/content/legal.json")
     from("../../../src/content/consent.json")
     from("../../../src/content/journey.json")
+    from("../../../src/content/public-site.json")
     val journey = groovy.json.JsonSlurper().parse(file("../../../src/content/journey.json")) as Map<*, *>
     val media = journey["media"] as Map<*, *>
     for (key in listOf("poster", "homePoster")) {
@@ -25,6 +28,11 @@ val prepareMobileAssets by tasks.registering(Sync::class) {
         from("../../shared/mobile-config.example.json") { rename { "mobile-config.json" } }
     }
     into(generatedAssets)
+}
+
+// Release signing values live outside Git (see CREDENTIALS.md); without them the release stays unsigned.
+val releaseSigning = providers.environmentVariable("MEDICONNECT_ANDROID_SIGNING").orNull?.let { path ->
+    Properties().apply { file(path).inputStream().use { load(it) } }
 }
 
 android {
@@ -47,13 +55,27 @@ android {
             buildConfigField("String", "RESIDENCY", "\"EU\"")
         }
     }
+    signingConfigs {
+        if (releaseSigning != null) create("release") {
+            storeFile = file(releaseSigning.getProperty("storeFile"))
+            storePassword = releaseSigning.getProperty("storePassword")
+            keyAlias = releaseSigning.getProperty("keyAlias")
+            keyPassword = releaseSigning.getProperty("keyPassword")
+            enableV2Signing = true; enableV3Signing = true
+        }
+    }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
-        release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) }
+        release {
+            isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
     buildFeatures { compose = true; buildConfig = true }
     sourceSets["main"].assets.srcDir(generatedAssets)
     sourceSets["test"].resources.srcDir(prepareMobileAssets)
+    sourceSets["test"].resources.srcDir("../../testing")
+    sourceSets["androidTest"].assets.srcDir("../../testing")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

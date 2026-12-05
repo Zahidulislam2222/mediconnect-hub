@@ -46,6 +46,17 @@ class WorkspaceModelLifetimeTest {
         override val appointments: WorkspaceAppointments get() = this
         override val contract = MobileContract(read("mobile-contract.json"), read("session-policy.json"))
         override var requiresExplicitSignIn = true
+        override val catalog = WorkspaceCatalog(read("mobile-workspace-android.json"))
+        /** Feature calls wait on [featureCall] when it is set, so a request can be held in flight. */
+        var featureCall: (suspend () -> NativeResponse)? = null
+        var featureCalls = 0
+        var signOuts = 0
+        override val features = object : FeatureTransport {
+            override suspend fun call(identity: Identity, service: String, path: String, query: Map<String, String>,
+                                      body: JSONObject?, method: NativeHttpMethod?): NativeResponse {
+                featureCalls++; return featureCall?.invoke() ?: error("UNEXPECTED_TEST_FEATURE_CALL")
+            }
+        }
         override val patientSettings = object : PatientSettingsService {
             override suspend fun load(identity: Identity) = settingsLoad(identity)
             override suspend fun save(identity: Identity, snapshot: PatientSettingsSnapshot, draft: PatientSettingsDraft) {}
@@ -64,7 +75,7 @@ class WorkspaceModelLifetimeTest {
         override suspend fun signIn(email: String, password: String) = signInResult
         override suspend fun confirm(code: String): AuthSignInResult { confirmations++; return confirmation() }
         override suspend fun fetch(): SessionAccess { fetches++; return session() }
-        override suspend fun signOut() {}
+        override suspend fun signOut() { signOuts++ }
         override suspend fun load(identity: Identity): OwnProfile { profileLoads++; return OwnProfile(identity.subject, "Test Patient", "test@example.invalid") }
         override suspend fun create(identity: Identity, details: ProfileDetails, policyVersion: String) = error("UNEXPECTED_TEST_CREATE")
         override suspend fun load(identity: Identity, cursor: String?): AppointmentPage {
@@ -172,6 +183,55 @@ class WorkspaceModelLifetimeTest {
         model.signOut()
         assertEquals(SettingsState(), editor.state.value)
         assertNull(model.state.value.identity)
+    }
+    @Test fun photoPickerKeepsOnlyThePickerAndReopensSettings() {
+        val fake = Fake(); val model = settingsModel(fake)
+        model.openDestination("patientSettings")
+        assertEquals("patientSettings", model.navigator.state.value.destination?.id)
+        assertEquals(SettingsStep.EDITING, model.settings!!.state.value.step)
+        assertTrue(model.beginAvatarPick()); assertTrue(model.pauseForAvatarPicker())
+        // While the picker is in front only the verified session and the photo request remain.
+        assertFalse(model.state.value.visible)
+        assertNull(model.navigator.state.value.destination)
+        assertEquals(SettingsState(), model.settings!!.state.value)
+        assertTrue(model.state.value.appointments.isEmpty())
+        assertEquals(identity, model.state.value.identity)
+        model.resume()
+        model.finishAvatarPick(null, null)
+        assertTrue(model.state.value.visible)
+        assertEquals("patientSettings", model.navigator.state.value.destination?.id)
+        assertEquals(SettingsStep.EDITING, model.settings!!.state.value.step)
+        assertEquals(1, fake.fetches) // no new sign-in round trip
+    }
+    @Test fun erasureInFlightBlocksBackAndBackgroundingEndsTheSession() {
+        val held = pending<NativeResponse>()
+        val fake = Fake().apply { featureCall = { held.await() } }; val model = settingsModel(fake)
+        model.openDestination("patientSettings")
+        val phrase = model.workspaceContent.section("erasure", "phrase")
+        model.erasure.submit(phrase, phrase)
+        assertEquals(ErasureStep.WORKING, model.erasure.state.value.step); assertEquals(1, fake.featureCalls)
+        model.back(); model.openAssistant(); model.openDestination("patientDashboard")
+        assertEquals("patientSettings", model.navigator.state.value.destination?.id)
+        // No system picker may open (and silently cancel the DELETE) while the outcome is pending.
+        assertFalse(model.beginAvatarPick()); assertFalse(model.pauseForAvatarPicker())
+        assertEquals(ErasureStep.WORKING, model.erasure.state.value.step)
+        val before = fake.signOuts
+        model.hide()
+        // The outcome is unknown: the session ends and is not restored on return.
+        assertNull(model.state.value.identity)
+        assertEquals(model.workspaceContent.section("erasure", "interrupted"), model.state.value.notice)
+        assertTrue(fake.requiresExplicitSignIn); assertEquals(before + 1, fake.signOuts)
+        val fetches = fake.fetches
+        model.resume()
+        assertEquals(fetches, fake.fetches); assertNull(model.state.value.identity)
+        assertEquals(1, fake.featureCalls) // never retried
+    }
+    @Test fun pickerPauseIsRefusedWithoutAPendingPick() {
+        val fake = Fake(); val model = settingsModel(fake)
+        model.openDestination("patientSettings")
+        assertFalse(model.pauseForAvatarPicker())
+        model.hide()
+        assertNull(model.state.value.identity); assertNull(model.navigator.state.value.destination)
     }
     @Test fun workspaceUnauthorizedRefreshClearsSettingsAndIdentity() {
         val fake = Fake(); val model = settingsModel(fake)
