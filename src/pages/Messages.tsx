@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
+import { buildChatMessagePayload } from "@/lib/chat-contract";
 import { getUser, setUser, clearAllSensitive } from "@/lib/secure-storage";
 import { useToast } from "@/hooks/use-toast";
 import { publicEnv } from "@/config/env";
@@ -225,31 +226,26 @@ export default function Messages() {
 
     // --- 5. SEND MESSAGE ---
     const handleSendMessage = async () => {
-        if (!inputMessage.trim() || !selectedRecipientId || !currentUser) return;
+        if (!currentUser) return;
+        const payload = buildChatMessagePayload(selectedRecipientId, inputMessage);
+        if (!payload) return;
+
+        // Optimistic UI update; rolled back if the send fails so no message is shown as sent when it was not.
+        const tempMsg: Message = {
+            senderId: currentUser.id,
+            text: payload.content,
+            timestamp: new Date().toISOString(),
+            isOptimistic: true
+        };
+        setMessages(prev => [...prev, tempMsg]);
+        setInputMessage("");
 
         try {
-            // Optimistic UI Update
-            const tempMsg: Message = {
-                senderId: currentUser.id,
-                text: inputMessage,
-                timestamp: new Date().toISOString(),
-                isOptimistic: true
-            };
-            setMessages(prev => [...prev, tempMsg]);
-            
-            const msgToSend = inputMessage;
-            setInputMessage(""); // Clear input immediately
-
-            await api.post('/chat/ws-event', {
-                routeKey: "sendMessage",
-                body: {
-                    recipientId: selectedRecipientId,
-                    text: msgToSend
-                }
-            });
-
+            await api.post('/chat/ws-event', payload);
         } catch (error) {
             console.error("Send Error:", error);
+            setMessages(prev => prev.filter(message => message !== tempMsg));
+            setInputMessage(current => current || payload.content);
             toast({ variant: "destructive", title: "Error", description: "Failed to send message" });
         }
     };
