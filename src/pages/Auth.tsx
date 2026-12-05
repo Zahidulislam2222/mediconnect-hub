@@ -17,7 +17,8 @@ import { PublicHeader } from "@/components/PublicHeader";
 import { api, HttpResponseError, isTransientFailure } from "@/lib/api";
 import { sessionRecovery, signInContent } from "@/lib/sign-in-recovery";
 import { isProfileMissing, verifyOwnProfile } from "@/lib/profile-bootstrap";
-import { publicEnv, isProductionBuild } from "@/config/env";
+import { publicEnv, isProductionBuild, isStaticShowcaseBuild } from "@/config/env";
+import { ShowcaseSignInNotice } from "@/components/auth/ShowcaseSignInNotice";
 import { setUser, getUser, markAuthenticated, clearAllSensitive } from "@/lib/secure-storage";
 import { getRegionalResources } from "../aws-config";
 
@@ -672,11 +673,13 @@ export default function Auth() {
       <div className="flex-1 flex items-center justify-center p-6 bg-background relative">
         <div className="absolute top-0 right-0 w-80 h-80 bg-primary/3 rounded-full blur-3xl -translate-y-1/2 translate-x-1/3" />
         <div className="w-full max-w-md relative z-10">
-          {authStep === "login" && (
+          {isStaticShowcaseBuild && (authStep === "login" || authStep === "signup") && <ShowcaseSignInNotice />}
+
+          {!isStaticShowcaseBuild && authStep === "login" && (
             <LoginCard userType={userType} setUserType={chooseUserType} selectedRegion={selectedRegion} setSelectedRegion={chooseRegion} email={email} setEmail={setEmail} password={password} setPassword={setPassword} loading={loading} handleLogin={handleLogin} setAuthStep={setAuthStep} />
           )}
 
-          {authStep === "signup" && (
+          {!isStaticShowcaseBuild && authStep === "signup" && (
             <SignupCard userType={userType} setUserType={chooseUserType} selectedRegion={selectedRegion} setSelectedRegion={chooseRegion} name={name} setName={setName} email={email} setEmail={setEmail} password={password} setPassword={setPassword} loading={loading} handleSignUp={handleSignUp} setAuthStep={setAuthStep} />
           )}
 

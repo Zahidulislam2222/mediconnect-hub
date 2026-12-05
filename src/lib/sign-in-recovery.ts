@@ -8,6 +8,8 @@ export const signInContent = z.object({
   notCompletedTitle: z.string().min(1), notCompletedDescription: z.string().min(1),
   termsDeclinedTitle: z.string().min(1), termsDeclinedDescription: z.string().min(1),
   termsAcceptedTitle: z.string().min(1), termsAcceptedDescription: z.string().min(1),
+  showcaseUnavailableTitle: z.string().min(1), showcaseUnavailableDescription: z.string().min(1),
+  showcaseUnavailableAction: z.string().min(1),
 }).parse(content);
 
 /**

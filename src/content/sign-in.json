@@ -7,5 +7,8 @@
   "termsDeclinedTitle": "Terms not accepted",
   "termsDeclinedDescription": "You were not signed in. Accept the current terms to finish setting up your account.",
   "termsAcceptedTitle": "Terms accepted",
-  "termsAcceptedDescription": "Sign in once more to finish setting up your account."
+  "termsAcceptedDescription": "Sign in once more to finish setting up your account.",
+  "showcaseUnavailableTitle": "Sign-in is not available on this public demo",
+  "showcaseUnavailableDescription": "This site shows MediConnect with fictional information. Patient and clinician accounts work only in the connected test environment, so no one can sign in or create an account here.",
+  "showcaseUnavailableAction": "Back to the home page"
 }

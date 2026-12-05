@@ -69,6 +69,9 @@ export const createReleaseConfig = (environment: ConfigEnv, disablePayments: boo
       if (missing().length) throw new Error(`Release media removed by name mismatch: ${missing().join(', ')}`);
     },
   }],
+  // The static showcase cannot reach Cognito or the services (its CSP allows only itself and the CMS), so the
+  // app says sign-in is unavailable instead of failing with a network error (T7-21).
+  define: disablePayments ? { 'import.meta.env.VITE_STATIC_SHOWCASE': JSON.stringify('true') } : {},
   resolve: {
     alias: disablePayments ? [{
       find: /^@stripe\/stripe-js(?:\/pure)?$/,

@@ -17,7 +17,8 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 import { setUser, getUser, markAuthenticated, clearAllSensitive } from "@/lib/secure-storage";
-import { publicEnv } from "@/config/env";
+import { publicEnv, isStaticShowcaseBuild } from "@/config/env";
+import { signInContent } from "@/lib/sign-in-recovery";
 
 type Region = "US" | "EU";
 type PortalType = "admin" | "staff";
@@ -290,6 +291,14 @@ export default function AdminStaffAuth() {
                 </div>
 
                 <div className="px-8 pb-8">
+                  {isStaticShowcaseBuild ? (
+                    // T7-21: the public static showcase cannot reach the identity service, so no staff sign-in form.
+                    <div role="status" className="space-y-4 text-center">
+                      <h2 className="text-lg font-semibold text-white">{signInContent.showcaseUnavailableTitle}</h2>
+                      <p className="text-sm text-white/60">{signInContent.showcaseUnavailableDescription}</p>
+                      <a href="/" className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-white/10 text-sm font-medium text-white hover:bg-white/15">{signInContent.showcaseUnavailableAction}</a>
+                    </div>
+                  ) : (<>
                   {/* Portal Type Toggle */}
                   <div className="flex gap-2 bg-white/5 rounded-xl p-1 mb-6">
                     <button
@@ -357,6 +366,7 @@ export default function AdminStaffAuth() {
                       )}
                     </button>
                   </form>
+                  </>)}
 
                   <div className="mt-6 pt-5 border-t border-white/5 text-center">
                     <p className="text-xs text-white/60">

@@ -34,7 +34,7 @@ vi.mock('@/lib/secure-storage', () => ({
   setUser: mocks.setUser, getUser: () => null, markAuthenticated: vi.fn(), clearAllSensitive: vi.fn(),
 }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
-vi.mock('@/config/env', () => ({ publicEnv: () => '' }));
+vi.mock('@/config/env', () => ({ publicEnv: () => '', isStaticShowcaseBuild: false }));
 vi.mock('@/aws-config', () => ({ getRegionalResources: () => ({}) }));
 vi.mock('@/components/PublicHeader', () => ({ PublicHeader: () => null }));
 vi.mock('@/components/auth/LoginCard', () => ({

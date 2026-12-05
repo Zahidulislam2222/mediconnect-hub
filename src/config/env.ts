@@ -179,6 +179,10 @@ export function optionalCmsUrl(): string | undefined {
 
 export const isProductionBuild = import.meta.env.MODE === 'production' || import.meta.env.PROD;
 
+/** The public static showcase release (deploy/shared-vps/vite.showcase.config.ts) serves the app with a CSP that only
+ * allows its own origin and the CMS, so sign-in and every backend call are unreachable there by design. */
+export const isStaticShowcaseBuild = import.meta.env.VITE_STATIC_SHOWCASE === 'true';
+
 /** Subscription UI may be imported without enabling Stripe. */
 export function optionalStripePublishableKey(): string | undefined {
   const raw = rawPublicEnvironment.VITE_STRIPE_PUBLISHABLE_KEY;
