@@ -209,8 +209,6 @@ fun SettingsPanel(model: WorkspaceModel, activity: ComponentActivity) {
     val avatar by model.avatar.state.collectAsStateWithLifecycle()
     val erasure by model.erasure.state.collectAsStateWithLifecycle()
     val host = activity as? MainActivity
-    var typed by remember { mutableStateOf("") }
-    var confirming by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         model.settings?.let { editor ->
             PatientSettingsForm(settings, model.content, { editor.edit(it) }, { editor.save() }, { editor.discard() }, { editor.reload() }, { model.back() })
@@ -231,6 +229,16 @@ fun SettingsPanel(model: WorkspaceModel, activity: ComponentActivity) {
             }
         }
         PatientExportActions(export, model.content, { model.export?.download() }, { host?.selectExportDestination() })
+        ErasureSection(erasure, content) { model.erasure.submit(it, content.section("erasure", "phrase")) }
+    }
+}
+
+/** Typed confirmation, a second confirmation dialog, then the server's exact outcome. */
+@Composable
+fun ErasureSection(erasure: ErasureState, content: WorkspaceContent, submit: (String) -> Unit) {
+    var typed by remember { mutableStateOf("") }
+    var confirming by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Heading(content.section("erasure", "title"))
         Text(content.section("erasure", "intro"))
         val phrase = content.section("erasure", "phrase")
@@ -254,7 +262,7 @@ fun SettingsPanel(model: WorkspaceModel, activity: ComponentActivity) {
         if (confirming) AlertDialog(onDismissRequest = { confirming = false },
             title = { Text(content.section("erasure", "confirmTitle")) },
             text = { Text(content.section("erasure", "confirmBody")) },
-            confirmButton = { Button(onClick = { confirming = false; val value = typed; typed = ""; model.erasure.submit(value, phrase) }) {
+            confirmButton = { Button(onClick = { confirming = false; val value = typed; typed = ""; submit(value) }) {
                 Text(content.common("confirm")) } },
             dismissButton = { TextButton(onClick = { confirming = false }) { Text(content.common("cancel")) } })
     }

@@ -109,7 +109,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = assistant.open) { model.assistant.close() }
                 workspace.link?.let { link -> LaunchedEffect(link) { model.navigator.consumeLink(); openExternal(link) } }
                 if (welcome && state.identity == null && !state.challenge) {
-                    JourneyWelcome(journey) { welcome = false }
+                    JourneyWelcome(journey, (application as MediConnectApplication).publicSite) { welcome = false }
                 } else if (state.identity != null && workspace.destination?.kind == DestinationKind.LIBRARY && state.visible) {
                     JourneyLibrary(journey, EditorialKind.KNOWLEDGE) { model.back() }
                 } else {

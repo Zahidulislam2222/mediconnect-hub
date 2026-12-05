@@ -7,6 +7,7 @@ import org.json.JSONObject
 class MediConnectApplication : Application() {
     val runtime by lazy { runCatching { MobileRuntime(this) } }
     val content by lazy { MobileContent(JSONObject(assets.open("mobile-content.json").bufferedReader().use { it.readText() })) }
+    val publicSite by lazy { PublicSite(JSONObject(assets.open("public-site.json").bufferedReader().use { it.readText() })) }
     val journey by lazy { NativeJourney(JSONObject(assets.open("journey.json").bufferedReader().use { it.readText() })) }
     val workspaceContent by lazy { WorkspaceContent(JSONObject(assets.open("mobile-workspace-content.json").bufferedReader().use { it.readText() })) }
     val policies by lazy { MobilePolicies(

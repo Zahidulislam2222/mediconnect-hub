@@ -129,7 +129,7 @@
   },
   "inputs": {
     "period": "Period", "adminPeriod": "Period", "drugName": "Drug name", "term": "Term", "npi": "NPI (10 digits)",
-    "providerName": "Provider name", "state": "State (2 letters, optional)", "ndc": "NDC code", "ndcName": "Drug name",
+    "providerName": "Provider name", "state": "State (2 letters, optional)", "ndc": "NDC code", "ndcName": "Drug name for NDC search",
     "reason": "Reason (optional)", "token": "Pickup code", "noteTitle": "Note title", "note": "Note",
     "medication": "Medication", "dosage": "Dosage", "instructions": "Instructions", "adminReason": "Reason (at least 10 characters)",
     "closureReason": "Reason (at least 10 characters)", "startTime": "Start", "endTime": "End", "department": "Department",
