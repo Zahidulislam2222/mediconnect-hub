@@ -17,8 +17,14 @@ final class NativeUITests: XCTestCase {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
         XCTAssertTrue(app.buttons["Log in"].firstMatch.waitForExistence(timeout: 10))
-        let qualification = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Fictional people")).firstMatch
-        for _ in 0..<24 {
+        // The qualifying notice is canonical copy from the bundled journey.json, not a hardcoded phrase.
+        let journeyURL = Bundle(for: Self.self).url(forResource: "journey", withExtension: "json")
+        let journey = journeyURL.flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let notice = journey?["notice"] as? String ?? ""
+        XCTAssertFalse(notice.isEmpty)
+        let qualification = app.staticTexts.matching(NSPredicate(format: "label == %@", notice)).firstMatch
+        for _ in 0..<40 {
             if qualification.isHittable { break }
             app.swipeUp()
         }

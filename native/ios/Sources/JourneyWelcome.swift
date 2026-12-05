@@ -40,6 +40,7 @@ struct JourneyWelcome: View {
                 NavigationLink(journey.editorial.journalLink) {
                     JourneyLibrary(journey: journey, content: content, kind: .journal)
                 }
+                if let site = PublicSiteStore.site { PublicSiteLinks(site: site, content: content) }
                 copy(journey.hero)
                 poster(journey.poster)
                 Text(journey.illustration).font(.caption)
@@ -109,7 +110,8 @@ struct NativeEntry: View {
                     Button(journey.home) { welcome = true }.padding()
                 }
                 WorkspaceView(model: model, content: content, recovery: model.recovery,
-                              registration: model.registration, profile: model.profile, cancellation: model.cancellation)
+                              registration: model.registration, profile: model.profile, cancellation: model.cancellation,
+                              journey: journey)
             }
         }
     }

@@ -77,6 +77,8 @@ struct NativeResponse {
 }
 
 final class NativeAPI {
+    /// Upper bound for a contract-raised response cap (data export); ordinary requests use configuration.
+    static let maxRaisedResponseBytes = 64 * 1024 * 1024
     private let config: MobileConfiguration
     private let session: URLSession
     init(config: MobileConfiguration, protocolClasses: [AnyClass]? = nil) {
@@ -98,7 +100,9 @@ final class NativeAPI {
         return response.body
     }
 
-    func requestResponse(access: SessionAccess, service: String, path: String, query: [String: String] = [:], body: [String: Any]? = nil, method: NativeHTTPMethod? = nil) async throws -> NativeResponse {
+    func requestResponse(access: SessionAccess, service: String, path: String, query: [String: String] = [:], body: [String: Any]? = nil, method: NativeHTTPMethod? = nil, maxBytes: Int? = nil) async throws -> NativeResponse {
+        // A caller may raise the response cap only for a contract-bounded download such as the data export.
+        let limit = max(config.maxResponseBytes, min(maxBytes ?? 0, Self.maxRaisedResponseBytes))
         let selectedMethod = method ?? (body == nil ? .get : .post)
         switch selectedMethod {
         case .get: guard body == nil else { throw MobileFailure.configuration }
@@ -111,7 +115,9 @@ final class NativeAPI {
               !path.contains("//"), !path.split(separator: "/").contains("..") else { throw MobileFailure.forbidden }
         url.path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path
         if !url.path.hasPrefix("/") { url.path = "/" + url.path }
-        url.queryItems = query.isEmpty ? nil : query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        url.queryItems = query.isEmpty ? nil : query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        // URLComponents leaves "+" as is, and servers decode it as a space; cursors and search terms need it literal.
+        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let endpoint = url.url else { throw MobileFailure.configuration }
         var request = URLRequest(url: endpoint)
         request.httpMethod = selectedMethod.rawValue
@@ -129,10 +135,10 @@ final class NativeAPI {
         let successful = (200..<300).contains(response.statusCode)
         var data = Data()
         do {
-            guard response.expectedContentLength <= config.maxResponseBytes else { throw MobileFailure.response }
+            guard response.expectedContentLength <= limit else { throw MobileFailure.response }
             for try await byte in bytes {
                 try Task.checkCancellation()
-                guard data.count < config.maxResponseBytes else { throw MobileFailure.response }
+                guard data.count < limit else { throw MobileFailure.response }
                 data.append(byte)
             }
         } catch {

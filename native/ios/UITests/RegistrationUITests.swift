@@ -27,7 +27,11 @@ final class RegistrationUITests: XCTestCase {
     }
     func testPoliciesAndCancelDoNotAcceptConsent() {
         let app = open()
-        let terms = app.buttons["Demonstration terms"]; reveal(terms, in: app); terms.tap()
+        let termsTitle = Bundle(for: Self.self).url(forResource: "legal", withExtension: "json")
+            .flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            .flatMap { (($0["pages"] as? [String: Any])?["terms"] as? [String: Any])?["title"] as? String } ?? ""
+        XCTAssertFalse(termsTitle.isEmpty)
+        let terms = app.buttons[termsTitle]; reveal(terms, in: app); terms.tap()
         XCTAssertTrue(app.staticTexts["Purpose"].waitForExistence(timeout: 5)); app.buttons["Close"].tap()
         let consent = app.switches.firstMatch; reveal(consent, in: app); XCTAssertEqual(consent.value as? String, "0")
         consent.tap(); reveal(app.buttons["Back to sign in"], in: app); app.buttons["Back to sign in"].tap()

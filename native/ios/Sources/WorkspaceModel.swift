@@ -15,6 +15,10 @@ final class WorkspaceModel: ObservableObject {
     @Published private(set) var challengeChoices: [MFAType] = []
     @Published private(set) var authenticatorSetup: AuthenticatorSetup?
     @Published private(set) var visible = true
+    /// Shown on the sign-in screen after the server confirmed erasure and the app signed out.
+    @Published private(set) var erasureNotice = false
+    /// The app closed while an erasure request was in flight, so its outcome is unknown.
+    @Published private(set) var erasureInterrupted = false
     let residency: String
     let content: MobileContent?
     let policies: MobilePolicies?
@@ -23,6 +27,12 @@ final class WorkspaceModel: ObservableObject {
     let recovery: PasswordRecovery
     let profile: ProfileEnrollment
     let settings: PatientSettingsEditor?
+    let workspaceContract: WorkspaceContract?
+    let workspaceCopy: WorkspaceCopy?
+    let records: WorkspaceRecordStore
+    let privacy: PatientPrivacy
+    let assistant: AssistantChat
+    let messages: CareMessages
     private var profileObservation: AnyCancellable?
     private let auth: WorkspaceSession?
     private let api: WorkspaceAppointments?
@@ -48,6 +58,11 @@ final class WorkspaceModel: ObservableObject {
         var settingsEditor: PatientSettingsEditor?
         var cancellationService: AppointmentCancellationAPI?
         var cancellationPolicy: CancellationContract?
+        var features = WorkspaceFeatureSet()
+        let services = (try? JSONDecoder().decode(ConfigurationDocument.self, from: BundledAssets.data("mobile-config")))
+            .map { Set($0.regions.values.flatMap { $0.services.keys }) } ?? []
+        features.contract = try? WorkspaceContract(data: BundledAssets.data("mobile-workspace"), services: services)
+        features.copy = try? WorkspaceCopy(data: BundledAssets.data("mobile-workspace-content"))
         do {
             let config = try MobileConfiguration(data: BundledAssets.data("mobile-config"), residency: residency)
             let contract = try MobileContract(data: BundledAssets.data("mobile-contract"), policy: BundledAssets.data("session-policy"))
@@ -60,17 +75,34 @@ final class WorkspaceModel: ObservableObject {
             api = appointments
             cancellationService = AppointmentCancellationAPI(appointments: appointments, transport: NativeAPI(config: config), contract: contract, fetch: { try await session.fetch() })
             cancellationPolicy = contract.cancellation
+            if let workspace = features.contract {
+                let transport = NativeAPI(config: config)
+                let fetch: () async throws -> SessionAccess = { try await session.fetch() }
+                features.records = WorkspaceRecordsAPI(transport: transport, contract: workspace, fetch: fetch)
+                features.privacy = PatientPrivacyAPI(transport: transport, contract: workspace.privacy, fetch: fetch)
+                features.assistant = AssistantAPI(transport: transport, contract: workspace.assistant, fetch: fetch)
+                features.messages = CareMessagesAPI(transport: transport, contract: workspace.messages,
+                                                    appointments: contract.appointments, maxItems: workspace.maxItems, fetch: fetch)
+            }
         } catch { auth = nil; api = nil }
         self.init(residency: residency, content: content, policies: policies, auth: auth, api: api,
                   profileService: profileService, cancellationService: cancellationService,
-                  cancellationPolicy: cancellationPolicy, signInLatch: StoredSignInLatch(defaults: .standard), settings: settingsEditor)
+                  cancellationPolicy: cancellationPolicy, signInLatch: StoredSignInLatch(defaults: .standard), settings: settingsEditor,
+                  workspace: features)
     }
 
     // Tests inject services into the same production model without configuring the SDK.
     init(residency: String, content: MobileContent?, policies: MobilePolicies?, auth: WorkspaceSession?,
          api: WorkspaceAppointments?, profileService: ProfileService?, cancellationService: CancellationService?,
-         cancellationPolicy: CancellationContract?, signInLatch: ExplicitSignInLatch, settings: PatientSettingsEditor? = nil) {
+         cancellationPolicy: CancellationContract?, signInLatch: ExplicitSignInLatch, settings: PatientSettingsEditor? = nil,
+         workspace: WorkspaceFeatureSet = WorkspaceFeatureSet()) {
         self.residency = residency; self.content = content; self.policies = policies
+        workspaceContract = workspace.contract; workspaceCopy = workspace.copy
+        records = WorkspaceRecordStore(service: workspace.records, maxItems: workspace.contract?.maxItems ?? 1)
+        privacy = PatientPrivacy(service: workspace.privacy)
+        assistant = AssistantChat(service: workspace.assistant, maxMessageLength: workspace.contract?.assistant.maxMessageLength ?? 0,
+                                  maxTranscript: workspace.contract?.assistant.maxTranscript ?? 2)
+        messages = CareMessages(service: workspace.messages, maxMessageLength: workspace.contract?.messages.maxMessageLength ?? 0)
         self.auth = auth; self.api = api; self.signInLatch = signInLatch; self.settings = settings
         cancellation = AppointmentCancellation(service: cancellationService, policy: cancellationPolicy)
         profile = ProfileEnrollment(service: profileService, policyVersion: policies?.policyVersion ?? "")
@@ -82,12 +114,34 @@ final class WorkspaceModel: ObservableObject {
                 refresh()
             }
         }
+        let expire: @MainActor () -> Void = { [weak self] in self?.expireSession() }
+        records.unauthorized = expire; assistant.unauthorized = expire; messages.unauthorized = expire
+        privacy.unauthorized = expire
+        privacy.erased = { [weak self] in self?.completeErasure() }
+    }
+
+    private func completeErasure() {
+        signOut()
+        erasureNotice = true
+    }
+
+    private func expireSession() {
+        // A rejected session must not be restored silently on the next resume.
+        requiresExplicitSignIn = true
+        clear()
+        message = "sessionExpired"
     }
 
     private func clear(visible: Bool = true) {
         cancellation.close(clearSession: true)
         profile.close()
         settings?.close()
+        if privacy.step == .erasing {
+            // The server may already have erased the account: never restore this session silently.
+            requiresExplicitSignIn = true
+            erasureInterrupted = true
+        }
+        records.close(); privacy.close(); assistant.close(); messages.close()
         generation += 1
         operation?.cancel()
         expiry?.cancel()
@@ -132,6 +186,7 @@ final class WorkspaceModel: ObservableObject {
     }
     func signIn(email: String, password: String) {
         guard !busy, !email.isEmpty, !password.isEmpty, let auth else { return }
+        erasureNotice = false; erasureInterrupted = false
         requiresExplicitSignIn = true
         run(message: "signInFailed") { [weak self] in
             await auth.signOut()
@@ -186,6 +241,8 @@ final class WorkspaceModel: ObservableObject {
             self?.message = "sessionExpired"
         }
         profile.open(access.identity)
+        records.open(access.identity); privacy.open(access.identity)
+        assistant.open(access.identity); messages.open(access.identity)
     }
     func refresh(more: Bool = false) {
         guard !busy, profile.state.step == .ready, let identity, let auth, let api, !more || next != nil else { return }
@@ -194,7 +251,10 @@ final class WorkspaceModel: ObservableObject {
         run(message: "unavailable") { [weak self] in
             let access = try await auth.fetch()
             try Task.checkCancellation()
-            guard access.identity.subject == identity.subject, access.identity.role == identity.role else { throw MobileFailure.session }
+            guard access.identity.subject == identity.subject, access.identity.role == identity.role else {
+                // The SDK now holds a different account: end this one rather than keep its appointments on screen.
+                self?.expireSession(); return
+            }
             let page = try await api.load(access: access, cursor: cursor)
             try Task.checkCancellation()
             var ids = Set<String>()
@@ -220,6 +280,7 @@ final class WorkspaceModel: ObservableObject {
         recovery.close()
         requiresExplicitSignIn = true
         clear()
+        messages.forget()
         guard let auth else { return }
         run(message: "signInFailed") { await auth.signOut() }
     }
@@ -234,9 +295,9 @@ final class WorkspaceModel: ObservableObject {
             catch is CancellationError { return }
             catch {
                 guard let self, current == generation, !Task.isCancelled else { return }
+                // Here MobileFailure.session also means a rejected sign-in step, so only a 401 ends the session.
                 if (error as? HTTPFailure)?.status == 401 {
-                    clear()
-                    self.message = "sessionExpired"
+                    expireSession()
                 } else if (error as? HTTPFailure)?.status == 403 { self.message = "accessDenied" }
                 else { self.message = identity == nil ? message : "unavailable" }
             }

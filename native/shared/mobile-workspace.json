@@ -1,0 +1,191 @@
+{
+  "maxItems": 200,
+  "subjectPlaceholder": "{subject}",
+  "privacy": {
+    "service": "patient",
+    "exportPath": "/me/export",
+    "erasurePath": "/me",
+    "maxExportBytes": 16777216,
+    "ownerCollection": "patient",
+    "subjectField": "patientId",
+    "exportFileName": "mediconnect-data-export"
+  },
+  "assistant": {
+    "service": "communication",
+    "path": "/chatbot/message",
+    "maxMessageLength": 1500,
+    "maxTranscript": 40
+  },
+  "messages": {
+    "service": "communication",
+    "historyPath": "/chat/history",
+    "recipientQuery": "recipientId",
+    "sendPath": "/chat/ws-event",
+    "sendConstants": { "type": "message" },
+    "recipientField": "recipientId",
+    "textField": "content",
+    "maxMessageLength": 2000,
+    "counterparts": {
+      "patient": { "id": "doctorId", "name": "doctorName" },
+      "doctor": { "id": "patientId", "name": "patientName" }
+    }
+  },
+  "roles": {
+    "patient": ["patient-dashboard", "appointments", "billing", "subscription", "health-records", "pharmacy", "patient-messages", "assistant", "patient-settings", "consultation", "symptom-checker", "pharmacy-scan"],
+    "doctor": ["doctor-dashboard", "patient-queue", "analytics", "doctor-messages", "prescriptions", "clinical-drugs", "clinical-snomed", "clinical-ndc", "doctor-profile", "assistant", "doctor-knowledge", "consultation", "live-monitoring", "patient-records"],
+    "staff": ["staff-shifts", "staff-announcements", "staff-schedule", "staff-tasks", "staff-directory", "assistant"],
+    "admin": ["admin-overview", "admin-patients", "admin-doctors", "admin-closures", "admin-audit", "admin-system", "assistant"]
+  },
+  "sections": [
+    { "id": "patient-dashboard", "route": "/patient-dashboard", "kind": "appointments" },
+    { "id": "appointments", "route": "/appointments", "kind": "appointments" },
+    { "id": "doctor-dashboard", "route": "/doctor-dashboard", "kind": "appointments" },
+    { "id": "patient-messages", "route": "/patient/messages", "kind": "messages" },
+    { "id": "doctor-messages", "route": "/doctor/messages", "kind": "messages" },
+    { "id": "patient-settings", "route": "/patient/settings", "kind": "settings" },
+    { "id": "assistant", "route": "", "kind": "assistant" },
+    { "id": "doctor-knowledge", "route": "/doctor/knowledge", "kind": "knowledge" },
+    { "id": "consultation", "route": "/consultation", "kind": "website", "reason": "video" },
+    { "id": "symptom-checker", "route": "/symptom-checker", "kind": "website", "reason": "triage" },
+    { "id": "pharmacy-scan", "route": "/pharmacy/scan", "kind": "website", "reason": "pharmacist" },
+    { "id": "live-monitoring", "route": "/live-monitoring", "kind": "website", "reason": "stream" },
+    { "id": "patient-records", "route": "/patient-records", "kind": "website", "reason": "clinicalRecords" },
+    {
+      "id": "billing", "route": "/billing", "kind": "list", "reason": "payments",
+      "request": { "service": "booking", "method": "GET", "path": "/billing", "query": { "patientId": "{subject}" } },
+      "items": { "listKeys": ["transactions"], "id": ["billId"], "title": ["description", "type"], "detail": ["totalAmount", "amount"], "date": ["createdAt"], "status": ["status", "refundStatus"], "owner": "patientId" },
+      "summary": [{ "key": "outstandingBalance", "path": "outstandingBalance" }],
+      "pagination": { "cursorKey": "lastEvaluatedKey", "queryKey": "startKey" }
+    },
+    {
+      "id": "subscription", "route": "/subscription", "kind": "summary", "reason": "payments",
+      "request": { "service": "booking", "method": "GET", "path": "/subscriptions/status" },
+      "summary": [
+        { "key": "planId", "path": "planId" }, { "key": "status", "path": "status" },
+        { "key": "discountPercent", "path": "discountPercent" }, { "key": "cancelAtPeriodEnd", "path": "cancelAtPeriodEnd" },
+        { "key": "cycleEnd", "path": "cycleEnd" }
+      ]
+    },
+    {
+      "id": "health-records", "route": "/healthRecords", "kind": "list", "reason": "uploads",
+      "request": { "service": "doctor", "method": "POST", "path": "/ehr", "body": { "action": "list_records", "patientId": "{subject}" } },
+      "items": { "listKeys": [], "id": ["recordId", "s3Key"], "title": ["fileName", "type"], "detail": ["description", "note", "resource.description"], "date": ["createdAt", "resource.date"], "status": ["type"], "owner": "patientId" }
+    },
+    {
+      "id": "pharmacy", "route": "/pharmacy", "kind": "list", "reason": "pharmacy",
+      "request": { "service": "doctor", "method": "GET", "path": "/prescription", "query": { "patientId": "{subject}" } },
+      "items": { "listKeys": ["prescriptions"], "id": ["prescriptionId"], "title": ["medication"], "detail": ["dosage", "instructions"], "date": ["timestamp"], "status": ["status", "paymentStatus"], "owner": "patientId" }
+    },
+    {
+      "id": "patient-queue", "route": "/patient-queue", "kind": "list", "reason": "queue",
+      "request": { "service": "booking", "method": "GET", "path": "/appointments", "query": { "doctorId": "{subject}" } },
+      "items": { "listKeys": ["existingBookings", "appointments", "data"], "id": ["appointmentId"], "title": ["patientName"], "detail": ["reason", "description"], "date": ["timeSlot", "resource.start"], "status": ["status", "resource.status"], "owner": "doctorId" },
+      "pagination": { "cursorKey": "lastEvaluatedKey", "queryKey": "startKey" }
+    },
+    {
+      "id": "analytics", "route": "/analytics", "kind": "summary",
+      "request": { "service": "booking", "method": "GET", "path": "/analytics/revenue", "query": { "doctorId": "{subject}", "period": "all" } },
+      "summary": [
+        { "key": "totalRevenue", "path": "totalRevenue" }, { "key": "consultationCount", "path": "consultationCount" },
+        { "key": "patientSatisfaction", "path": "patientSatisfaction" }
+      ]
+    },
+    {
+      "id": "doctor-profile", "route": "/doctor/settings", "kind": "summary", "reason": "profileEdits",
+      "request": { "service": "doctor", "method": "GET", "path": "/doctors/{subject}" },
+      "rootKeys": ["Item"],
+      "owner": "doctorId",
+      "summary": [
+        { "key": "name", "path": "name" }, { "key": "email", "path": "email" },
+        { "key": "specialization", "path": "specialization" }, { "key": "licenseNumber", "path": "licenseNumber" },
+        { "key": "consultationFee", "path": "consultationFee" }
+      ]
+    },
+    {
+      "id": "prescriptions", "route": "/prescriptions", "kind": "list", "reason": "prescribing",
+      "request": { "service": "doctor", "method": "GET", "path": "/prescription", "query": { "doctorId": "{subject}" } },
+      "items": { "listKeys": ["prescriptions"], "id": ["prescriptionId"], "title": ["medication"], "detail": ["dosage", "instructions"], "date": ["timestamp", "updatedAt"], "status": ["status"], "owner": "doctorId" }
+    },
+    {
+      "id": "clinical-drugs", "route": "/clinical-tools", "kind": "search",
+      "request": { "service": "doctor", "method": "GET", "path": "/drugs/rxnorm/search" },
+      "search": { "queryKey": "name", "minLength": 2, "maxLength": 100 },
+      "items": { "listKeys": ["drugs"], "id": ["rxcui"], "title": ["name"], "detail": ["tty"], "date": [], "status": [] }
+    },
+    {
+      "id": "clinical-snomed", "route": "/clinical-tools", "kind": "search",
+      "request": { "service": "doctor", "method": "GET", "path": "/terminology/snomed/search", "query": { "limit": "20" } },
+      "search": { "queryKey": "term", "minLength": 2, "maxLength": 100 },
+      "items": { "listKeys": ["concepts"], "id": ["conceptId"], "title": ["term"], "detail": ["semanticTag"], "date": [], "status": [] }
+    },
+    {
+      "id": "clinical-ndc", "route": "/clinical-tools", "kind": "search",
+      "request": { "service": "doctor", "method": "GET", "path": "/drugs/ndc/search", "query": { "limit": "15" } },
+      "search": { "queryKey": "name", "minLength": 2, "maxLength": 100 },
+      "items": { "listKeys": ["drugs"], "id": ["ndc"], "title": ["brandName", "genericName"], "detail": ["genericName", "dosageForm"], "date": [], "status": ["deaSchedule"] }
+    },
+    {
+      "id": "staff-shifts", "route": "/staff/dashboard", "kind": "list",
+      "request": { "service": "staff", "method": "GET", "path": "/shifts", "query": { "staffId": "{subject}" } },
+      "items": { "listKeys": ["shifts"], "id": ["shiftId"], "title": ["department"], "detail": ["endTime"], "date": ["startTime"], "status": ["status"], "owner": "staffId" }
+    },
+    {
+      "id": "staff-announcements", "route": "/staff/dashboard", "kind": "list", "reason": "staffWrites",
+      "request": { "service": "staff", "method": "GET", "path": "/announcements" },
+      "items": { "listKeys": ["announcements"], "id": ["announcementId"], "title": ["title"], "detail": ["content"], "date": ["createdAt"], "status": ["priority"] }
+    },
+    {
+      "id": "staff-schedule", "route": "/staff/schedule", "kind": "list", "reason": "staffWrites",
+      "request": { "service": "staff", "method": "GET", "path": "/shifts" },
+      "items": { "listKeys": ["shifts"], "id": ["shiftId"], "title": ["department", "role"], "detail": ["notes", "endTime"], "date": ["startTime"], "status": ["status"] }
+    },
+    {
+      "id": "staff-tasks", "route": "/staff/tasks", "kind": "list", "reason": "staffWrites",
+      "request": { "service": "staff", "method": "GET", "path": "/tasks" },
+      "items": { "listKeys": ["tasks"], "id": ["taskId"], "title": ["title"], "detail": ["description", "department"], "date": ["dueDate", "createdAt"], "status": ["status", "priority"] }
+    },
+    {
+      "id": "staff-directory", "route": "/staff/directory", "kind": "list",
+      "request": { "service": "staff", "method": "GET", "path": "/directory" },
+      "items": { "listKeys": ["staff"], "id": ["id"], "title": ["name"], "detail": ["department"], "date": [], "status": ["status"] }
+    },
+    {
+      "id": "admin-overview", "route": "/admin/dashboard", "kind": "summary",
+      "request": { "service": "admin", "method": "GET", "path": "/api/v1/admin/analytics/overview" },
+      "summary": [
+        { "key": "patientsTotal", "path": "patients.total" }, { "key": "patientsVerified", "path": "patients.verified" },
+        { "key": "patientsUnverified", "path": "patients.unverified" }, { "key": "doctorsTotal", "path": "doctors.total" },
+        { "key": "doctorsApproved", "path": "doctors.approved" }, { "key": "doctorsPending", "path": "doctors.pending" },
+        { "key": "doctorsSuspended", "path": "doctors.suspended" }, { "key": "appointmentsTotal", "path": "appointments.total" }
+      ]
+    },
+    {
+      "id": "admin-patients", "route": "/admin/users", "kind": "list", "reason": "adminWrites",
+      "request": { "service": "admin", "method": "GET", "path": "/api/v1/admin/users/patients" },
+      "items": { "listKeys": ["patients"], "id": ["patientId", "id"], "title": ["name"], "detail": ["email"], "date": ["createdAt"], "status": ["status"] },
+      "pagination": { "cursorKey": "lastEvaluatedKey", "queryKey": "start_key" }
+    },
+    {
+      "id": "admin-doctors", "route": "/admin/users", "kind": "list", "reason": "adminWrites",
+      "request": { "service": "admin", "method": "GET", "path": "/api/v1/admin/users/doctors" },
+      "items": { "listKeys": ["doctors"], "id": ["doctorId", "id"], "title": ["name"], "detail": ["specialization"], "date": [], "status": ["status", "verificationStatus"] },
+      "pagination": { "cursorKey": "lastEvaluatedKey", "queryKey": "start_key" }
+    },
+    {
+      "id": "admin-closures", "route": "/admin/closures", "kind": "list", "reason": "adminWrites",
+      "request": { "service": "admin", "method": "GET", "path": "/api/v1/admin/closures/pending" },
+      "items": { "listKeys": ["pendingClosures"], "id": ["doctorId", "id"], "title": ["name"], "detail": ["specialization", "email"], "date": [], "status": [] }
+    },
+    {
+      "id": "admin-audit", "route": "/admin/audit-logs", "kind": "list",
+      "request": { "service": "admin", "method": "GET", "path": "/api/v1/admin/audit/logs", "query": { "limit": "50" } },
+      "items": { "listKeys": ["logs"], "id": [], "title": ["action"], "detail": ["actorId", "details"], "date": ["timestamp"], "status": ["region"] },
+      "pagination": { "cursorKey": "lastEvaluatedKey", "queryKey": "start_key" }
+    },
+    {
+      "id": "admin-system", "route": "/admin/system", "kind": "list",
+      "request": { "service": "admin", "method": "GET", "path": "/api/v1/admin/system/health-check" },
+      "items": { "listKeys": ["services"], "id": ["name"], "title": ["name"], "detail": ["latencyMs"], "date": [], "status": ["status"] }
+    }
+  ]
+}
