@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChatMessagePayload, CHAT_MESSAGE_MAX_LENGTH } from "./chat-contract";
+import { buildChatMessagePayload, chatMessageText, CHAT_MESSAGE_MAX_LENGTH } from "./chat-contract";
 
 describe("chat message payload (POST /chat/ws-event, backend ChatWsEventBody)", () => {
     it("uses the backend field names: type, recipientId, content", () => {
@@ -22,5 +22,14 @@ describe("chat message payload (POST /chat/ws-event, backend ChatWsEventBody)", 
         expect(buildChatMessagePayload("doctor-1", "   ")).toBeNull();
         expect(buildChatMessagePayload("doctor-1", "x".repeat(CHAT_MESSAGE_MAX_LENGTH + 1))).toBeNull();
         expect(buildChatMessagePayload("doctor-1", "x".repeat(CHAT_MESSAGE_MAX_LENGTH))).not.toBeNull();
+    });
+});
+
+describe("chat message display text", () => {
+    it("prefers the decrypted text and never returns an encrypted value", () => {
+        expect(chatMessageText({ text: "Hello", resource: { payload: [{ contentString: "phi:aes1:k:CIPHER" }] } })).toBe("Hello");
+        expect(chatMessageText({ text: "phi:aes1:k:CIPHER", resource: { payload: [{ contentString: "phi:kms:CIPHER" }] } })).toBeNull();
+        expect(chatMessageText({ resource: { payload: [{ contentString: "Plain FHIR text" }] } })).toBe("Plain FHIR text");
+        expect(chatMessageText({})).toBeNull();
     });
 });

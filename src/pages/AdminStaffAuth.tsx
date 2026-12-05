@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Amplify } from 'aws-amplify';
 import { signIn, getCurrentUser, fetchAuthSession, signOut, confirmSignIn } from 'aws-amplify/auth';
 import {
@@ -31,7 +31,7 @@ export default function AdminStaffAuth() {
   const [portalType, setPortalType] = useState<PortalType>("admin");
   const [authStep, setAuthStep] = useState<AuthStep>("login");
   const [loading, setLoading] = useState(false);
-  const [isCheckingSession, setIsCheckingSession] = useState(true);
+  const [isCheckingSession, setIsCheckingSession] = useState(!isStaticShowcaseBuild);
 
   const [selectedRegion, setSelectedRegion] = useState<Region>(
     (localStorage.getItem('userRegion') as Region) || "US"
@@ -70,6 +70,8 @@ export default function AdminStaffAuth() {
 
   // Check existing session
   useEffect(() => {
+    // The public static showcase cannot reach the identity service, so it never looks for a session (T7-21).
+    if (isStaticShowcaseBuild) return;
     checkSession();
   }, []);
 
@@ -257,8 +259,8 @@ export default function AdminStaffAuth() {
 
           {authStep === "login" && (
             <div className="space-y-6 animate-fade-in">
-              {/* Region */}
-              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 p-2.5 px-4">
+              {/* Region (not on the public static showcase, where no one can sign in; T7-21) */}
+              {!isStaticShowcaseBuild && <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 p-2.5 px-4">
                 <div className="flex items-center gap-2 text-sm font-medium text-white/50">
                   <Globe className="h-4 w-4" />
                   <span>Region</span>
@@ -278,7 +280,7 @@ export default function AdminStaffAuth() {
                     </button>
                   ))}
                 </div>
-              </div>
+              </div>}
 
               {/* Card */}
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] backdrop-blur-sm overflow-hidden">
@@ -287,17 +289,17 @@ export default function AdminStaffAuth() {
                     <ShieldCheck className="h-7 w-7 text-white" />
                   </div>
                   <h2 className="font-display text-2xl font-bold text-white mb-1.5">Operations Portal</h2>
-                  <p className="text-sm text-white/60">Sign in with your admin or staff credentials</p>
+                  {!isStaticShowcaseBuild && <p className="text-sm text-white/60">Sign in with your admin or staff credentials</p>}
                 </div>
 
                 <div className="px-8 pb-8">
                   {isStaticShowcaseBuild ? (
                     // T7-21: the public static showcase cannot reach the identity service, so no staff sign-in form.
-                    <div role="status" className="space-y-4 text-center">
-                      <h2 className="text-lg font-semibold text-white">{signInContent.showcaseUnavailableTitle}</h2>
+                    <section aria-labelledby="staff-showcase-signin-title" className="space-y-4 text-center">
+                      <h3 id="staff-showcase-signin-title" className="text-lg font-semibold text-white">{signInContent.showcaseUnavailableTitle}</h3>
                       <p className="text-sm text-white/60">{signInContent.showcaseUnavailableDescription}</p>
-                      <a href="/" className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-white/10 text-sm font-medium text-white hover:bg-white/15">{signInContent.showcaseUnavailableAction}</a>
-                    </div>
+                      <Link to="/" className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-white/10 text-sm font-medium text-white hover:bg-white/15">{signInContent.showcaseUnavailableAction}</Link>
+                    </section>
                   ) : (<>
                   {/* Portal Type Toggle */}
                   <div className="flex gap-2 bg-white/5 rounded-xl p-1 mb-6">

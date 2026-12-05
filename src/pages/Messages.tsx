@@ -14,7 +14,8 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
-import { buildChatMessagePayload } from "@/lib/chat-contract";
+import { buildChatMessagePayload, chatMessageText, CHAT_MESSAGE_MAX_LENGTH } from "@/lib/chat-contract";
+import { messagesContent } from "@/lib/messages-content";
 import { getUser, setUser, clearAllSensitive } from "@/lib/secure-storage";
 import { useToast } from "@/hooks/use-toast";
 import { publicEnv } from "@/config/env";
@@ -57,6 +58,9 @@ export default function Messages() {
     const [messages, setMessages] = useState<Message[]>([]);
     const [loadingMessages, setLoadingMessages] = useState(false);
     const [inputMessage, setInputMessage] = useState("");
+    // The conversation on screen, read by a send that finishes after the user switched contact (T7-22 review).
+    const selectedRecipientRef = useRef<string | null>(null);
+    selectedRecipientRef.current = selectedRecipientId;
 
     // --- 1. INITIALIZATION & DEDUPLICATION ---
     useEffect(() => {
@@ -205,18 +209,21 @@ export default function Messages() {
     useEffect(() => {
         if (!selectedRecipientId) return;
 
+        // A slower answer for the previous contact must not replace this conversation's history.
+        let current = true;
         const loadHistory = async () => {
             setLoadingMessages(true);
             try {
                 const history: any = await api.get(`/chat/history?recipientId=${selectedRecipientId}`);
-                setMessages(history); 
+                if (current) setMessages(history);
             } catch (error) {
                 console.error("History Error", error);
             } finally {
-                setLoadingMessages(false);
+                if (current) setLoadingMessages(false);
             }
         };
         loadHistory();
+        return () => { current = false; };
     }, [selectedRecipientId]);
 
     // --- 4. AUTO SCROLL ---
@@ -245,8 +252,16 @@ export default function Messages() {
         } catch (error) {
             console.error("Send Error:", error);
             setMessages(prev => prev.filter(message => message !== tempMsg));
-            setInputMessage(current => current || payload.content);
-            toast({ variant: "destructive", title: "Error", description: "Failed to send message" });
+            if (selectedRecipientRef.current === payload.recipientId) {
+                // Still the same conversation: put the text back so it can be sent again.
+                setInputMessage(current => current || payload.content);
+                toast({ variant: "destructive", title: messagesContent.sendFailedTitle, description: messagesContent.sendFailedDescription });
+            } else {
+                // Another conversation is open: never put this text in its message box, where it could go to the wrong person.
+                const name = contacts.find(contact => contact.id === payload.recipientId)?.name || messagesContent.unknownContact;
+                toast({ variant: "destructive", title: messagesContent.sendFailedTitle,
+                    description: messagesContent.sendFailedOtherContact.replace('{name}', name) });
+            }
         }
     };
 
@@ -285,11 +300,13 @@ export default function Messages() {
                             </div>
                         ) : (
                             contacts.map((contact) => (
-                                <div
+                                <button
+                                    type="button"
                                     key={contact.id}
                                     onClick={() => setSelectedRecipientId(contact.id)}
+                                    aria-pressed={selectedRecipientId === contact.id}
                                     className={cn(
-                                        "p-4 flex items-center gap-3 cursor-pointer border-b hover:bg-white transition-colors",
+                                        "w-full text-left p-4 flex items-center gap-3 cursor-pointer border-b hover:bg-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                         selectedRecipientId === contact.id ? "bg-white border-l-4 border-l-primary" : "border-l-4 border-l-transparent"
                                     )}
                                 >
@@ -297,15 +314,13 @@ export default function Messages() {
                                         <AvatarImage src={contact.avatar} className="object-cover" />
                                         <AvatarFallback>{contact.name.substring(0, 2).toUpperCase()}</AvatarFallback>
                                     </Avatar>
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex justify-between items-start">
-                                            <h4 className="font-semibold text-sm truncate">{contact.name}</h4>
-                                        </div>
-                                        <p className="text-xs text-muted-foreground truncate">
+                                    <span className="flex-1 min-w-0">
+                                        <span className="block font-semibold text-sm truncate">{contact.name}</span>
+                                        <span className="block text-xs text-muted-foreground truncate">
                                             {contact.specialization || contact.role}
-                                        </p>
-                                    </div>
-                                </div>
+                                        </span>
+                                    </span>
+                                </button>
                             ))
                         )}
                     </ScrollArea>
@@ -362,7 +377,7 @@ export default function Messages() {
                                     <div className="space-y-4">
                                         {messages.map((msg, idx) => {
                                             const isMe = msg.senderId === currentUser.id;
-                                            const content = msg.resource?.payload?.[0]?.contentString || msg.text || "";
+                                            const content = chatMessageText(msg) ?? messagesContent.unreadableMessage;
                                             const displayTime = msg.timestamp ? new Date(msg.timestamp).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : "";
                                             
                                             return (
@@ -398,13 +413,21 @@ export default function Messages() {
                                         placeholder={`Message ${activeContact.name}...`} 
                                         className="bg-white"
                                         value={inputMessage}
+                                        maxLength={CHAT_MESSAGE_MAX_LENGTH}
+                                        aria-describedby={inputMessage.length > CHAT_MESSAGE_MAX_LENGTH * 0.9 ? "message-length" : undefined}
                                         onChange={(e) => setInputMessage(e.target.value)}
                                         onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
                                     />
-                                    <Button onClick={handleSendMessage} disabled={!inputMessage.trim()}>
+                                    <Button onClick={handleSendMessage} aria-label={messagesContent.sendLabel}
+                                        disabled={!buildChatMessagePayload(selectedRecipientId, inputMessage)}>
                                         <Send className="h-4 w-4" />
                                     </Button>
                                 </div>
+                                {inputMessage.length > CHAT_MESSAGE_MAX_LENGTH * 0.9 && (
+                                    <p id="message-length" className="text-xs text-muted-foreground mt-1 text-right">
+                                        {messagesContent.lengthLimit.replace('{count}', String(inputMessage.length)).replace('{max}', String(CHAT_MESSAGE_MAX_LENGTH))}
+                                    </p>
+                                )}
                                 <p className="text-[10px] text-center text-muted-foreground mt-2 flex items-center justify-center gap-1">
                                     <Lock className="h-3 w-3" /> End-to-end encrypted for HIPAA compliance
                                 </p>

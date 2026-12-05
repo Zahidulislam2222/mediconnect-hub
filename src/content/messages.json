@@ -1,0 +1,9 @@
+{
+  "sendFailedTitle": "Message not sent",
+  "sendFailedDescription": "Your message was not sent. It is back in the message box so you can try again.",
+  "sendFailedOtherContact": "Your message to {name} was not sent. Open that conversation and send it again.",
+  "unknownContact": "this contact",
+  "lengthLimit": "{count} of {max} characters",
+  "unreadableMessage": "This message cannot be shown.",
+  "sendLabel": "Send message"
+}

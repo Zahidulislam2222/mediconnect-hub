@@ -65,7 +65,9 @@ describe('sign-in page on the static showcase', () => {
     expect(screen.getByText(signInContent.showcaseUnavailableDescription)).toBeTruthy();
     expect(screen.getByRole('link', { name: signInContent.showcaseUnavailableAction }).getAttribute('href')).toBe('/');
     expect(screen.queryByRole('form', { name: 'Test sign-in' })).toBeNull();
+    expect(screen.getByRole('region', { name: signInContent.showcaseUnavailableTitle })).toBeTruthy();
     expect(mocks.signIn).not.toHaveBeenCalled();
+    expect(mocks.currentUser).not.toHaveBeenCalled();
   });
 
   it('shows the same notice instead of the staff and admin sign-in form', async () => {
@@ -74,6 +76,11 @@ describe('sign-in page on the static showcase', () => {
     expect(await screen.findByText(signInContent.showcaseUnavailableTitle)).toBeTruthy();
     expect(container.querySelector('form')).toBeNull();
     expect(container.querySelector('input[type="password"]')).toBeNull();
+    expect(screen.getByRole('region', { name: signInContent.showcaseUnavailableTitle })).toBeTruthy();
+    expect(screen.getByRole('link', { name: signInContent.showcaseUnavailableAction }).getAttribute('href')).toBe('/');
+    expect(screen.queryByRole('button', { name: 'EU' })).toBeNull();
+    expect(screen.queryByText('Sign in with your admin or staff credentials')).toBeNull();
     expect(mocks.signIn).not.toHaveBeenCalled();
+    expect(mocks.currentUser).not.toHaveBeenCalled();
   });
 });

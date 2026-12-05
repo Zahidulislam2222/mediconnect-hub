@@ -28,7 +28,7 @@ describe('installed static release packaging', () => {
     expect(loaded?.config).toBeTruthy();
   }, 30000);
   it('marks the build as the static showcase so sign-in says it is unavailable (T7-21)', () => {
-    expect((config as { define?: Record<string, string> }).define?.['import.meta.env.VITE_STATIC_SHOWCASE']).toBe('"true"');
+    expect((config as { define?: Record<string, string> }).define?.__MEDICONNECT_STATIC_SHOWCASE__).toBe('true');
   });
   it('resolves both Stripe entry points to the unavailable loader and preserves app aliases', async () => {
     const server = await createServer({ ...config, configFile: false,

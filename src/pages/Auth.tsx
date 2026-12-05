@@ -82,7 +82,7 @@ export default function Auth() {
   );
 
   const [newPassword, setNewPassword] = useState("");
-  const [isCheckingSession, setIsCheckingSession] = useState(true);
+  const [isCheckingSession, setIsCheckingSession] = useState(!isStaticShowcaseBuild);
   const [imageProcessing, setImageProcessing] = useState(false);
 
   const [name, setName] = useState("");
@@ -115,6 +115,8 @@ export default function Auth() {
   }, [selectedRegion, userType]);
 
   useEffect(() => {
+    // The public static showcase cannot reach the identity service, so it never looks for a session (T7-21).
+    if (isStaticShowcaseBuild) return;
     checkSession();
   }, []);
 

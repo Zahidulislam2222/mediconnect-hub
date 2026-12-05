@@ -1,6 +1,5 @@
 /// <reference types="vite/client" />
 
-interface ImportMetaEnv {
-  /** Set only by the static showcase release build. */
-  readonly VITE_STATIC_SHOWCASE?: 'true';
-}
+/** Build-time constant: true only in the static showcase release (deploy/shared-vps/vite.showcase.config.ts),
+ * false in the connected release, absent in dev and tests (T7-21). */
+declare const __MEDICONNECT_STATIC_SHOWCASE__: boolean | undefined;

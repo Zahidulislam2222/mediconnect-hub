@@ -70,8 +70,9 @@ export const createReleaseConfig = (environment: ConfigEnv, disablePayments: boo
     },
   }],
   // The static showcase cannot reach Cognito or the services (its CSP allows only itself and the CMS), so the
-  // app says sign-in is unavailable instead of failing with a network error (T7-21).
-  define: disablePayments ? { 'import.meta.env.VITE_STATIC_SHOWCASE': JSON.stringify('true') } : {},
+  // app says sign-in is unavailable instead of failing with a network error (T7-21). A build-time constant, not a
+  // VITE_ variable, so no environment file can switch sign-in off in another build; both releases set it explicitly.
+  define: { __MEDICONNECT_STATIC_SHOWCASE__: JSON.stringify(disablePayments) },
   resolve: {
     alias: disablePayments ? [{
       find: /^@stripe\/stripe-js(?:\/pure)?$/,
