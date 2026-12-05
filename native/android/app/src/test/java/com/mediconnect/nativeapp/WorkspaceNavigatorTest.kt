@@ -163,6 +163,39 @@ class WorkspaceNavigatorTest {
         assertEquals(catalog.maxPages, gateway.loads.size); assertNull(view.cursor); assertTrue(view.truncated)
     }
 
+    @Test fun pagesOfAnAuditLogAreMergedByTheirIds() {
+        val admin = WorkspaceTestSupport.identity(Role.ADMIN)
+        val gateway = FakeGateway()
+        gateway.responses += { "{\"logs\":[{\"logId\":\"l1\",\"action\":\"A\"},{\"logId\":\"l2\",\"action\":\"B\"}],\"lastEvaluatedKey\":{\"logId\":\"l2\"}}" }
+        gateway.responses += { "{\"logs\":[{\"logId\":\"l3\",\"action\":\"C\"}]}" }
+        val nav = navigator(gateway)
+        nav.open(admin, null, "adminAuditLogs")
+        nav.load("0:adminAuditLogList", more = true)
+        assertEquals(listOf("l1", "l2", "l3"), nav.state.value.views.getValue("0:adminAuditLogList").rows.map { it.key })
+        assertEquals("{\"logId\":\"l2\"}", gateway.loads.last().query["start_key"])
+    }
+
+    @Test fun aWriteIsConfirmedByTheViewThatListsTheChangedResource() {
+        val doctor = WorkspaceTestSupport.identity(Role.DOCTOR)
+        val gateway = FakeGateway()
+        gateway.responses += { "{\"prescriptions\":[]}" }
+        gateway.responses += { "{\"existingBookings\":[{\"patientId\":\"p1\",\"doctorId\":\"${doctor.subject}\",\"patientName\":\"Test Patient\"}]}" }
+        val nav = navigator(gateway)
+        nav.open(doctor, "Test Doctor", "prescriptions")
+        val row = nav.state.value.views.getValue("0:prescriptionPatients").rows.single()
+        nav.startAction("0:prescriptionPatients", "issuePrescription", row)
+        catalog.actions.getValue("issuePrescription").inputs.forEach { input ->
+            nav.editActionInput(input.name, when (input.kind) { InputKind.NUMBER -> "1"; InputKind.CHOICE -> input.choices.first(); InputKind.DATETIME -> "2026-12-24 09:00"; else -> "Synthetic" })
+        }
+        gateway.responses += { "{\"prescriptionId\":\"rx1\"}" }
+        gateway.responses += { "{\"prescriptions\":[{\"prescriptionId\":\"rx1\",\"medication\":\"Synthetic\",\"doctorId\":\"${doctor.subject}\"}]}" }
+        gateway.responses += { "{\"existingBookings\":[{\"patientId\":\"p1\",\"doctorId\":\"${doctor.subject}\",\"patientName\":\"Test Patient\"}]}" }
+        nav.submitAction()
+        assertEquals(ActionStep.DONE, nav.state.value.action!!.step)
+        assertEquals("/prescription", gateway.loads[2].path) // the prescription list was reloaded first
+        assertEquals(listOf("rx1"), nav.state.value.views.getValue("0:doctorPrescriptions").rows.map { it.key })
+    }
+
     @Test fun actionConditionIsEnforcedOutsideTheUi() {
         val gateway = FakeGateway()
         gateway.responses += { bookings(booking("a1", "CANCELLED")) }

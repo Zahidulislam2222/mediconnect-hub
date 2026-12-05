@@ -73,7 +73,7 @@ class WorkspaceFeaturesTest {
         val foreign = "{\"existingBookings\":[{\"patientId\":\"another\",\"doctorId\":\"d1\"}]}"
         assertThrows(ApiFailure::class.java) { MessagingController.counterparts(foreign, patient, catalog.messaging) }
         val history = MessagingController.history("[{\"senderId\":\"d1\",\"text\":\"Hi\",\"timestamp\":\"2026-12-01T10:00:00Z\"}," +
-            "{\"senderId\":\"${patient.subject}\",\"text\":\"Hello\",\"timestamp\":\"2026-12-01T09:00:00Z\"},{\"senderId\":\"d1\"}]", patient)
+            "{\"senderId\":\"${patient.subject}\",\"text\":\"Hello\",\"timestamp\":\"2026-12-01T09:00:00Z\"},{\"senderId\":\"d1\"}]", patient, catalog.messaging)
         assertEquals(listOf(true, false), history.map { it.mine })
     }
 
@@ -120,10 +120,12 @@ class WorkspaceFeaturesTest {
     @Test fun symptomResultsAreStrictlyDecoded() {
         val risks = catalog.symptomRisks
         assertEquals(SymptomResult("Low", "Rest and fluids."), SymptomController.decode(
-            "{\"success\":true,\"status\":\"available\",\"analysis\":{\"risk\":\"Low\",\"reason\":\"Rest and fluids.\"}}", risks))
+            "{\"success\":true,\"status\":\"available\",\"analysis\":{\"risk\":\"Low\",\"reason\":\"Rest and fluids.\"}}", risks, catalog.limits.text))
+        assertEquals("Rest", SymptomController.decode(
+            "{\"success\":true,\"status\":\"available\",\"analysis\":{\"risk\":\"Low\",\"reason\":\"Rest and fluids.\"}}", risks, 4)!!.reason)
         for (body in listOf("{\"success\":false,\"status\":\"available\",\"analysis\":{\"risk\":\"Low\",\"reason\":\"x\"}}",
             "{\"success\":true,\"status\":\"available\",\"analysis\":{\"risk\":\"Fine\",\"reason\":\"x\"}}",
-            "{\"success\":true,\"status\":\"unavailable\"}", "<html>")) assertNull(SymptomController.decode(body, risks))
+            "{\"success\":true,\"status\":\"unavailable\"}", "<html>")) assertNull(SymptomController.decode(body, risks, catalog.limits.text))
         val transport = FakeTransport(ok("{\"success\":true,\"status\":\"available\",\"analysis\":{\"risk\":\"High\",\"reason\":\"See a clinician.\"}}"))
         val controller = SymptomController(transport, catalog.symptoms, risks, scope)
         controller.open(WorkspaceTestSupport.identity(Role.DOCTOR)); controller.check("headache")
@@ -176,8 +178,14 @@ class WorkspaceFeaturesTest {
         for (bad in listOf("22:00-24:00", "10:00-09:00", "09:00", "9:00-10:00", "09:00-10:00-11:00")) {
             assertThrows(bad, ApiFailure::class.java) { BookingController.daySlots(day, newYork, bad, emptyList(), 30, Instant.EPOCH) }
         }
-        val missingDay = JSONObject().put("timezone", "America/New_York").put("schedule", week().also { it.remove("Sunday") })
-        assertThrows(ApiFailure::class.java) { BookingController.slots(missingDay, emptyList(), catalog.booking, Instant.parse("2026-12-24T14:10:00Z")) }
+        // A weekday missing from the schedule offers no slots on that day only (the web fails just that date).
+        val missingDay = JSONObject().put("timezone", "America/New_York")
+            .put("schedule", week("Thursday" to "09:00-10:30", "Sunday" to "09:00-10:00").also { it.remove("Monday") })
+        val partial = BookingController.slots(missingDay, emptyList(), catalog.booking, Instant.parse("2026-12-24T14:10:00Z"))
+        assertTrue(partial.none { it.atZone(newYork).dayOfWeek == java.time.DayOfWeek.MONDAY })
+        assertTrue(partial.any { it.atZone(newYork).dayOfWeek == java.time.DayOfWeek.SUNDAY })
+        val notText = JSONObject().put("timezone", "America/New_York").put("schedule", week().put("Monday", 9))
+        assertThrows(ApiFailure::class.java) { BookingController.slots(notText, emptyList(), catalog.booking, Instant.parse("2026-12-24T14:10:00Z")) }
         for (row in listOf("{\"status\":\"CONFIRMED\",\"timeSlot\":\"not a time\"}", "{\"status\":\"CONFIRMED\",\"timeSlot\":\"2026-12-24T15:00:00\"}",
             "{\"timeSlot\":\"2026-12-24T15:00:00Z\"}", "{\"status\":\"CONFIRMED\"}")) {
             assertThrows(row, ApiFailure::class.java) { BookingController.takenSlots(JSONObject("{\"existingBookings\":[$row]}"), catalog.booking) }

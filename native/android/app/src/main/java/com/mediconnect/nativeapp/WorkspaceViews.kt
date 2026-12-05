@@ -20,7 +20,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -103,7 +106,7 @@ private fun ViewSection(key: String, spec: ViewSpec, state: ViewState, catalog: 
                 Text(content.action(actionId, "label"))
             }
         }
-        state.error?.let { Text(content.error(it), color = MaterialTheme.colorScheme.error) }
+        state.error?.let { Text(content.error(it), color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         if (state.loaded && state.error == null && state.rows.isEmpty() && !spec.manualOnly) Text(content.common("empty"))
         if (!spec.manualOnly) state.rows.forEach { row ->
             Card(Modifier.fillMaxWidth()) {
@@ -114,9 +117,12 @@ private fun ViewSection(key: String, spec: ViewSpec, state: ViewState, catalog: 
                         Text("${content.field(field.label)}: ${value ?: content.common("notProvided")}")
                     }
                     val actions = catalog.rowActions(spec, row.data)
+                    val rowTitle = spec.title?.let { WorkspaceRows.text(row.data, it) }
                     if (actions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         actions.forEach { action ->
-                            TextButton(onClick = { navigator.startAction(key, action.id, row) }, enabled = !state.busy) {
+                            val label = content.action(action.id, "label")
+                            TextButton(onClick = { navigator.startAction(key, action.id, row) }, enabled = !state.busy,
+                                modifier = Modifier.semantics { contentDescription = rowTitle?.let { "$label: ${it.take(80)}" } ?: label }) {
                                 Text(content.action(action.id, "label"))
                             }
                         }
@@ -172,10 +178,11 @@ private fun ActionDialog(state: ActionState, content: WorkspaceContent, formatte
                     }
                     ActionStep.RUNNING -> { Text(content.common("working")); Loading(content.common("loading")) }
                     ActionStep.DONE -> {
-                        Text(content.common("done"))
+                        Text(content.common("done"), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         state.result.forEach { (label, value) -> Text("${content.field(label)}: $value") }
                     }
-                    ActionStep.FAILED -> Text(content.error(state.error ?: "actionFailed"), color = MaterialTheme.colorScheme.error)
+                    ActionStep.FAILED -> Text(content.error(state.error ?: "actionFailed"), color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
             }
         },

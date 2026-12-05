@@ -101,6 +101,8 @@ data class ActionSpec(
     val id: String, val kind: ActionKind, val service: String?, val method: NativeHttpMethod?, val path: PathTemplate?,
     val body: Map<String, Binding>?, val inputs: List<InputSpec>, val confirm: Boolean, val destructive: Boolean,
     val condition: Condition?, val result: List<FieldSpec>, val view: String?, val urlPath: FieldPath?,
+    /** View that lists the changed resource; reloaded to confirm the write (default: the view the action ran from). */
+    val confirmView: String? = null,
 )
 
 data class Destination(val id: String, val route: String, val roles: Set<Role>, val kind: DestinationKind, val views: List<String>)
@@ -108,17 +110,22 @@ data class Destination(val id: String, val route: String, val roles: Set<Role>, 
 data class BookingContract(val doctorsService: String, val doctorsPath: String, val doctorListKeys: List<String>,
                            val schedulePath: PathTemplate, val availabilityService: String, val availabilityPath: String,
                            val availabilityListKeys: List<String>, val bookPath: String, val slotMinutes: Int,
-                           val maxAvailabilityPages: Int, val horizonDays: Int, val inactiveStatuses: Set<String>)
+                           val maxAvailabilityPages: Int, val horizonDays: Int, val inactiveStatuses: Set<String>, val limits: DisplayLimits)
 data class MessagingContract(val counterpartService: String, val counterpartPath: String, val counterpartListKeys: List<String>,
                              val historyService: String, val historyPath: String, val sendPath: String, val sendRouteKey: String,
-                             val maxMessageLength: Int, val refreshSeconds: Int)
-data class EndpointContract(val service: String, val path: String, val maxLength: Int)
+                             val maxMessageLength: Int, val refreshSeconds: Int, val limits: DisplayLimits)
+data class EndpointContract(val service: String, val path: String, val maxLength: Int, val limits: DisplayLimits)
+/** Display bounds for server text (contract `limits`); nothing longer is kept in memory or shown. */
+data class DisplayLimits(val text: Int, val name: Int, val result: Int, val history: Int, val turns: Int, val fee: Int)
 data class AvatarContract(val maxBytes: Int, val mimeTypes: Set<String>, val keyPrefix: String, val fileName: String,
                           val tagging: String, val profileField: String)
 
 class WorkspaceCatalog(source: JSONObject) {
     val maxPages = source.positive("maxPages")
     val maxRows = source.positive("maxRows")
+    val limits = source.getJSONObject("limits").let { row ->
+        DisplayLimits(row.positive("text"), row.positive("name"), row.positive("result"), row.positive("history"), row.positive("turns"), row.positive("fee"))
+    }
     val currency: java.util.Currency = java.util.Currency.getInstance(source.getString("currency"))
     val views: Map<String, ViewSpec>
     val actions: Map<String, ActionSpec>
@@ -145,22 +152,25 @@ class WorkspaceCatalog(source: JSONObject) {
         require(destinations.map { it.route }.toSet().size == destinations.size)
         views.values.forEach { view -> (view.rowActions + view.viewActions).forEach { require(it in actions) } }
         actions.values.forEach { action -> if (action.kind == ActionKind.OPEN) require(action.view in views) }
+        actions.values.forEach { action -> action.confirmView?.let { require(it in views && !views.getValue(it).manualOnly) } }
+        // Rows of a paged view need a stable id, or pages could not be merged without losing rows.
+        views.values.forEach { view -> if (view.cursor != null) require(view.idPath != null) { "paged view ${view.id} needs an id" } }
         booking = source.getJSONObject("booking").let { row ->
             BookingContract(row.service("doctorsService"), row.path("doctorsPath"), row.getJSONArray("doctorListKeys").strings(),
                 PathTemplate.parse(row.getString("schedulePath").replace("{doctorId}", "{row:doctorId}")),
                 row.service("availabilityService"), row.path("availabilityPath"), row.getJSONArray("availabilityListKeys").strings(),
                 row.path("bookPath"), row.positive("slotMinutes").also { require(it in 5..240) }, row.positive("maxAvailabilityPages"),
-                row.positive("horizonDays").also { require(it <= 60) }, row.getJSONArray("inactiveStatuses").strings().toSet())
+                row.positive("horizonDays").also { require(it <= 60) }, row.getJSONArray("inactiveStatuses").strings().toSet(), limits)
         }
         messaging = source.getJSONObject("messaging").let { row ->
             MessagingContract(row.service("counterpartService"), row.path("counterpartPath"), row.getJSONArray("counterpartListKeys").strings(),
                 row.service("historyService"), row.path("historyPath"), row.path("sendPath"), row.id("sendRouteKey"),
-                row.positive("maxMessageLength"), row.positive("refreshSeconds").also { require(it >= 5) })
+                row.positive("maxMessageLength"), row.positive("refreshSeconds").also { require(it >= 5) }, limits)
         }
-        assistant = source.getJSONObject("assistant").let { EndpointContract(it.service("service"), it.path("path"), it.positive("maxMessageLength")) }
-        symptoms = source.getJSONObject("symptoms").let { EndpointContract(it.service("service"), it.path("path"), it.positive("maxTextLength")) }
+        assistant = source.getJSONObject("assistant").let { EndpointContract(it.service("service"), it.path("path"), it.positive("maxMessageLength"), limits) }
+        symptoms = source.getJSONObject("symptoms").let { EndpointContract(it.service("service"), it.path("path"), it.positive("maxTextLength"), limits) }
         symptomRisks = source.getJSONObject("symptoms").getJSONArray("risks").strings().toSet().also { require(it.isNotEmpty()) }
-        erasure = source.getJSONObject("erasure").let { EndpointContract(it.service("service"), it.path("path"), 1) }
+        erasure = source.getJSONObject("erasure").let { EndpointContract(it.service("service"), it.path("path"), 1, limits) }
         avatar = source.getJSONObject("avatar").let { row ->
             AvatarContract(row.positive("maxBytes"), row.getJSONArray("mimeTypes").strings().toSet().also {
                 require(it.isNotEmpty() && it.all { type -> type in setOf("image/jpeg", "image/png") }) },
@@ -218,7 +228,8 @@ class WorkspaceCatalog(source: JSONObject) {
         require(bound == inputs.map { it.name }.toSet())
         return ActionSpec(id.also { require(it.matches(ID)) }, kind, row.service("service"), method, PathTemplate.parse(row.getString("path")),
             body, inputs, row.getBoolean("confirm"), row.optBoolean("destructive", false), condition, row.fields("result"), null,
-            row.optPath("urlPath").also { require((kind == ActionKind.OPEN_URL) == (it != null)) })
+            row.optPath("urlPath").also { require((kind == ActionKind.OPEN_URL) == (it != null)) },
+            row.optString("confirmView").takeIf { it.isNotEmpty() })
     }
 
     private companion object {

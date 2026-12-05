@@ -100,6 +100,11 @@ class WorkspaceCatalogTest {
             { it.getJSONObject("views").getJSONObject("patientAppointments").put("rowActions", JSONArray().put("missingAction")) },
             { it.getJSONObject("avatar").put("mimeTypes", JSONArray().put("image/svg+xml")) },
             { it.put("schemaVersion", 2) },
+            { it.getJSONObject("views").getJSONObject("adminAuditLogList").remove("id") },
+            { it.getJSONObject("actions").getJSONObject("issuePrescription").put("confirmView", "missingView") },
+            { it.getJSONObject("actions").getJSONObject("issuePrescription").put("confirmView", "pickupFulfilment") },
+            { it.getJSONObject("limits").put("text", 0) },
+            { it.remove("limits") },
         )
         for (case in cases) assertThrows(Exception::class.java) { WorkspaceCatalog(mutated(case)) }
     }

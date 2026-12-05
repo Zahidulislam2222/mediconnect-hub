@@ -81,10 +81,11 @@ fun BookingPanel(model: WorkspaceModel) {
             }
             BookingStep.SLOTS -> {
                 Text(content.section("booking", "chooseSlot"))
-                Text(content.section("booking", "timezoneNote"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // As on the web, times are labelled in the clinician's zone (the schedule's zone).
+                val zone = state.zone ?: ZoneId.systemDefault()
+                Text("${content.section("booking", "timezoneNote")} ${zone.id}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!state.busy && state.error == null && state.slots.isEmpty()) Text(content.section("booking", "noSlots"))
                 // As on the web, a day is chosen first; every free slot of the horizon stays reachable.
-                val zone = ZoneId.systemDefault()
                 val days = state.slots.groupBy { it.atZone(zone).toLocalDate() }
                 var day by remember(state.slots) { mutableStateOf(days.keys.firstOrNull()) }
                 if (days.isNotEmpty()) {
@@ -104,7 +105,7 @@ fun BookingPanel(model: WorkspaceModel) {
             BookingStep.CONFIRM -> AlertDialog(onDismissRequest = { model.booking.back() },
                 title = { Text(content.section("booking", "confirmTitle")) },
                 text = { Column {
-                    Text("${state.doctor?.name} · ${state.slot?.atZone(ZoneId.systemDefault())?.format(format)}")
+                    Text("${state.doctor?.name} · ${state.slot?.atZone(state.zone ?: ZoneId.systemDefault())?.format(format)} (${(state.zone ?: ZoneId.systemDefault()).id})")
                     Text(content.section("booking", "confirmBody"))
                 } },
                 confirmButton = { Button(onClick = { model.booking.confirm() }) { Text(content.common("confirm")) } },
@@ -198,7 +199,8 @@ fun AssistantPanel(model: WorkspaceModel) {
         TextButton(onClick = { model.assistant.close() }) { Text(content.common("back")) }
         Text(content.section("assistant", "title"), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
         Text(content.section("assistant", "disclosure"))
-        Text(content.section("assistant", "human"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val messagesOffered = model.state.collectAsStateWithLifecycle().value.identity?.role.let { it == Role.PATIENT || it == Role.DOCTOR }
+        Text(content.section("assistant", if (messagesOffered) "human" else "humanStaff"), color = MaterialTheme.colorScheme.onSurfaceVariant)
         state.turns.forEachIndexed { index, turn ->
             val announce = if (index == state.turns.lastIndex && !turn.mine) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier
             Card(Modifier.fillMaxWidth().then(announce)) {

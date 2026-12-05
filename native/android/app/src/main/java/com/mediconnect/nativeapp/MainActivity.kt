@@ -58,6 +58,8 @@ class MainActivity : ComponentActivity() {
     private val exportRequest = ExportPickerRequest()
     private val exportDestination = registerForActivityResult(ActivityResultContracts.CreateDocument(PatientExportDocument.mimeType)) { uri ->
         val ticket = exportRequest.finish()
+        // After process death there is no ticket, but the picker may still have created an empty document.
+        if (ticket == null && uri != null) lifecycleScope.launch { PatientExportDocument.discard(contentResolver, uri) }
         if (ticket != null) {
             if (uri == null) model.cancelExportPick(ticket)
             else if (model.returnFromExportPicker(ticket)) {
@@ -161,6 +163,8 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
     }
     override fun onStop() {
+        // A configuration change (rotation) keeps the same process and ViewModel; nothing is backgrounded.
+        if (isChangingConfigurations) { super.onStop(); return }
         val ticket = exportRequest.ticket
         if ((ticket == null || !model.pauseForExportPicker(ticket)) && !model.pauseForAvatarPicker()) model.hide()
         super.onStop()

@@ -38,7 +38,7 @@ object WorkspaceRows {
         else -> null
     }
 
-    fun decode(body: String, view: ViewSpec, subject: String, maxRows: Int): WorkspacePage {
+    fun decode(body: String, view: ViewSpec, subject: String, maxRows: Int, offset: Int = 0): WorkspacePage {
         val source = JSONTokener(body).nextValue()
         val rows: List<JSONObject>
         var cursor: String? = null
@@ -64,7 +64,8 @@ object WorkspaceRows {
             }
         }
         view.owner?.let { owner -> rows.forEach { row -> if (text(row, owner) != subject) throw ApiFailure(403) } }
-        val keyed = rows.mapIndexed { index, row -> WorkspaceRow(view.idPath?.let { text(row, it) } ?: "row-$index", row) }
+        // Views without an id are never paged (the catalog requires an id with a cursor); the offset keeps keys unique anyway.
+        val keyed = rows.mapIndexed { index, row -> WorkspaceRow(view.idPath?.let { text(row, it) } ?: "row-${offset + index}", row) }
         val unique = if (view.distinct) keyed.distinctBy { it.key } else keyed
         if (!view.distinct && view.idPath != null) require(unique.map { it.key }.toSet().size == unique.size)
         return WorkspacePage(unique.take(maxRows), cursor, unique.size > maxRows)

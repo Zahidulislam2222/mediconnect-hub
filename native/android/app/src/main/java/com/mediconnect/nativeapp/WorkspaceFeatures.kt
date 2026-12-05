@@ -62,6 +62,8 @@ data class ErasureState(val step: ErasureStep = ErasureStep.IDLE, val requestId:
 class ErasureController(private val transport: FeatureTransport?, private val contract: EndpointContract?, scope: CoroutineScope,
                         private val onErased: () -> Unit) : FeatureController<ErasureState>(ErasureState(), scope) {
     fun open(identity: Identity) { close(); if (identity.role == Role.PATIENT) owner = identity }
+    /** True once DELETE /me may have reached the server and no outcome has arrived. */
+    val inFlight get() = mutable.value.step == ErasureStep.WORKING
     fun submit(typed: String, phrase: String) {
         val transport = transport ?: return; val contract = contract ?: return
         if (typed != phrase || mutable.value.step == ErasureStep.WORKING || owner == null) return
@@ -108,7 +110,11 @@ class MessagingController(private val transport: FeatureTransport?, private val 
     : FeatureController<MessagingState>(MessagingState(), scope) {
     private var poll: Job? = null
     private var history: Job? = null
-    override fun close() { poll?.cancel(); poll = null; history?.cancel(); history = null; super.close() }
+    private var sending: Job? = null
+    /** Identifies the open conversation; reloading the conversation list does not stop its polling. */
+    private var selection = 0L
+    private fun stopConversation() { selection++; poll?.cancel(); poll = null; history?.cancel(); history = null; sending?.cancel(); sending = null }
+    override fun close() { stopConversation(); super.close() }
 
     fun open(identity: Identity) {
         close()
@@ -130,17 +136,17 @@ class MessagingController(private val transport: FeatureTransport?, private val 
 
     fun select(counterpart: Counterpart) {
         if (mutable.value.counterparts.none { it == counterpart }) return
-        poll?.cancel()
-        mutable.value = mutable.value.copy(selected = counterpart, messages = emptyList(), error = null)
+        stopConversation()
+        mutable.value = mutable.value.copy(selected = counterpart, messages = emptyList(), error = null, sending = false)
         refresh()
         val interval = (contract ?: return).refreshSeconds * 1000L
-        val token = generation
+        val mine = selection
         poll = scope.launch {
-            while (isActive) { delay(interval); if (generation == token && !mutable.value.busy && !mutable.value.sending) refresh(quiet = true) }
+            while (isActive) { delay(interval); if (selection == mine && owner != null && !mutable.value.busy && !mutable.value.sending) refresh(quiet = true) }
         }
     }
 
-    fun back() { poll?.cancel(); poll = null; history?.cancel(); history = null; mutable.value = mutable.value.copy(selected = null, messages = emptyList(), error = null) }
+    fun back() { stopConversation(); mutable.value = mutable.value.copy(selected = null, messages = emptyList(), error = null) }
 
     fun refresh(quiet: Boolean = false) {
         val transport = transport ?: return; val contract = contract ?: return
@@ -155,10 +161,11 @@ class MessagingController(private val transport: FeatureTransport?, private val 
             try {
                 val response = transport.call(identity, contract.historyService, contract.historyPath, mapOf("recipientId" to selected.id))
                 if (token != generation || mutable.value.selected != selected) return@launch
-                mutable.value = mutable.value.copy(messages = history(response.body, identity), busy = false)
+                mutable.value = mutable.value.copy(messages = history(response.body, identity, contract), busy = false, error = null)
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (_: Exception) {
-                if (token == generation && mutable.value.selected == selected) mutable.value = mutable.value.copy(busy = false, error = "failed")
+                // No stale conversation stays next to the error.
+                if (token == generation && mutable.value.selected == selected) mutable.value = mutable.value.copy(messages = emptyList(), busy = false, error = "failed")
             }
         }
     }
@@ -172,7 +179,7 @@ class MessagingController(private val transport: FeatureTransport?, private val 
         if (identity.expired()) { close(); return }
         mutable.value = mutable.value.copy(sending = true, error = null)
         val token = generation
-        scope.launch {
+        sending = scope.launch {
             try {
                 transport.call(identity, contract.historyService, contract.sendPath, body = JSONObject()
                     .put("routeKey", contract.sendRouteKey).put("body", JSONObject().put("recipientId", selected.id).put("text", trimmed)))
@@ -199,18 +206,18 @@ class MessagingController(private val transport: FeatureTransport?, private val 
             return (0 until rows.length()).map { rows.getJSONObject(it) }.mapNotNull { row ->
                 if (row.optString(ownKey) != identity.subject) throw ApiFailure(403)
                 val id = (row.opt(otherKey) as? String)?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,128}")) } ?: return@mapNotNull null
-                Counterpart(id, (row.opt(nameKey) as? String)?.trim()?.takeIf { it.isNotEmpty() }?.take(200) ?: id)
+                Counterpart(id, (row.opt(nameKey) as? String)?.trim()?.takeIf { it.isNotEmpty() }?.take(contract.limits.name) ?: id)
             }.distinctBy { it.id }
         }
 
-        fun history(body: String, identity: Identity): List<ChatMessage> {
+        fun history(body: String, identity: Identity, contract: MessagingContract): List<ChatMessage> {
             val source = JSONTokener(body).nextValue()
             val rows = source as? JSONArray ?: (source as? JSONObject)?.optJSONArray("messages") ?: throw ApiFailure()
             return (0 until rows.length()).mapNotNull { index ->
                 val row = rows.optJSONObject(index) ?: return@mapNotNull null
-                val text = (row.opt("text") as? String)?.take(4000) ?: return@mapNotNull null
+                val text = (row.opt("text") as? String)?.take(contract.limits.text) ?: return@mapNotNull null
                 ChatMessage(row.optString("senderId") == identity.subject, text, row.opt("timestamp")?.let { WorkspaceFormatter.instant(it) })
-            }.sortedBy { it.time ?: Instant.EPOCH }.takeLast(500)
+            }.sortedBy { it.time ?: Instant.EPOCH }.takeLast(contract.limits.history)
         }
     }
 }
@@ -231,7 +238,7 @@ class AssistantController(private val transport: FeatureTransport?, private val 
         val trimmed = text.trim()
         val contract = contract ?: return
         if (trimmed.isEmpty() || trimmed.length > contract.maxLength || mutable.value.sessionId == null) return
-        mutable.value = mutable.value.copy(turns = (mutable.value.turns + AssistantTurn(true, trimmed)).takeLast(100))
+        mutable.value = mutable.value.copy(turns = (mutable.value.turns + AssistantTurn(true, trimmed)).takeLast(contract.limits.turns))
         exchange(trimmed)
     }
 
@@ -248,10 +255,10 @@ class AssistantController(private val transport: FeatureTransport?, private val 
             if (!current(token)) return@launch
             val sessionId = (reply.opt("sessionId") as? String)?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,128}")) } ?: throw ApiFailure()
             if (session != null && sessionId != session) throw ApiFailure()
-            val text = (reply.opt("message") as? String)?.trim()?.takeIf { it.isNotEmpty() }?.take(4000) ?: throw ApiFailure()
+            val text = (reply.opt("message") as? String)?.trim()?.takeIf { it.isNotEmpty() }?.take(contract.limits.text) ?: throw ApiFailure()
             mutable.value = mutable.value.copy(sessionId = sessionId, busy = false,
                 remaining = (reply.opt("remaining") as? Int)?.takeIf { it >= 0 },
-                turns = (mutable.value.turns + AssistantTurn(false, text)).takeLast(100))
+                turns = (mutable.value.turns + AssistantTurn(false, text)).takeLast(contract.limits.turns))
         }) { failure ->
             mutable.value = mutable.value.copy(busy = false, error = if ((failure as? ApiFailure)?.status == 429) "limit" else "failed")
         }
@@ -274,17 +281,17 @@ class SymptomController(private val transport: FeatureTransport?, private val co
         launch({ token, identity ->
             val response = transport.call(identity, contract.service, contract.path, body = JSONObject().put("text", trimmed))
             if (!current(token)) return@launch
-            mutable.value = decode(response.body, risks)?.let { SymptomState(result = it) } ?: SymptomState(error = "unexpected")
+            mutable.value = decode(response.body, risks, contract.limits.text)?.let { SymptomState(result = it) } ?: SymptomState(error = "unexpected")
         }) { mutable.value = SymptomState(error = "failed") }
     }
     companion object {
-        fun decode(body: String, risks: Set<String>): SymptomResult? = runCatching {
+        fun decode(body: String, risks: Set<String>, maxText: Int): SymptomResult? = runCatching {
             val row = JSONTokener(body).nextValue() as JSONObject
             require(row.opt("success") == true && row.opt("status") == "available")
             val analysis = row.getJSONObject("analysis")
             val risk = analysis.get("risk") as String; val reason = (analysis.get("reason") as String).trim()
             require(risk in risks && reason.isNotEmpty())
-            SymptomResult(risk, reason.take(4000))
+            SymptomResult(risk, reason.take(maxText))
         }.getOrNull()
     }
 }
@@ -294,7 +301,7 @@ class SymptomController(private val transport: FeatureTransport?, private val co
 data class Doctor(val id: String, val name: String, val specialization: String?, val fee: String?)
 enum class BookingStep { CLOSED, DOCTORS, SLOTS, CONFIRM, WORKING, BOOKED, UNCONFIRMED, FAILED, TAKEN, PAYMENT_UNAVAILABLE }
 data class BookingState(val step: BookingStep = BookingStep.CLOSED, val doctors: List<Doctor> = emptyList(),
-                        val doctor: Doctor? = null, val slots: List<Instant> = emptyList(), val slot: Instant? = null,
+                        val doctor: Doctor? = null, val slots: List<Instant> = emptyList(), val slot: Instant? = null, val zone: ZoneId? = null,
                         val busy: Boolean = false, val error: String? = null)
 
 class BookingController(private val transport: FeatureTransport?, private val contract: BookingContract?, scope: CoroutineScope,
@@ -333,7 +340,7 @@ class BookingController(private val transport: FeatureTransport?, private val co
                 if (page == contract.maxAvailabilityPages - 1) throw ApiFailure()
             }
             if (!current(token)) return@launch
-            mutable.value = mutable.value.copy(slots = slots(schedule, taken, contract, clock()), busy = false)
+            mutable.value = mutable.value.copy(slots = slots(schedule, taken, contract, clock()), zone = zone(schedule), busy = false)
         }) { mutable.value = mutable.value.copy(busy = false, error = "failed") }
     }
 
@@ -388,8 +395,8 @@ class BookingController(private val transport: FeatureTransport?, private val co
                 ?: throw ApiFailure()
             return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.mapNotNull { row ->
                 val id = (row.opt("doctorId") as? String)?.takeIf { it.matches(idPattern) } ?: return@mapNotNull null
-                val name = (row.opt("name") as? String)?.trim()?.takeIf { it.isNotEmpty() }?.take(200) ?: return@mapNotNull null
-                Doctor(id, name, (row.opt("specialization") as? String)?.take(200), row.opt("consultationFee")?.toString()?.take(20))
+                val name = (row.opt("name") as? String)?.trim()?.takeIf { it.isNotEmpty() }?.take(contract.limits.name) ?: return@mapNotNull null
+                Doctor(id, name, (row.opt("specialization") as? String)?.take(contract.limits.name), row.opt("consultationFee")?.toString()?.take(contract.limits.fee))
             }.distinctBy { it.id }
         }
 
@@ -441,15 +448,21 @@ class BookingController(private val transport: FeatureTransport?, private val co
             return result.sorted()
         }
 
-        /** Free slots from today until the horizon in the doctor's zone. A weekday missing from the schedule is an error, as on the web. */
+        fun zone(schedule: JSONObject): ZoneId =
+            (schedule.opt("timezone") as? String)?.takeIf { it.isNotEmpty() }?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: throw ApiFailure()
+
+        /**
+         * Free slots from today until the horizon in the doctor's zone. The web asks for one date and fails that date when
+         * its weekday has no schedule entry; here such a date offers no slots and the other dates are unaffected.
+         */
         fun slots(schedule: JSONObject, taken: List<Instant>, contract: BookingContract, now: Instant): List<Instant> {
-            val zone = (schedule.opt("timezone") as? String)?.takeIf { it.isNotEmpty() }?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: throw ApiFailure()
+            val zone = zone(schedule)
             val days = schedule.optJSONObject("schedule") ?: throw ApiFailure()
             val today = now.atZone(zone).toLocalDate()
             return (0 until contract.horizonDays).flatMap { offset ->
                 val date: LocalDate = today.plusDays(offset.toLong())
-                val shift = days.opt(date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)) as? String ?: throw ApiFailure()
-                daySlots(date, zone, shift, taken, contract.slotMinutes, now)
+                val shift = days.opt(date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)) ?: return@flatMap emptyList()
+                daySlots(date, zone, shift as? String ?: throw ApiFailure(), taken, contract.slotMinutes, now)
             }
         }
     }

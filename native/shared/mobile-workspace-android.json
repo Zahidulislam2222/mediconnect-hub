@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "maxPages": 20,
+  "limits": { "text": 4000, "name": 200, "result": 500, "history": 500, "turns": 100, "fee": 20 },
   "maxRows": 200,
   "currency": "USD",
   "destinations": [
@@ -255,7 +256,7 @@
         { "path": "specialization", "label": "specialization", "format": "text" }],
       "rowActions": ["approveClosure", "rejectClosure"] },
     "adminAuditLogList": { "service": "admin", "method": "GET", "path": "/api/v1/admin/audit/logs",
-      "query": { "limit": "const:50" }, "shape": "list", "listKeys": ["logs"], "title": "action",
+      "query": { "limit": "const:50" }, "shape": "list", "listKeys": ["logs"], "id": "logId", "title": "action",
       "fields": [{ "path": "timestamp", "label": "time", "format": "datetime" },
         { "path": "actorId", "label": "actor", "format": "text" },
         { "path": "region", "label": "region", "format": "text" }],
@@ -342,7 +343,7 @@
         "fileName": "input:noteTitle", "authorName": "$profileName" }, "confirm": true,
       "inputs": [{ "name": "noteTitle", "kind": "text", "required": true, "maxLength": 120 },
         { "name": "note", "kind": "multiline", "required": true, "maxLength": 4000 }] },
-    "issuePrescription": { "kind": "request", "service": "doctor", "method": "POST", "path": "/prescription",
+    "issuePrescription": { "kind": "request", "service": "doctor", "method": "POST", "path": "/prescription", "confirmView": "doctorPrescriptions",
       "body": { "doctorId": "$subject", "doctorName": "$profileName", "patientId": "row:patientId",
         "patientName": "row:patientName", "medication": "input:medication", "dosage": "input:dosage",
         "instructions": "input:instructions" }, "confirm": true,

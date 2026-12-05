@@ -147,7 +147,7 @@
     "unconfirmed": "The booking request was accepted, but the appointment list couldn't be reloaded. Check your appointments before booking again.",
     "chooseDay": "Choose a day",
     "failed": "The visit couldn't be booked. Nothing was retried automatically; refresh your appointments before trying again.",
-    "slotTaken": "That visit could not be booked: the time is no longer free, or a free visit is no longer available. Nothing was charged. Choose another time.", "timezoneNote": "Times are shown in your device time zone."
+    "slotTaken": "That visit could not be booked: the time is no longer free, or a free visit is no longer available. Nothing was charged. Choose another time.", "timezoneNote": "Times are shown in the clinician's time zone:"
   },
   "payment": {
     "cardTitle": "Card details", "cardNumber": "Card number", "expiry": "Expiry (MM/YY)", "cvc": "Security code",
@@ -170,7 +170,8 @@
     "limit": "You have reached today's assistant limit. Try again tomorrow or contact the clinic.",
     "failed": "The assistant is unavailable right now. Nothing was retried automatically.",
     "remaining": "Questions left today", "human": "Need a person? Use Messages to contact your clinician.",
-    "you": "You", "author": "MediConnect assistant (AI)"
+    "you": "You", "author": "MediConnect assistant (AI)",
+    "humanStaff": "Need a person? Contact your MediConnect administrator."
   },
   "symptoms": {
     "intro": "Describe your symptoms. An AI model gives general guidance; it is not a diagnosis.",
@@ -192,13 +193,14 @@
     "inProgress": "Deletion is already in progress. Check back later.",
     "changed": "Your request changed while it was being sent. Refresh and try again.",
     "retry": "Deletion did not finish. Try again later; the parts already removed stay removed.",
-    "failed": "The request couldn't be sent. Nothing was retried automatically."
+    "failed": "The request couldn't be sent. Nothing was retried automatically.",
+    "interrupted": "Your account deletion was interrupted before the server answered. You were signed out; sign in again to see whether your account still exists."
   },
   "avatar": {
     "title": "Profile photo", "choose": "Choose a photo", "uploading": "Uploading your photo…",
     "saved": "Your photo was saved and confirmed by the server.",
     "rejected": "Choose a JPEG or PNG photo up to 5 MB.",
-    "failed": "Your photo couldn't be saved. Your previous photo is unchanged.",
+    "failed": "Your photo couldn't be confirmed. Your profile may still show the previous photo; check it before trying again. Nothing was retried automatically.",
     "unavailable": "Photo upload is not configured in this app build.",
     "privacy": "Your photo is stored with your private profile data."
   },

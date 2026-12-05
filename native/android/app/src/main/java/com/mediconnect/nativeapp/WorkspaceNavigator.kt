@@ -115,7 +115,8 @@ class WorkspaceNavigator(private val catalog: WorkspaceCatalog?, private val gat
     private suspend fun fetch(viewKey: String, prepared: Prepared, more: Boolean, identity: Identity, token: Long): Boolean {
         val catalog = catalog ?: return false; val gateway = gateway ?: return false
         try {
-            val page = try { WorkspaceRows.decode(gateway.load(identity, prepared.request), prepared.view, identity.subject, catalog.maxRows) }
+            val offset = if (more) mutable.value.views[viewKey]?.rows?.size ?: 0 else 0
+            val page = try { WorkspaceRows.decode(gateway.load(identity, prepared.request), prepared.view, identity.subject, catalog.maxRows, offset) }
                 catch (failure: ApiFailure) { if (failure.status == 404 && prepared.view.notFoundIsEmpty) WorkspacePage(emptyList(), null, false) else throw failure }
             if (token != generation || mutable.value.frames.getOrNull(prepared.depth) !== prepared.frame) return false
             update(viewKey) { state ->
@@ -234,14 +235,17 @@ class WorkspaceNavigator(private val catalog: WorkspaceCatalog?, private val gat
                 }
                 val result = state.action.result.mapNotNull { field ->
                     WorkspaceRows.value(response, field.path)?.let { value ->
-                        field.label to (formatter()?.format(value, field.format) ?: value.toString()).take(500)
+                        field.label to (formatter()?.format(value, field.format) ?: value.toString()).take(catalog?.limits?.result ?: 0)
                     }
                 }
-                // Success is shown only after confirmation: a server reload of the view, or, for a view that never
-                // lists rows, every declared result field in the typed response.
+                // Success is shown only after confirmation: a server reload of the view that lists the changed resource
+                // (the action's confirmView when it is open, else its own view), or, for a view that never lists rows,
+                // the typed result (at least one declared field; a dispensed pickup can lack the decrypted name).
                 val view = catalog?.views?.get(state.viewKey.substringAfter(':'))
-                val confirmed = if (view == null || view.manualOnly) state.action.result.isNotEmpty() && result.size == state.action.result.size
-                    else reload(state.viewKey, identity, token)
+                val confirmKey = state.action.confirmView?.let { "$depth:$it" }?.takeIf { it in mutable.value.views } ?: state.viewKey
+                val confirmed = if (view == null || view.manualOnly) state.action.result.isNotEmpty() && result.isNotEmpty()
+                    else reload(confirmKey, identity, token)
+                if (confirmed && confirmKey != state.viewKey) load(state.viewKey)
                 if (token != generation) return@launch
                 mutable.value = mutable.value.copy(action = state.copy(step = if (confirmed) ActionStep.DONE else ActionStep.FAILED,
                     result = result, error = if (confirmed) null else "unconfirmed"))

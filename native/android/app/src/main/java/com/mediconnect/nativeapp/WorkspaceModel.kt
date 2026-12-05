@@ -82,6 +82,9 @@ class WorkspaceModel @JvmOverloads constructor(
     }
 
     private fun reset(visible: Boolean = true) {
+        // An erasure whose DELETE may already have reached the server has an unknown outcome once cancelled:
+        // the account may be gone, so the session is ended instead of being restored on return.
+        val erasureInterrupted = erasure.inFlight
         cancellation.close(clearSession = true)
         profile.close()
         settings?.close()
@@ -91,6 +94,11 @@ class WorkspaceModel @JvmOverloads constructor(
         operation?.cancel()
         expiry?.cancel()
         mutable.value = WorkspaceState(visible = visible)
+        if (erasureInterrupted) {
+            runtime?.requiresExplicitSignIn = true
+            scope.launch { runCatching { runtime?.sessions?.signOut() } }
+            mutable.value = mutable.value.copy(notice = workspaceContent.section("erasure", "interrupted"))
+        }
     }
 
     fun hide() {
@@ -280,6 +288,7 @@ class WorkspaceModel @JvmOverloads constructor(
     fun openDestination(id: String) {
         val current = mutable.value
         val identity = current.identity ?: return
+        if (erasure.inFlight) return
         val destination = destinations().firstOrNull { it.id == id } ?: return
         if (!current.visible || current.busy) return
         closeFeatures()
@@ -299,12 +308,14 @@ class WorkspaceModel @JvmOverloads constructor(
 
     fun openAssistant() {
         val identity = mutable.value.identity ?: return
+        if (erasure.inFlight) return
         if (!mutable.value.visible || mutable.value.busy || !assistant.available) return
         closeFeatures(); assistant.open(identity)
     }
 
     /** Back from a destination: closes the feature controllers when the destination itself closes. */
     fun back() {
+        if (erasure.inFlight) return // Back cannot cancel an account deletion that is being sent.
         navigator.back()
         if (navigator.state.value.destination == null) closeFeatures()
     }
