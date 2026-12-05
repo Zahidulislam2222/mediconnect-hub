@@ -224,6 +224,7 @@ enum WorkspaceUIText: String, CaseIterable {
 enum PrivacyText: String, CaseIterable {
     case title, exportBody, export, exporting, exported, save, saved, saveFailed, discard, exportFailed, rateLimited, denied
     case erasureBody, erase, confirmTitle, confirmBody, confirm, keep, erasing, reviewRequired, inProgress, requestChanged
+    case interrupted
     case retryRequired, erased, erasureFailed
 }
 enum AssistantText: String, CaseIterable {

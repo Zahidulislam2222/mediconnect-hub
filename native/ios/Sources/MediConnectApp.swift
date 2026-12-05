@@ -79,6 +79,7 @@ struct WorkspaceView: View {
                             } else {
                                 if let message = model.message { Text(content.text(message)).foregroundStyle(content.color("error")) }
                                 if model.erasureNotice, let copy = model.workspaceCopy { Text(copy.privacy(.erased)) }
+                                if model.erasureInterrupted, let copy = model.workspaceCopy { Text(copy.privacy(.interrupted)) }
                                 if let identity = model.identity { workspace(identity) }
                                 else { signInForm }
                                 if model.busy { ProgressView(content.text("loading")) }

@@ -76,6 +76,15 @@ private func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).map { S
     }
 }
 
+/// Privacy service whose erasure request stays in flight, so a test can background the app during it.
+@MainActor private final class SlowErasureFake: PatientPrivacyService {
+    func export(identity: Identity) async throws -> Data { throw MobileFailure.response }
+    func requestErasure(identity: Identity) async throws -> ErasureResult {
+        try await Task.sleep(nanoseconds: 5_000_000_000)
+        return .erased
+    }
+}
+
 final class WorkspaceFeatureTests: XCTestCase {
     private static let services = ["patient", "doctor", "booking", "communication", "staff", "admin"]
     override func setUp() {
@@ -459,6 +468,8 @@ final class WorkspaceFeatureTests: XCTestCase {
         XCTAssertEqual(sent.first?.url?.path, contract.assistant.path); XCTAssertEqual(sent.first?.httpMethod, "POST")
         XCTAssertEqual(chat.turns.map(\.text), ["Hello"]); XCTAssertEqual(chat.remaining, 5)
         XCTAssertFalse(chat.send("This is far too long")); XCTAssertEqual(chat.step, .tooLong)
+        // Six emoji are 6 characters but 12 UTF-16 units, the unit the server counts.
+        XCTAssertFalse(chat.send(String(repeating: "😀", count: 6))); XCTAssertEqual(chat.step, .tooLong)
         XCTAssertTrue(WorkspaceStubProtocol.drain().isEmpty)
         reply = #"{"sessionId":"session-0001","message":"<b>Reply</b>","remaining":4}"#
         XCTAssertTrue(chat.send(" Hi ")); await chat.operation?.value
@@ -494,8 +505,8 @@ final class WorkspaceFeatureTests: XCTestCase {
                     #"{"patientId": "test-patient", "doctorId": "doc-1", "doctorName": "Dr Test"},"# +
                     #"{"patientId": "test-patient", "doctorId": "bad id"}]}"#
             } else if request.url?.path == historyPath {
-                body = #"[{"senderId": "doc-1", "text": "Hello"}, {"senderId": "intruder", "text": "Other"},"# +
-                    #"{"senderId": "test-patient", "resource": {"payload": [{"contentString": "Mine"}]}, "timestamp": "2026-12-05T09:00:00Z"}]"#
+                body = #"[{"senderId": "doc-1", "recipientId": "test-patient", "text": "Hello"}, {"senderId": "doc-1", "text": "No recipient"},"# +
+                    #"{"senderId": "test-patient", "recipientId": "doc-1", "resource": {"payload": [{"contentString": "Mine"}]}, "timestamp": "2026-12-05T09:00:00Z"}]"#
             }
             return .init(status: 200, body: Data(body.utf8), headers: [:])
         }
@@ -519,6 +530,14 @@ final class WorkspaceFeatureTests: XCTestCase {
         WorkspaceStubProtocol.respond { _ in .init(status: 502, body: Data("{}".utf8), headers: [:]) }
         model.send("Second"); await model.operation?.value
         XCTAssertEqual(model.step, .unconfirmed); XCTAssertEqual(WorkspaceStubProtocol.drain().count, 1)
+        // A history that mixes in another person's conversation is refused as a whole.
+        let foreign = Data(#"[{"senderId": "doc-1", "recipientId": "test-patient", "text": "Hello"}, {"senderId": "intruder", "recipientId": "test-patient", "text": "Other"}]"#.utf8)
+        XCTAssertThrowsError(try CareMessageDecoder.history(foreign, identity: owner, contact: CareContact(id: "doc-1", name: nil), maxItems: 10))
+        let foreignOwner = Data(#"{"existingBookings": [{"patientId": "test-patient", "doctorId": "doc-1"}, {"patientId": "test-other", "doctorId": "doc-2"}]}"#.utf8)
+        let patientFields = try XCTUnwrap(contract.messages.counterparts["patient"])
+        // The owner check covers rows beyond the display cap.
+        XCTAssertThrowsError(try CareMessageDecoder.contacts(foreignOwner, identity: owner, appointments: mobile.appointments,
+                                                             fields: patientFields, maxItems: 1))
         WorkspaceStubProtocol.respond { _ in
             .init(status: 200, body: Data(#"{"existingBookings": [{"patientId": "test-other", "doctorId": "doc-2"}]}"#.utf8), headers: [:])
         }
@@ -589,6 +608,21 @@ final class WorkspaceFeatureTests: XCTestCase {
         model.privacy.askErasure(); model.privacy.confirmErasure(); await model.privacy.operation?.value
         XCTAssertNil(model.identity); XCTAssertTrue(model.erasureNotice); XCTAssertEqual(model.privacy.step, .idle)
         await model.operation?.value
+    }
+
+    @MainActor func testErasureInterruptedByBackgroundingRequiresExplicitSignInAndNotice() async throws {
+        let session = WorkspaceSessionStub()
+        let features = WorkspaceFeatureSet(contract: try contract(), copy: try WorkspaceCopy(data: BundledAssets.data("mobile-workspace-content")),
+                                           privacy: SlowErasureFake())
+        let model = WorkspaceModel(residency: "US", content: nil, policies: nil, auth: session, api: session, profileService: nil,
+                                   cancellationService: nil, cancellationPolicy: nil, signInLatch: session, workspace: features)
+        model.signIn(email: "test@example.invalid", password: "test-password"); await model.operation?.value
+        XCTAssertEqual(model.identity, session.identity); XCTAssertFalse(session.required)
+        model.privacy.askErasure(); model.privacy.confirmErasure(); XCTAssertEqual(model.privacy.step, .erasing)
+        model.hide()
+        XCTAssertNil(model.identity); XCTAssertTrue(model.erasureInterrupted); XCTAssertTrue(session.required)
+        model.resume(); await model.operation?.value
+        XCTAssertNil(model.identity)
     }
 
     func testPublicSiteLoadsEveryPage() throws {

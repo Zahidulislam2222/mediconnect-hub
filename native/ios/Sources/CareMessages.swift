@@ -26,26 +26,31 @@ enum CareMessageDecoder {
         guard let subjectKey = appointments.query[identity.role.rawValue],
               let rows = source as? [[String: Any]] ?? appointments.listKeys.lazy.compactMap({ envelope?[$0] as? [[String: Any]] }).first
         else { throw MobileFailure.response }
+        guard rows.allSatisfy({ $0[subjectKey] as? String == identity.subject }) else { throw MobileFailure.response }
         var contacts: [CareContact] = []
         for row in rows.prefix(maxItems) {
-            guard row[subjectKey] as? String == identity.subject else { throw MobileFailure.response }
             guard let id = row[fields.id] as? String, validRecipient(id), id != identity.subject else { continue }
             if contacts.contains(where: { $0.id == id }) { continue }
             contacts.append(CareContact(id: id, name: WorkspaceValue.text(row[fields.name])))
         }
         return contacts
     }
-    /// Keeps only messages between this account and the selected contact.
+    /// Messages between this account and the selected contact. A row naming anyone else rejects the whole response;
+    /// a row without both ids is skipped.
     static func history(_ data: Data, identity: Identity, contact: CareContact, maxItems: Int) throws -> [CareMessage] {
         let source = try JSONSerialization.jsonObject(with: data)
         guard let rows = source as? [[String: Any]] ?? (source as? [String: Any])?["messages"] as? [[String: Any]] else {
             throw MobileFailure.response
         }
+        let pair: Set<String> = [identity.subject, contact.id]
+        for row in rows {
+            if let sender = row["senderId"] as? String, !pair.contains(sender) { throw MobileFailure.response }
+            if let recipient = row["recipientId"] as? String, !pair.contains(recipient) { throw MobileFailure.response }
+        }
         var messages: [CareMessage] = []
         for (offset, row) in rows.suffix(maxItems).enumerated() {
-            let pair: Set<String> = [identity.subject, contact.id]
-            guard let sender = row["senderId"] as? String, pair.contains(sender) else { continue }
-            if let recipient = row["recipientId"] as? String, recipient == sender || !pair.contains(recipient) { continue }
+            guard let sender = row["senderId"] as? String, let recipient = row["recipientId"] as? String,
+                  recipient != sender else { continue }
             let payload = ((row["resource"] as? [String: Any])?["payload"] as? [[String: Any]])?.first?["contentString"]
             guard let text = WorkspaceValue.text(row["text"]) ?? WorkspaceValue.text(payload) else { continue }
             let stamp = WorkspaceValue.text(row["timestamp"])
@@ -100,7 +105,7 @@ enum CareMessageDecoder {
     func send(identity: Identity, contact: CareContact, text: String) async throws {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard CareMessageDecoder.validRecipient(contact.id), !message.isEmpty,
-              message.count <= contract.maxMessageLength else { throw MobileFailure.forbidden }
+              message.utf16.count <= contract.maxMessageLength else { throw MobileFailure.forbidden }
         let session = try await access(identity)
         var body: [String: Any] = [:]
         for (key, value) in contract.sendConstants { body[key] = value }
@@ -185,10 +190,13 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
     @discardableResult func send(_ text: String) -> Bool {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let identity, let service, let contact = selected, !busy, !message.isEmpty else { return false }
-        guard message.count <= maxMessageLength else { step = .tooLong; return false }
+        // UTF-16 code units, the unit the server's JavaScript length check uses.
+        guard message.utf16.count <= maxMessageLength else { step = .tooLong; return false }
         run(.sending, failure: .unconfirmed) { [weak self] in
             try await service.send(identity: identity, contact: contact, text: message)
             try Task.checkCancellation()
+            // The server accepted it: an interruption from here on must not report an unconfirmed send.
+            self?.step = .loading
             let messages = try? await service.history(identity: identity, contact: contact)
             try Task.checkCancellation()
             guard self?.selected == contact else { return }

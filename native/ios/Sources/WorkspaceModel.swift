@@ -17,6 +17,8 @@ final class WorkspaceModel: ObservableObject {
     @Published private(set) var visible = true
     /// Shown on the sign-in screen after the server confirmed erasure and the app signed out.
     @Published private(set) var erasureNotice = false
+    /// The app closed while an erasure request was in flight, so its outcome is unknown.
+    @Published private(set) var erasureInterrupted = false
     let residency: String
     let content: MobileContent?
     let policies: MobilePolicies?
@@ -134,6 +136,11 @@ final class WorkspaceModel: ObservableObject {
         cancellation.close(clearSession: true)
         profile.close()
         settings?.close()
+        if privacy.step == .erasing {
+            // The server may already have erased the account: never restore this session silently.
+            requiresExplicitSignIn = true
+            erasureInterrupted = true
+        }
         records.close(); privacy.close(); assistant.close(); messages.close()
         generation += 1
         operation?.cancel()
@@ -179,7 +186,7 @@ final class WorkspaceModel: ObservableObject {
     }
     func signIn(email: String, password: String) {
         guard !busy, !email.isEmpty, !password.isEmpty, let auth else { return }
-        erasureNotice = false
+        erasureNotice = false; erasureInterrupted = false
         requiresExplicitSignIn = true
         run(message: "signInFailed") { [weak self] in
             await auth.signOut()
@@ -244,7 +251,10 @@ final class WorkspaceModel: ObservableObject {
         run(message: "unavailable") { [weak self] in
             let access = try await auth.fetch()
             try Task.checkCancellation()
-            guard access.identity.subject == identity.subject, access.identity.role == identity.role else { throw MobileFailure.session }
+            guard access.identity.subject == identity.subject, access.identity.role == identity.role else {
+                // The SDK now holds a different account: end this one rather than keep its appointments on screen.
+                self?.expireSession(); return
+            }
             let page = try await api.load(access: access, cursor: cursor)
             try Task.checkCancellation()
             var ids = Set<String>()
@@ -285,9 +295,9 @@ final class WorkspaceModel: ObservableObject {
             catch is CancellationError { return }
             catch {
                 guard let self, current == generation, !Task.isCancelled else { return }
+                // Here MobileFailure.session also means a rejected sign-in step, so only a 401 ends the session.
                 if (error as? HTTPFailure)?.status == 401 {
-                    clear()
-                    self.message = "sessionExpired"
+                    expireSession()
                 } else if (error as? HTTPFailure)?.status == 403 { self.message = "accessDenied" }
                 else { self.message = identity == nil ? message : "unavailable" }
             }

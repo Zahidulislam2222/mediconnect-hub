@@ -116,6 +116,7 @@
     "erasing": "Sending your request…",
     "reviewRequired": "Request received. The privacy team will review it before anything is erased.",
     "inProgress": "Your erasure request is already being processed.",
+    "interrupted": "The app closed before your erasure request was confirmed. Sign in again to check it; if the request was received, your account may already be erased.",
     "requestChanged": "Your request changed while it was being sent. Open this screen again to check its status.",
     "retryRequired": "Erasure started but did not finish. It will continue; check again later.",
     "erased": "Your account was erased, apart from records the law requires us to keep. You are now signed out.",

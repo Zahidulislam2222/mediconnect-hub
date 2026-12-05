@@ -60,8 +60,11 @@ import SwiftUI
     private let contact = CareContact(id: "fixture-contact", name: "Synthetic Clinician")
     func contacts(identity: Identity) async throws -> [CareContact] { [contact] }
     func history(identity: Identity, contact: CareContact) async throws -> [CareMessage] {
-        var rows: [[String: Any]] = [["senderId": contact.id, "text": "Synthetic hello", "timestamp": "2026-12-05T09:00:00Z"]]
-        rows += sent.map { text -> [String: Any] in ["senderId": identity.subject, "text": text, "timestamp": "2026-12-05T09:05:00Z"] }
+        var rows: [[String: Any]] = [["senderId": contact.id, "recipientId": identity.subject, "text": "Synthetic hello",
+                                      "timestamp": "2026-12-05T09:00:00Z"]]
+        rows += sent.map { text -> [String: Any] in
+            ["senderId": identity.subject, "recipientId": contact.id, "text": text, "timestamp": "2026-12-05T09:05:00Z"]
+        }
         let data = try JSONSerialization.data(withJSONObject: rows)
         return try CareMessageDecoder.history(data, identity: identity, contact: contact, maxItems: 50)
     }

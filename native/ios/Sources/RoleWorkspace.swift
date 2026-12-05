@@ -346,6 +346,7 @@ struct CareMessagesView: View {
                     }
                     TextField(copy.messages(.placeholder), text: $draft, axis: .vertical)
                         .textFieldStyle(.roundedBorder).accessibilityIdentifier(NativeUITestProtocol.messagesInput)
+                        .disabled(model.busy)
                     // The draft stays until the server confirms the send, so an unconfirmed message is not lost.
                     Button(copy.messages(.send)) { model.send(draft) }
                         .buttonStyle(.borderedProminent)

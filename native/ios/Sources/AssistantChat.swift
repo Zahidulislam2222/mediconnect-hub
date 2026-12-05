@@ -43,7 +43,8 @@ enum AssistantDecoder {
         self.transport = transport; self.contract = contract; self.fetch = fetch
     }
     func send(identity: Identity, message: String?, sessionId: String?) async throws -> AssistantReply {
-        guard identity.expiresAt > Date(), (message?.count ?? 0) <= contract.maxMessageLength else { throw MobileFailure.forbidden }
+        // The server measures JavaScript string length (UTF-16 code units), so the same unit is used here.
+        guard identity.expiresAt > Date(), (message?.utf16.count ?? 0) <= contract.maxMessageLength else { throw MobileFailure.forbidden }
         var body: [String: Any] = ["message": message.map { $0 as Any } ?? NSNull()]
         if let sessionId { body["sessionId"] = sessionId }
         let access = try await fetch()
@@ -97,7 +98,7 @@ enum AssistantStep: Equatable { case idle, sending, failed, limited, rejected, s
     @discardableResult func send(_ text: String) -> Bool {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard identity != nil, step != .sending, !message.isEmpty else { return false }
-        guard message.count <= maxMessageLength else { step = .tooLong; return false }
+        guard message.utf16.count <= maxMessageLength else { step = .tooLong; return false }
         append(fromPerson: true, message)
         exchange(message)
         return true
