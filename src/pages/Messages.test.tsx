@@ -113,7 +113,32 @@ describe('Messages page send', () => {
     expect(betaInput.value).toBe('');
     expect(screen.queryByText('Alpha history')).toBeNull();
     betaHistory.resolve([]);
+    await waitFor(() => expect(screen.getByText(/Encrypted history with Doctor Beta/)).toBeTruthy());
     expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it('clears the draft and the history when going back to the conversation list', async () => {
+    const input = await openConversationWithAlpha([{ senderId: 'doctor-a', text: 'Alpha history', timestamp: '2026-12-05T09:00:00Z' }]);
+    expect(await screen.findByText('Alpha history')).toBeTruthy();
+    fireEvent.change(input, { target: { value: 'Unsent draft' } });
+    fireEvent.click(screen.getByRole('button', { name: messagesContent.backToContacts }));
+    await waitFor(() => expect(screen.queryByPlaceholderText('Message Doctor Alpha...')).toBeNull());
+    expect(screen.queryByText('Alpha history')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Doctor Alpha/ }));
+    const reopened = await screen.findByPlaceholderText('Message Doctor Alpha...') as HTMLInputElement;
+    expect(reopened.value).toBe('');
+  });
+
+  it('puts the failed text back when only spaces were typed during the send', async () => {
+    const send = deferred<unknown>();
+    mocks.post.mockReturnValue(send.promise);
+    const input = await openConversationWithAlpha() as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'Original message' } });
+    fireEvent.click(screen.getByRole('button', { name: messagesContent.sendLabel }));
+    fireEvent.change(input, { target: { value: '   ' } });
+    send.reject(new Error('TEST_SEND_FAILED'));
+    await waitFor(() => expect(input.value).toBe('Original message'));
+    expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ description: messagesContent.sendFailedDescription }));
   });
 
   it('does not offer to send text over the API limit', async () => {

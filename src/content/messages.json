@@ -7,5 +7,6 @@
   "unreadableMessage": "This message cannot be shown.",
   "sendLabel": "Send message",
   "sendFailedKeptDraft": "Your message was not sent. The new text you typed was kept, so send the message again when you are ready.",
-  "encryptionNotice": "Messages are encrypted when stored on our servers."
+  "encryptionNotice": "Messages are encrypted when stored on our servers.",
+  "backToContacts": "Back to conversations"
 }

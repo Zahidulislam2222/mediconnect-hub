@@ -145,7 +145,7 @@ export default function Messages() {
                     const targetApt = rawList.find((a: any) => a.appointmentId === targetAptId);
                     if (targetApt) {
                         const personId = isDoctor ? targetApt.patientId : targetApt.doctorId;
-                        selectConversation(personId);
+                        if (personId) selectConversation(personId);
                     }
                 }
             } catch (error: any) {
@@ -264,7 +264,7 @@ export default function Messages() {
         } catch (error) {
             console.error("Send Error:", error);
             setMessages(prev => prev.filter(message => message !== tempMsg));
-            if (selectedRecipientRef.current === payload.recipientId && !draftRef.current) {
+            if (selectedRecipientRef.current === payload.recipientId && !draftRef.current.trim()) {
                 // Still the same conversation and nothing new typed: put the text back so it can be sent again.
                 updateDraft(payload.content);
                 toast({ variant: "destructive", title: messagesContent.sendFailedTitle, description: messagesContent.sendFailedDescription });
@@ -353,6 +353,7 @@ export default function Messages() {
                                 <div className="flex items-center gap-3">
                                     <Button 
                                         variant="ghost" size="icon" className="md:hidden"
+                                        aria-label={messagesContent.backToContacts}
                                         onClick={() => selectConversation(null)}
                                     >
                                         <ChevronLeft className="h-5 w-5" />
