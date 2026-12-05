@@ -21,7 +21,9 @@
     "historyPath": "/chat/history",
     "recipientQuery": "recipientId",
     "sendPath": "/chat/ws-event",
-    "sendRouteKey": "sendMessage",
+    "sendConstants": { "type": "message" },
+    "recipientField": "recipientId",
+    "textField": "content",
     "maxMessageLength": 2000,
     "counterparts": {
       "patient": { "id": "doctorId", "name": "doctorName" },
@@ -30,7 +32,7 @@
   },
   "roles": {
     "patient": ["patient-dashboard", "appointments", "billing", "subscription", "health-records", "pharmacy", "patient-messages", "assistant", "patient-settings", "consultation", "symptom-checker", "pharmacy-scan"],
-    "doctor": ["doctor-dashboard", "patient-queue", "analytics", "doctor-messages", "prescriptions", "clinical-drugs", "clinical-snomed", "clinical-ndc", "doctor-profile", "assistant", "doctor-knowledge", "live-monitoring", "patient-records"],
+    "doctor": ["doctor-dashboard", "patient-queue", "analytics", "doctor-messages", "prescriptions", "clinical-drugs", "clinical-snomed", "clinical-ndc", "doctor-profile", "assistant", "doctor-knowledge", "consultation", "live-monitoring", "patient-records"],
     "staff": ["staff-shifts", "staff-announcements", "staff-schedule", "staff-tasks", "staff-directory", "assistant"],
     "admin": ["admin-overview", "admin-patients", "admin-doctors", "admin-closures", "admin-audit", "admin-system", "assistant"]
   },

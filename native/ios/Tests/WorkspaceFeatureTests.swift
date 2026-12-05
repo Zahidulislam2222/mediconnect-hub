@@ -1,3 +1,4 @@
+import Amplify
 import CryptoKit
 import Foundation
 import XCTest
@@ -48,6 +49,21 @@ private func stubQuery(_ request: URLRequest) -> [String: String] {
     return result
 }
 private func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+
+@MainActor private final class WorkspaceSessionStub: WorkspaceSession, WorkspaceAppointments, ExplicitSignInLatch {
+    var required = true
+    let identity = Identity(subject: "test-patient", role: .patient, expiresAt: Date().addingTimeInterval(3600))
+    func signIn(email: String, password: String) async throws -> AuthSignInResult { AuthSignInResult(nextStep: .done) }
+    func confirm(code: String) async throws -> AuthSignInResult { AuthSignInResult(nextStep: .done) }
+    func fetch() async throws -> SessionAccess { SessionAccess(identity: identity, token: "test-token") }
+    func signOut() async {}
+    func load(access: SessionAccess, cursor: String?) async throws -> AppointmentPage { AppointmentPage(items: [], next: nil) }
+    func requestReset(username: String) async throws -> Bool { throw MobileFailure.configuration }
+    func confirmReset(username: String, password: String, code: String) async throws { throw MobileFailure.configuration }
+    func register(username: String, password: String, name: String) async throws -> Bool { throw MobileFailure.configuration }
+    func confirmRegistration(username: String, code: String) async throws -> Bool { throw MobileFailure.configuration }
+    func resendRegistration(username: String) async throws { throw MobileFailure.configuration }
+}
 
 final class WorkspaceFeatureTests: XCTestCase {
     private static let services = ["patient", "doctor", "booking", "communication", "staff", "admin"]
@@ -165,6 +181,19 @@ final class WorkspaceFeatureTests: XCTestCase {
         XCTAssertEqual(wrapped.summary.first?.value, .text("Test Doctor"))
         XCTAssertThrowsError(try WorkspaceRecordDecoder.decode(Data(#"{"Item": {"doctorId": "test-other"}}"#.utf8),
                                                                section: profile, identity: doctor, maxItems: 10))
+        XCTAssertThrowsError(try WorkspaceRecordDecoder.decode(Data(#"{"doctors": [{"doctorId": "test-doctor"}]}"#.utf8),
+                                                               section: profile, identity: doctor, maxItems: 10))
+        let subscriptionError = try XCTUnwrap(contract.sections["subscription"])
+        XCTAssertThrowsError(try WorkspaceRecordDecoder.decode(Data(#"{"error": "Unavailable"}"#.utf8),
+                                                               section: subscriptionError, identity: owner, maxItems: 10))
+        // Owner and duplicate checks cover rows beyond the display cap.
+        XCTAssertThrowsError(try WorkspaceRecordDecoder.decode(Data(#"{"transactions": [{"billId": "b1"}, {"billId": "b2", "patientId": "test-other"}]}"#.utf8),
+                                                               section: billing, identity: owner, maxItems: 1))
+        let audit = try XCTUnwrap(contract.sections["admin-audit"])
+        let admin = identity(.admin)
+        let second = try WorkspaceRecordDecoder.decode(Data(#"{"logs": [{"action": "LOGIN"}, {"action": "EXPORT"}]}"#.utf8),
+                                                       section: audit, identity: admin, maxItems: 10, offset: 5)
+        XCTAssertEqual(second.records.map(\.id), ["admin-audit-5", "admin-audit-6"])
         let records = try XCTUnwrap(contract.sections["health-records"])
         let list = try WorkspaceRecordDecoder.decode(Data(#"[{"fileName": "scan.pdf"}, {"type": "NOTE", "resource": {"description": "Nested"}}]"#.utf8),
                                                      section: records, identity: owner, maxItems: 10)
@@ -187,7 +216,7 @@ final class WorkspaceFeatureTests: XCTestCase {
                 for section in contract.sections(for: role) where section.request != nil {
                     _ = WorkspaceStubProtocol.drain()
                     _ = try? await client.load(section: section, identity: owner, cursor: nil,
-                                               search: section.search == nil ? nil : "aspirin")
+                                               search: section.search == nil ? nil : "aspirin", offset: 0)
                     let sent = WorkspaceStubProtocol.drain()
                     let request = try XCTUnwrap(sent.first, section.id); XCTAssertEqual(sent.count, 1, section.id)
                     let expected = try XCTUnwrap(section.request)
@@ -216,14 +245,14 @@ final class WorkspaceFeatureTests: XCTestCase {
         let client = WorkspaceRecordsAPI(transport: try transport(), contract: contract, fetch: {
             fetches += 1; return SessionAccess(identity: Identity(subject: "test-other", role: .patient, expiresAt: owner.expiresAt), token: "t")
         })
-        do { _ = try await client.load(section: XCTUnwrap(contract.sections["admin-overview"]), identity: owner, cursor: nil, search: nil); XCTFail() }
+        do { _ = try await client.load(section: XCTUnwrap(contract.sections["admin-overview"]), identity: owner, cursor: nil, search: nil, offset: 0); XCTFail() }
         catch MobileFailure.forbidden {}
         let doctor = identity(.doctor)
         let drugs = try XCTUnwrap(contract.sections["clinical-drugs"])
-        do { _ = try await client.load(section: drugs, identity: doctor, cursor: nil, search: "a"); XCTFail("Short search sent") }
+        do { _ = try await client.load(section: drugs, identity: doctor, cursor: nil, search: "a", offset: 0); XCTFail("Short search sent") }
         catch MobileFailure.forbidden {}
         XCTAssertEqual(fetches, 0)
-        do { _ = try await client.load(section: XCTUnwrap(contract.sections["billing"]), identity: owner, cursor: nil, search: nil); XCTFail() }
+        do { _ = try await client.load(section: XCTUnwrap(contract.sections["billing"]), identity: owner, cursor: nil, search: nil, offset: 0); XCTFail() }
         catch MobileFailure.session {}
         XCTAssertTrue(WorkspaceStubProtocol.drain().isEmpty)
     }
@@ -323,6 +352,19 @@ final class WorkspaceFeatureTests: XCTestCase {
         model.close(); XCTAssertEqual(model.step, .idle); model.export(); XCTAssertEqual(model.step, .idle)
         let doctor = PatientPrivacy(service: nil); doctor.open(identity(.doctor)); doctor.askErasure()
         XCTAssertEqual(doctor.step, .idle)
+        var erased = 0
+        var expired = 0
+        model.erased = { erased += 1 }
+        model.unauthorized = { expired += 1 }
+        model.open(owner)
+        WorkspaceStubProtocol.respond { _ in .init(status: 200, body: Data(#"{"status":"ERASED_WITH_RETENTION"}"#.utf8), headers: [:]) }
+        model.askErasure(); model.confirmErasure(); await model.operation?.value
+        XCTAssertEqual(model.step, .erasure(.erased)); XCTAssertEqual(erased, 1)
+        model.export(); XCTAssertEqual(model.step, .erasure(.erased))
+        model.close(); model.open(owner)
+        WorkspaceStubProtocol.respond { _ in .init(status: 401, body: Data("{}".utf8), headers: [:]) }
+        model.export(); await model.operation?.value
+        XCTAssertEqual(expired, 1)
     }
 
     // MARK: Assistant
@@ -354,6 +396,9 @@ final class WorkspaceFeatureTests: XCTestCase {
         WorkspaceStubProtocol.respond { _ in .init(status: 429, body: Data(#"{"error":"RATE_LIMIT_EXCEEDED"}"#.utf8), headers: [:]) }
         chat.send("Limit"); await chat.operation?.value
         XCTAssertEqual(chat.step, .limited); XCTAssertEqual(chat.remaining, 0)
+        WorkspaceStubProtocol.respond { _ in .init(status: 403, body: Data("{}".utf8), headers: [:]) }
+        chat.send("Denied"); await chat.operation?.value
+        XCTAssertEqual(chat.step, .denied)
         chat.restart(); XCTAssertTrue(chat.turns.isEmpty); XCTAssertFalse(chat.started)
         chat.close(); chat.start(); XCTAssertEqual(chat.step, .idle)
     }
@@ -391,8 +436,9 @@ final class WorkspaceFeatureTests: XCTestCase {
         XCTAssertTrue(model.send("  Test message ")); await model.operation?.value
         let send = try XCTUnwrap(WorkspaceStubProtocol.drain().first)
         let body = try json(send)
-        XCTAssertEqual(body["routeKey"] as? String, contract.messages.sendRouteKey)
-        XCTAssertEqual(body["body"] as? [String: String], ["recipientId": "doc-1", "text": "Test message"])
+        // Backend ChatWsEventBody: {type: "message", recipientId, content} (communication-service /chat/ws-event).
+        XCTAssertEqual(body as? [String: String], ["type": "message", "recipientId": "doc-1", "content": "Test message"])
+        XCTAssertEqual(contract.messages.sendConstants, ["type": "message"])
         XCTAssertEqual(model.step, .sent)
         WorkspaceStubProtocol.respond { _ in .init(status: 502, body: Data("{}".utf8), headers: [:]) }
         model.send("Second"); await model.operation?.value
@@ -403,6 +449,42 @@ final class WorkspaceFeatureTests: XCTestCase {
         model.select(nil); model.loadContacts(); await model.operation?.value
         XCTAssertEqual(model.step, .failed)
         model.close(); XCTAssertTrue(model.contacts.isEmpty); XCTAssertNil(model.selected)
+    }
+
+    @MainActor func testSignOutAndBackgroundClearEveryWorkspaceStore() async throws {
+        let contract = try contract()
+        let session = WorkspaceSessionStub()
+        let owner = session.identity
+        let api = try transport()
+        let fetch: () async throws -> SessionAccess = { SessionAccess(identity: owner, token: "t") }
+        let features = WorkspaceFeatureSet(contract: contract, copy: try WorkspaceCopy(data: BundledAssets.data("mobile-workspace-content")),
+            records: WorkspaceRecordsAPI(transport: api, contract: contract, fetch: fetch),
+            privacy: PatientPrivacyAPI(transport: api, contract: contract.privacy, fetch: fetch),
+            assistant: AssistantAPI(transport: api, contract: contract.assistant, fetch: fetch),
+            messages: nil)
+        let model = WorkspaceModel(residency: "US", content: nil, policies: nil, auth: session, api: session, profileService: nil,
+                                   cancellationService: nil, cancellationPolicy: nil, signInLatch: session, workspace: features)
+        func signIn() async {
+            model.signIn(email: "test@example.invalid", password: "test-password"); await model.operation?.value
+            XCTAssertEqual(model.identity, owner); XCTAssertTrue(model.assistant.available)
+        }
+        await signIn()
+        let billing = try XCTUnwrap(contract.sections["billing"])
+        WorkspaceStubProtocol.respond { _ in .init(status: 200, body: Data(#"{"transactions": [{"billId": "b1"}]}"#.utf8), headers: [:]) }
+        model.records.load(billing); await model.records.task(billing.id)?.value
+        XCTAssertEqual(model.records.state(billing.id).page.records.count, 1)
+        model.hide()
+        XCTAssertNil(model.identity); XCTAssertTrue(model.records.states.isEmpty); XCTAssertFalse(model.assistant.available)
+        model.privacy.askErasure(); XCTAssertEqual(model.privacy.step, .idle)
+        await signIn()
+        WorkspaceStubProtocol.respond { _ in .init(status: 401, body: Data("{}".utf8), headers: [:]) }
+        model.records.load(billing); await model.records.task(billing.id)?.value
+        XCTAssertNil(model.identity); XCTAssertEqual(model.message, "sessionExpired"); XCTAssertTrue(model.records.states.isEmpty)
+        await signIn()
+        WorkspaceStubProtocol.respond { _ in .init(status: 200, body: Data(#"{"status":"ERASED_WITH_RETENTION"}"#.utf8), headers: [:]) }
+        model.privacy.askErasure(); model.privacy.confirmErasure(); await model.privacy.operation?.value
+        XCTAssertNil(model.identity); XCTAssertTrue(model.erasureNotice); XCTAssertEqual(model.privacy.step, .idle)
+        await model.operation?.value
     }
 
     func testPublicSiteLoadsEveryPage() throws {

@@ -32,7 +32,7 @@ struct RoleWorkspaceLinks: View {
                     Text(copy.section(section.id)).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.bordered)
-                .accessibilityIdentifier("workspace-section-" + section.id)
+                .accessibilityIdentifier(NativeUITestProtocol.workspaceSectionPrefix + section.id)
             }
         }
     }
@@ -95,10 +95,12 @@ struct RecordSectionView: View {
                     TextField(copy.ui(.search), text: $query)
                         .textFieldStyle(.roundedBorder).autocorrectionDisabled().textInputAutocapitalization(.never)
                         .submitLabel(.search).onSubmit(runSearch)
-                        .accessibilityIdentifier("workspace-search-" + section.id)
+                        .accessibilityIdentifier(NativeUITestProtocol.workspaceSearchPrefix + section.id)
                     Button(copy.ui(.search), action: runSearch).buttonStyle(.borderedProminent)
                         .disabled(!searchable || state.phase == .loading)
-                    if state.phase == .idle { Text(copy.ui(.searchHint)).font(.footnote) }
+                    if state.phase == .idle {
+                        Text(WorkspaceCopy.fill(copy.ui(.searchHint), ["min": section.search?.minLength ?? 1])).font(.footnote)
+                    }
                 }
                 switch state.phase {
                 case .loading:
@@ -141,6 +143,7 @@ struct RecordSectionView: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(16)
                 .background(content.color("surface"), in: RoundedRectangle(cornerRadius: 10))
             }
+            if state.moreFailed { Text(copy.ui(.moreFailed)).foregroundStyle(content.color("error")) }
             if state.page.cursor != nil {
                 Button(copy.ui(.loadMore)) { store.load(section, more: true) }
                     .buttonStyle(.bordered).disabled(state.loadingMore)
@@ -255,6 +258,7 @@ struct AssistantView: View {
         case .rejected: return .rejected
         case .stopped: return .stopped
         case .tooLong: return .tooLong
+        case .denied: return .denied
         case .idle, .sending: return nil
         }
     }
@@ -276,9 +280,12 @@ struct AssistantView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(12)
                     .background(content.color(turn.fromPerson ? "background" : "surface"), in: RoundedRectangle(cornerRadius: 10))
                 }
-                if let status { Text(copy.assistant(status)).foregroundStyle(content.color("error")) }
+                if let status {
+                    Text(WorkspaceCopy.fill(copy.assistant(status), ["max": model.maxMessageLength]))
+                        .foregroundStyle(content.color("error"))
+                }
                 if let remaining = model.remaining {
-                    Text(verbatim: copy.assistant(.remaining) + ": " + String(remaining)).font(.footnote)
+                    Text(verbatim: WorkspaceCopy.fill(copy.assistant(.remaining), ["count": remaining])).font(.footnote)
                 }
                 if model.step == .sending {
                     ProgressView(copy.assistant(.thinking))
@@ -286,7 +293,7 @@ struct AssistantView: View {
                 }
                 if model.started {
                     TextField(copy.assistant(.placeholder), text: $draft, axis: .vertical)
-                        .textFieldStyle(.roundedBorder).accessibilityIdentifier("assistant-input")
+                        .textFieldStyle(.roundedBorder).accessibilityIdentifier(NativeUITestProtocol.assistantInput)
                     Button(copy.assistant(.send)) { if model.send(draft) { draft = "" } }
                         .buttonStyle(.borderedProminent)
                         .disabled(model.step == .sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -318,7 +325,7 @@ struct CareMessagesView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text(copy.messages(.title)).font(.largeTitle).accessibilityAddTraits(.isHeader)
                 if let contact = model.selected {
-                    Button(copy.messages(.back)) { draft = ""; model.select(nil) }
+                    Button(copy.messages(.back)) { draft = ""; model.select(nil) }.disabled(model.step == .sending)
                     Text(verbatim: contact.name ?? copy.ui(.unknown)).font(.title2).accessibilityAddTraits(.isHeader)
                     Button(copy.messages(.refresh), action: model.refresh).buttonStyle(.bordered).disabled(model.busy)
                     if model.step == .loading { ProgressView(copy.ui(.loading)) }
@@ -332,7 +339,7 @@ struct CareMessagesView: View {
                         .background(content.color(message.fromMe ? "background" : "surface"), in: RoundedRectangle(cornerRadius: 10))
                     }
                     TextField(copy.messages(.placeholder), text: $draft, axis: .vertical)
-                        .textFieldStyle(.roundedBorder).accessibilityIdentifier("messages-input")
+                        .textFieldStyle(.roundedBorder).accessibilityIdentifier(NativeUITestProtocol.messagesInput)
                     Button(copy.messages(.send)) { if model.send(draft) { draft = "" } }
                         .buttonStyle(.borderedProminent)
                         .disabled(model.busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -349,7 +356,7 @@ struct CareMessagesView: View {
                 }
                 if model.step == .failed { Text(copy.ui(.failed)).foregroundStyle(content.color("error")) }
                 if model.step == .denied { Text(copy.ui(.denied)).foregroundStyle(content.color("error")) }
-                if let status { Text(copy.messages(status)) }
+                if let status { Text(WorkspaceCopy.fill(copy.messages(status), ["max": model.maxMessageLength])) }
             }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle(copy.messages(.title)).navigationBarTitleDisplayMode(.inline)

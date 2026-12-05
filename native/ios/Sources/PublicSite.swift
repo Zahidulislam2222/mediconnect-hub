@@ -79,7 +79,7 @@ struct PublicSiteLinks: View {
             Text(site.navigationLabel).font(.headline)
             ForEach(site.allPages) { id in
                 NavigationLink(site.label(id)) { PublicSitePage(site: site, id: id, content: content) }
-                    .accessibilityIdentifier("public-page-" + id.rawValue)
+                    .accessibilityIdentifier(NativeUITestProtocol.publicPagePrefix + id.rawValue)
             }
         }
     }

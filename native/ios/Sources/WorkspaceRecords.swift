@@ -78,29 +78,38 @@ enum WorkspaceValue {
 }
 
 enum WorkspaceRecordDecoder {
-    static func decode(_ data: Data, section: WorkspaceSection, identity: Identity, maxItems: Int) throws -> WorkspacePage {
+    /// `offset` numbers generated ids after rows already loaded, so later pages never reuse an earlier page's ids.
+    static func decode(_ data: Data, section: WorkspaceSection, identity: Identity, maxItems: Int, offset: Int = 0) throws -> WorkspacePage {
         let source = try JSONSerialization.jsonObject(with: data)
         var object = source as? [String: Any]
         for key in section.rootKeys ?? [] {
             if let inner = object?[key] as? [String: Any] { object = inner; break }
         }
-        if let owner = section.owner, let value = object?[owner] {
-            guard value as? String == identity.subject else { throw MobileFailure.response }
+        // A section-level owner is mandatory: a summary that does not name this account is not shown.
+        if let owner = section.owner {
+            guard object?[owner] as? String == identity.subject else { throw MobileFailure.response }
         }
+        if section.items == nil, object?["error"] != nil { throw MobileFailure.response }
         var page = WorkspacePage()
         if let items = section.items {
             let rows: [[String: Any]]
             if let array = source as? [[String: Any]] { rows = array }
             else if let found = items.listKeys.lazy.compactMap({ object?[$0] as? [[String: Any]] }).first { rows = found }
             else { throw MobileFailure.response }
-            var ids = Set<String>()
-            for (offset, row) in rows.prefix(maxItems).enumerated() {
-                // A declared owner field naming another account means the response is not this person's.
+            // Every row is checked before the display cap: a declared owner naming another account, or a
+            // repeated declared id, means the response is not a trustworthy list of this person's records.
+            var declaredIds = Set<String>()
+            for row in rows {
                 if let owner = items.owner, let value = row[owner] {
                     guard value as? String == identity.subject else { throw MobileFailure.response }
                 }
-                let declared = WorkspaceValue.first(row, items.id)
-                let id = declared ?? "\(section.id)-\(offset)"
+                if let declared = WorkspaceValue.first(row, items.id) {
+                    guard declaredIds.insert(declared).inserted else { throw MobileFailure.response }
+                }
+            }
+            var ids = Set<String>()
+            for (index, row) in rows.prefix(maxItems).enumerated() {
+                let id = WorkspaceValue.first(row, items.id) ?? "\(section.id)-\(offset + index)"
                 guard ids.insert(id).inserted else { throw MobileFailure.response }
                 let dateText = WorkspaceValue.first(row, items.date)
                 page.records.append(WorkspaceRecord(id: id, title: WorkspaceValue.first(row, items.title),
@@ -120,7 +129,7 @@ enum WorkspaceRecordDecoder {
 }
 
 @MainActor protocol WorkspaceRecordService {
-    func load(section: WorkspaceSection, identity: Identity, cursor: String?, search: String?) async throws -> WorkspacePage
+    func load(section: WorkspaceSection, identity: Identity, cursor: String?, search: String?, offset: Int) async throws -> WorkspacePage
 }
 
 @MainActor final class WorkspaceRecordsAPI: WorkspaceRecordService {
@@ -130,7 +139,7 @@ enum WorkspaceRecordDecoder {
     init(transport: NativeAPI, contract: WorkspaceContract, fetch: @escaping () async throws -> SessionAccess) {
         self.transport = transport; self.contract = contract; self.fetch = fetch
     }
-    func load(section: WorkspaceSection, identity: Identity, cursor: String?, search: String?) async throws -> WorkspacePage {
+    func load(section: WorkspaceSection, identity: Identity, cursor: String?, search: String?, offset: Int) async throws -> WorkspacePage {
         guard let request = section.request, identity.expiresAt > Date(),
               contract.allows(section.id, for: identity.role) else { throw MobileFailure.forbidden }
         var query: [String: String] = [:]
@@ -157,7 +166,7 @@ enum WorkspaceRecordDecoder {
                                                path: contract.resolve(request.path, subject: identity.subject),
                                                query: query, body: body, method: request.method == "POST" ? .post : .get)
         try Task.checkCancellation()
-        return try WorkspaceRecordDecoder.decode(data, section: section, identity: identity, maxItems: contract.maxItems)
+        return try WorkspaceRecordDecoder.decode(data, section: section, identity: identity, maxItems: contract.maxItems, offset: offset)
     }
 }
 
@@ -167,6 +176,7 @@ struct SectionState: Equatable {
     var phase: SectionPhase = .idle
     var page = WorkspacePage()
     var loadingMore = false
+    var moreFailed = false
     var search: String?
 }
 
@@ -201,11 +211,12 @@ struct SectionState: Equatable {
         let previousSummary = current.page.summary
         let currentGeneration = generation
         tasks[section.id]?.cancel()
-        if more { var next = current; next.loadingMore = true; states[section.id] = next }
+        if more { var next = current; next.loadingMore = true; next.moreFailed = false; states[section.id] = next }
         else { states[section.id] = SectionState(phase: .loading, search: term) }
         tasks[section.id] = Task { [weak self] in
             do {
-                let page = try await service.load(section: section, identity: identity, cursor: cursor, search: term)
+                let page = try await service.load(section: section, identity: identity, cursor: cursor, search: term,
+                                                  offset: previous.count)
                 try Task.checkCancellation()
                 guard let self, generation == currentGeneration else { return }
                 var seen = Set<String>()
@@ -218,7 +229,13 @@ struct SectionState: Equatable {
                 guard let self, generation == currentGeneration, !Task.isCancelled else { return }
                 let status = (error as? HTTPFailure)?.status
                 if status == 401 { unauthorized?(); return }
-                states[section.id] = SectionState(phase: status == 403 ? .denied : .failed, search: term)
+                if more, status != 403 {
+                    // Keep what is already on screen; only the extra page failed.
+                    var kept = current; kept.loadingMore = false; kept.moreFailed = true
+                    states[section.id] = kept
+                } else {
+                    states[section.id] = SectionState(phase: status == 403 ? .denied : .failed, search: term)
+                }
             }
         }
     }

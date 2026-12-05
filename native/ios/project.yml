@@ -35,6 +35,11 @@ packages:
   Amplify:
     url: https://github.com/aws-amplify/amplify-swift
     exactVersion: 2.60.2
+  # Transitive pin: aws-crt-swift 0.64.6 added CBOR cases that smithy-swift 0.238.0 cannot compile against
+  # (run 47501850940, Xcode 26.6). 0.64.1 is the version resolved by the last passing run 34724076048.
+  AwsCrt:
+    url: https://github.com/awslabs/aws-crt-swift
+    exactVersion: 0.64.1
 targets:
   MediConnectApp:
     type: application

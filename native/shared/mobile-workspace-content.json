@@ -8,13 +8,14 @@
     "retry": "Try again",
     "loadMore": "Load more",
     "search": "Search",
-    "searchHint": "Type at least two characters, then search.",
+    "searchHint": "Type at least {min} characters, then search.",
     "websiteOnly": "Use the MediConnect website for this.",
     "readOnly": "This screen shows your information. Changes are made on the MediConnect website.",
     "unknown": "Not provided",
     "yes": "Yes",
     "no": "No",
-    "close": "Close"
+    "close": "Close",
+    "moreFailed": "More items could not be loaded. Try again."
   },
   "sections": {
     "patient-dashboard": "Dashboard",
@@ -131,12 +132,13 @@
     "you": "You",
     "assistant": "Assistant",
     "thinking": "The assistant is replying…",
-    "tooLong": "Messages must be 500 characters or fewer.",
+    "tooLong": "Messages must be {max} characters or fewer.",
     "limit": "You have reached today's assistant limit. Try again tomorrow.",
     "rejected": "The assistant could not accept that message. Rephrase it and try again.",
     "failed": "The assistant is not available right now. Try again later.",
     "stopped": "Reply stopped.",
-    "remaining": "Messages left today"
+    "denied": "Your account cannot use the assistant.",
+    "remaining": "Messages left today: {count}"
   },
   "messages": {
     "title": "Messages",
@@ -149,7 +151,7 @@
     "sending": "Sending…",
     "sent": "Message sent.",
     "unconfirmed": "The message was not confirmed. Refresh before sending it again.",
-    "tooLong": "Messages must be 2,000 characters or fewer.",
+    "tooLong": "Messages must be {max} characters or fewer.",
     "refresh": "Refresh",
     "back": "All conversations"
   }

@@ -57,7 +57,7 @@ enum AssistantDecoder {
     }
 }
 
-enum AssistantStep: Equatable { case idle, sending, failed, limited, rejected, stopped, tooLong }
+enum AssistantStep: Equatable { case idle, sending, failed, limited, rejected, stopped, tooLong, denied }
 
 /// Conversation state lives only in memory and is cleared on sign-out, expiry and backgrounding.
 @MainActor final class AssistantChat: ObservableObject {
@@ -65,7 +65,7 @@ enum AssistantStep: Equatable { case idle, sending, failed, limited, rejected, s
     @Published private(set) var step: AssistantStep = .idle
     @Published private(set) var remaining: Int?
     private let service: AssistantService?
-    private let maxMessageLength: Int
+    let maxMessageLength: Int
     private let maxTranscript: Int
     private var identity: Identity?
     private var sessionId: String?
@@ -130,6 +130,7 @@ enum AssistantStep: Equatable { case idle, sending, failed, limited, rejected, s
                 case .some(401): step = .failed; unauthorized?()
                 case .some(429): step = .limited; remaining = 0
                 case .some(400): step = .rejected
+                case .some(403): step = .denied
                 default: step = .failed
                 }
             }

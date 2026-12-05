@@ -15,6 +15,8 @@ final class WorkspaceModel: ObservableObject {
     @Published private(set) var challengeChoices: [MFAType] = []
     @Published private(set) var authenticatorSetup: AuthenticatorSetup?
     @Published private(set) var visible = true
+    /// Shown on the sign-in screen after the server confirmed erasure and the app signed out.
+    @Published private(set) var erasureNotice = false
     let residency: String
     let content: MobileContent?
     let policies: MobilePolicies?
@@ -112,6 +114,13 @@ final class WorkspaceModel: ObservableObject {
         }
         let expire: @MainActor () -> Void = { [weak self] in self?.expireSession() }
         records.unauthorized = expire; assistant.unauthorized = expire; messages.unauthorized = expire
+        privacy.unauthorized = expire
+        privacy.erased = { [weak self] in self?.completeErasure() }
+    }
+
+    private func completeErasure() {
+        signOut()
+        erasureNotice = true
     }
 
     private func expireSession() {
@@ -168,6 +177,7 @@ final class WorkspaceModel: ObservableObject {
     }
     func signIn(email: String, password: String) {
         guard !busy, !email.isEmpty, !password.isEmpty, let auth else { return }
+        erasureNotice = false
         requiresExplicitSignIn = true
         run(message: "signInFailed") { [weak self] in
             await auth.signOut()

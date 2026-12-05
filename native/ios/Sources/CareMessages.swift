@@ -43,7 +43,9 @@ enum CareMessageDecoder {
         }
         var messages: [CareMessage] = []
         for (offset, row) in rows.suffix(maxItems).enumerated() {
-            guard let sender = row["senderId"] as? String, sender == identity.subject || sender == contact.id else { continue }
+            let pair: Set<String> = [identity.subject, contact.id]
+            guard let sender = row["senderId"] as? String, pair.contains(sender) else { continue }
+            if let recipient = row["recipientId"] as? String, recipient == sender || !pair.contains(recipient) { continue }
             let payload = ((row["resource"] as? [String: Any])?["payload"] as? [[String: Any]])?.first?["contentString"]
             guard let text = WorkspaceValue.text(row["text"]) ?? WorkspaceValue.text(payload) else { continue }
             let stamp = WorkspaceValue.text(row["timestamp"])
@@ -100,8 +102,10 @@ enum CareMessageDecoder {
         guard CareMessageDecoder.validRecipient(contact.id), !message.isEmpty,
               message.count <= contract.maxMessageLength else { throw MobileFailure.forbidden }
         let session = try await access(identity)
-        let body: [String: Any] = ["routeKey": contract.sendRouteKey,
-                                   "body": ["recipientId": contact.id, "text": message] as [String: Any]]
+        var body: [String: Any] = [:]
+        for (key, value) in contract.sendConstants { body[key] = value }
+        body[contract.recipientField] = contact.id
+        body[contract.textField] = message
         _ = try await transport.request(access: session, service: contract.service, path: contract.sendPath, body: body, method: .post)
         try Task.checkCancellation()
     }
@@ -115,7 +119,7 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
     @Published private(set) var history: [CareMessage] = []
     @Published private(set) var step: CareMessagesStep = .idle
     private let service: CareMessageService?
-    private let maxMessageLength: Int
+    let maxMessageLength: Int
     private var identity: Identity?
     private var generation = 0
     private(set) var operation: Task<Void, Never>?
@@ -141,7 +145,8 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
         }
     }
     func select(_ contact: CareContact?) {
-        guard !busy || contact == nil else { return }
+        // Leaving during a send would drop an uncertain outcome; the view disables Back while sending.
+        guard step != .sending, !busy || contact == nil else { return }
         generation += 1; operation?.cancel(); operation = nil
         selected = contact; history = []; step = .idle
         if contact != nil { refresh() }

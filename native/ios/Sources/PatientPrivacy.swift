@@ -96,7 +96,11 @@ enum ErasureDecoder {
         let response = try await transport.requestResponse(access: session, service: contract.service,
                                                            path: contract.exportPath, maxBytes: contract.maxExportBytes)
         try Task.checkCancellation()
-        return try PatientExportVerifier.verify(response, identity: identity, contract: contract)
+        // Hashing and parsing up to the export cap runs off the main actor.
+        let contract = contract
+        return try await Task.detached(priority: .userInitiated) {
+            try PatientExportVerifier.verify(response, identity: identity, contract: contract)
+        }.value
     }
     func requestErasure(identity: Identity) async throws -> ErasureResult {
         let session = try await access(identity)
@@ -125,6 +129,9 @@ enum PrivacyStep: Equatable {
     private var identity: Identity?
     private(set) var operation: Task<Void, Never>?
     private var generation = 0
+    var unauthorized: (@MainActor () -> Void)?
+    /// Called once the server confirms erasure; the owner signs the person out.
+    var erased: (@MainActor () -> Void)?
     init(service: PatientPrivacyService?) { self.service = service }
     var busy: Bool { step == .exporting || step == .erasing }
 
@@ -139,7 +146,7 @@ enum PrivacyStep: Equatable {
     }
     func discardExport() { exportData = nil; if step == .exported { step = .idle } }
     func export() {
-        guard let identity, let service, !busy else { return }
+        guard let identity, let service, !busy, step != .erasure(.erased) else { return }
         exportData = nil
         run(.exporting) { [weak self] in
             let data = try await service.export(identity: identity)
@@ -158,6 +165,7 @@ enum PrivacyStep: Equatable {
             let result = try await service.requestErasure(identity: identity)
             try Task.checkCancellation()
             self?.step = .erasure(result)
+            if result == .erased { self?.erased?() }
         } failure: { status in
             status == 401 || status == 403 ? .denied : .erasureFailed
         }
@@ -174,7 +182,9 @@ enum PrivacyStep: Equatable {
             catch {
                 guard let self, current == generation, !Task.isCancelled else { return }
                 exportData = nil
-                step = failure((error as? HTTPFailure)?.status)
+                let status = (error as? HTTPFailure)?.status
+                step = failure(status)
+                if status == 401 { unauthorized?() }
             }
         }
     }

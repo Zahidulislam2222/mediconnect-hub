@@ -78,6 +78,7 @@ struct WorkspaceView: View {
                                 RecoveryView(model: recovery, content: content).id(recovery.state.step)
                             } else {
                                 if let message = model.message { Text(content.text(message)).foregroundStyle(content.color("error")) }
+                                if model.erasureNotice, let copy = model.workspaceCopy { Text(copy.privacy(.erased)) }
                                 if let identity = model.identity { workspace(identity) }
                                 else { signInForm }
                                 if model.busy { ProgressView(content.text("loading")) }

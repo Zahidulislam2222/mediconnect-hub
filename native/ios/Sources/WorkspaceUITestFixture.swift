@@ -5,9 +5,9 @@ import SwiftUI
 // Synthetic services for simulator UI tests. Payloads are built from the shared contract and decoded by the
 // production decoders, so a contract field the decoder cannot read fails the UI test.
 @MainActor private final class SyntheticWorkspaceRecords: WorkspaceRecordService {
-    func load(section: WorkspaceSection, identity: Identity, cursor: String?, search: String?) async throws -> WorkspacePage {
+    func load(section: WorkspaceSection, identity: Identity, cursor: String?, search: String?, offset: Int) async throws -> WorkspacePage {
         let data = try JSONSerialization.data(withJSONObject: Self.payload(section, subject: identity.subject, search: search))
-        return try WorkspaceRecordDecoder.decode(data, section: section, identity: identity, maxItems: 50)
+        return try WorkspaceRecordDecoder.decode(data, section: section, identity: identity, maxItems: 50, offset: offset)
     }
     private static func nest(_ path: String, _ value: Any, into object: inout [String: Any]) {
         let parts = path.split(separator: ".").map(String.init)

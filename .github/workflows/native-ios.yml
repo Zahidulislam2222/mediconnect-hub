@@ -11,6 +11,7 @@ on:
       - "src/content/legal.json"
       - "src/content/journey.json"
       - "src/content/public-site.json"
+      - "src/App.tsx"
       - "public/media/journey/**"
       - ".github/workflows/native-ios.yml"
 
@@ -37,6 +38,7 @@ jobs:
       - name: Validate shared configuration and prepare bundle resources
         run: |
           python3 native/tools/check_native_contract.py
+          python3 native/ios/tools/check_workspace_contract.py
           python3 -m unittest discover -s native/tools/tests
           python3 native/tools/prepare_ios_resources.py
       - name: Build pinned XcodeGen from its official source

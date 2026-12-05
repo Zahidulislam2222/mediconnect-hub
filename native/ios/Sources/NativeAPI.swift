@@ -77,6 +77,8 @@ struct NativeResponse {
 }
 
 final class NativeAPI {
+    /// Upper bound for a contract-raised response cap (data export); ordinary requests use configuration.
+    static let maxRaisedResponseBytes = 64 * 1024 * 1024
     private let config: MobileConfiguration
     private let session: URLSession
     init(config: MobileConfiguration, protocolClasses: [AnyClass]? = nil) {
@@ -100,7 +102,7 @@ final class NativeAPI {
 
     func requestResponse(access: SessionAccess, service: String, path: String, query: [String: String] = [:], body: [String: Any]? = nil, method: NativeHTTPMethod? = nil, maxBytes: Int? = nil) async throws -> NativeResponse {
         // A caller may raise the response cap only for a contract-bounded download such as the data export.
-        let limit = max(config.maxResponseBytes, min(maxBytes ?? 0, 64 * 1024 * 1024))
+        let limit = max(config.maxResponseBytes, min(maxBytes ?? 0, Self.maxRaisedResponseBytes))
         let selectedMethod = method ?? (body == nil ? .get : .post)
         switch selectedMethod {
         case .get: guard body == nil else { throw MobileFailure.configuration }

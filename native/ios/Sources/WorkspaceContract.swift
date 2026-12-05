@@ -70,7 +70,9 @@ struct MessagesContract: Decodable {
     let historyPath: String
     let recipientQuery: String
     let sendPath: String
-    let sendRouteKey: String
+    let sendConstants: [String: String]
+    let recipientField: String
+    let textField: String
     let maxMessageLength: Int
     let counterparts: [String: CounterpartFields]
 }
@@ -144,7 +146,7 @@ struct WorkspaceContract {
 
     private func validatePrivacy(_ services: Set<String>) throws {
         guard services.contains(privacy.service), Self.safePath(privacy.exportPath), Self.safePath(privacy.erasurePath),
-              privacy.maxExportBytes > 0, privacy.maxExportBytes <= 64 * 1024 * 1024,
+              privacy.maxExportBytes > 0, privacy.maxExportBytes <= NativeAPI.maxRaisedResponseBytes,
               Self.safeName(privacy.ownerCollection), Self.safeName(privacy.subjectField),
               privacy.exportFileName.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) != nil else {
             throw MobileFailure.configuration
@@ -154,7 +156,10 @@ struct WorkspaceContract {
         guard services.contains(assistant.service), Self.safePath(assistant.path),
               (1...4000).contains(assistant.maxMessageLength), (2...200).contains(assistant.maxTranscript),
               services.contains(messages.service), Self.safePath(messages.historyPath), Self.safePath(messages.sendPath),
-              Self.safeName(messages.recipientQuery), Self.safeName(messages.sendRouteKey),
+              Self.safeName(messages.recipientQuery), Self.safeName(messages.recipientField), Self.safeName(messages.textField),
+              messages.recipientField != messages.textField,
+              messages.sendConstants.allSatisfy({ Self.safeName($0.key) && $0.key != messages.recipientField &&
+                  $0.key != messages.textField && $0.value.range(of: "^[A-Za-z0-9_.-]{1,64}$", options: .regularExpression) != nil }),
               (1...10000).contains(messages.maxMessageLength),
               Set(messages.counterparts.keys) == [Role.patient.rawValue, Role.doctor.rawValue],
               messages.counterparts.values.allSatisfy({ Self.safeName($0.id) && Self.safeName($0.name) }) else {
@@ -212,6 +217,7 @@ struct WorkspaceContract {
 /// Shared workspace copy. Every key the views use is declared below and checked at load time.
 enum WorkspaceUIText: String, CaseIterable {
     case sections, loading, empty, failed, denied, retry, loadMore, search, searchHint, websiteOnly, readOnly, unknown, yes, no, close
+    case moreFailed
 }
 enum PrivacyText: String, CaseIterable {
     case title, exportBody, export, exporting, exported, save, saved, saveFailed, discard, exportFailed, rateLimited, denied
@@ -220,7 +226,7 @@ enum PrivacyText: String, CaseIterable {
 }
 enum AssistantText: String, CaseIterable {
     case title, disclosure, human, start, placeholder, send, stop, restart, you, assistant, thinking, tooLong, limit
-    case rejected, failed, stopped, remaining
+    case rejected, failed, stopped, remaining, denied
 }
 enum MessageText: String, CaseIterable {
     case title, contacts, noContacts, history, noHistory, placeholder, send, sending, sent, unconfirmed, tooLong, refresh, back
@@ -256,6 +262,10 @@ struct WorkspaceCopy {
     func section(_ id: String) -> String { value("sections", id) }
     func reason(_ key: String) -> String { value("reasons", key) }
     func summary(_ key: String) -> String { value("summary", key) }
+    /// Fills `{name}` placeholders from configuration so copy never repeats a contract limit.
+    static func fill(_ text: String, _ values: [String: Int]) -> String {
+        values.reduce(text) { $0.replacingOccurrences(of: "{" + $1.key + "}", with: String($1.value)) }
+    }
     /// True when every section, reason and summary key in the contract has copy.
     func covers(_ contract: WorkspaceContract) -> Bool {
         contract.sections.values.allSatisfy { section in
