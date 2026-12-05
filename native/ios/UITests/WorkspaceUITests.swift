@@ -6,7 +6,7 @@ final class WorkspaceUITests: XCTestCase {
         try super.setUpWithError()
         continueAfterFailure = false
     }
-    private func copy() throws -> Groups {
+    private func loadCopy() throws -> Groups {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "mobile-workspace-content", withExtension: "json"))
         return try JSONDecoder().decode(Groups.self, from: Data(contentsOf: url))
     }
@@ -44,7 +44,7 @@ final class WorkspaceUITests: XCTestCase {
     }
 
     func testPatientListsWebsiteOnlyAndPrivacyRequests() throws {
-        let copy = try copy(); let app = launch("patient")
+        let copy = try loadCopy(); let app = launch("patient")
         open("billing", in: app)
         expectText("Synthetic billing", in: app)
         expectText(try text(copy, "summary", "outstandingBalance"), in: app); expectText("7", in: app)
@@ -78,7 +78,7 @@ final class WorkspaceUITests: XCTestCase {
     }
 
     func testAdminAndStaffWorkspacesReplaceUnavailableRole() throws {
-        let copy = try copy()
+        let copy = try loadCopy()
         var app = launch("admin")
         open("admin-overview", in: app)
         expectText(try text(copy, "summary", "patientsTotal"), in: app)
@@ -94,7 +94,7 @@ final class WorkspaceUITests: XCTestCase {
     }
 
     func testAssistantDisclosureSendAndRestart() throws {
-        let copy = try copy(); let app = launch("patient")
+        let copy = try loadCopy(); let app = launch("patient")
         open("assistant", in: app)
         expectText(try text(copy, "assistant", "disclosure"), in: app)
         tapButton(try text(copy, "assistant", "start"), in: app)
@@ -111,7 +111,7 @@ final class WorkspaceUITests: XCTestCase {
     }
 
     func testMessagesSelectContactAndSend() throws {
-        let copy = try copy(); let app = launch("doctor")
+        let copy = try loadCopy(); let app = launch("doctor")
         open("doctor-messages", in: app)
         tapButton("Synthetic Clinician", in: app)
         expectText("Synthetic hello", in: app)
