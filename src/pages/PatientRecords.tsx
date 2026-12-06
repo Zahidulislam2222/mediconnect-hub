@@ -327,6 +327,8 @@ export default function PatientRecords() {
                 patientId: selectedPatientId,
                 fileName: file.name,
                 fileType: file.type,
+                // T8-50: the size is signed into the upload link, so the store refuses a different or oversized body.
+                fileSize: file.size,
                 doctorId: doctorProfile.doctorId
             });
 

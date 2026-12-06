@@ -252,7 +252,9 @@ export default function HealthRecords() {
         action: "request_upload",
         patientId: user.id,
         fileName: file.name,
-        fileType: file.type
+        fileType: file.type,
+        // T8-50: the size is signed into the upload link, so the store refuses a different or oversized body.
+        fileSize: file.size
       });
 
       const { uploadUrl, s3Key } = initRes; // 🟢 Now s3Key is defined!

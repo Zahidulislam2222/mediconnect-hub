@@ -1,4 +1,5 @@
 import privacyNotices from '@/content/privacy-notices.json';
+import { idleSignOutMs } from '@/lib/session-policy';
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -145,10 +146,10 @@ const HipaaGuard = ({ children }: { children: React.ReactNode }) => {
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, []);
 
-  // 2. 15-Minute Auto Logout (Session Security)
+  // 2. Idle sign-out (Session Security): the limit is a validated setting (T7-24, src/config/session-policy.json).
   useEffect(() => {
-    let timeoutId: NodeJS.Timeout;
-    const INACTIVITY_LIMIT = 15 * 60 * 1000; // 15 minutes
+    let timeoutId: ReturnType<typeof setTimeout>;
+    const INACTIVITY_LIMIT = idleSignOutMs();
 
     const resetTimer = () => {
       clearTimeout(timeoutId);
