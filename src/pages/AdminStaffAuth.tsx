@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Amplify } from 'aws-amplify';
 import { signIn, getCurrentUser, fetchAuthSession, signOut, confirmSignIn } from 'aws-amplify/auth';
 import {
@@ -19,10 +19,20 @@ import { api } from "@/lib/api";
 import { setUser, getUser, markAuthenticated, clearAllSensitive } from "@/lib/secure-storage";
 import { publicEnv, isStaticShowcaseBuild } from "@/config/env";
 import { signInContent } from "@/lib/sign-in-recovery";
+import { hasMfaAuthentication, stopRememberingThisBrowser } from "@/lib/portal-mfa";
 
 type Region = "US" | "EU";
 type PortalType = "admin" | "staff";
 type AuthStep = "login" | "mfa-verify";
+
+function portalClientId(region: Region, portal: PortalType): string {
+  const isEU = region === 'EU';
+  if (portal === 'admin') {
+    return isEU ? publicEnv("VITE_COGNITO_CLIENT_ADMIN_EU") : publicEnv("VITE_COGNITO_CLIENT_ADMIN_US");
+  }
+  return isEU ? publicEnv("VITE_COGNITO_CLIENT_STAFF_EU") : publicEnv("VITE_COGNITO_CLIENT_STAFF_US");
+}
+
 
 export default function AdminStaffAuth() {
   const navigate = useNavigate();
@@ -45,24 +55,14 @@ export default function AdminStaffAuth() {
     localStorage.setItem('userRegion', selectedRegion);
     const isEU = selectedRegion === 'EU';
 
-    // Use admin or staff client ID based on selected portal type
-    const getClientId = () => {
-      if (portalType === 'admin') {
-        return isEU
-          ? publicEnv("VITE_COGNITO_CLIENT_ADMIN_EU")
-          : publicEnv("VITE_COGNITO_CLIENT_ADMIN_US");
-      }
-      return isEU
-        ? publicEnv("VITE_COGNITO_CLIENT_STAFF_EU")
-        : publicEnv("VITE_COGNITO_CLIENT_STAFF_US");
-    };
-
     Amplify.configure({
       Auth: {
         Cognito: {
           userPoolId: isEU ? publicEnv("VITE_COGNITO_USER_POOL_ID_EU") : publicEnv("VITE_COGNITO_USER_POOL_ID_US"),
-          userPoolClientId: getClientId(),
-          identityPoolId: isEU ? publicEnv("VITE_COGNITO_IDENTITY_POOL_ID_EU") : publicEnv("VITE_COGNITO_IDENTITY_POOL_ID_US"),
+          userPoolClientId: portalClientId(selectedRegion, portalType),
+          // No identity pool: it trusts only the patient and doctor app clients, so asking it for AWS credentials
+          // failed every admin/staff sign-in after a correct code ("Token is not from a supported provider",
+          // 2026-12-12). The portal needs only its user-pool tokens; it must not receive patient-role AWS credentials.
         }
       }
     });
@@ -75,6 +75,18 @@ export default function AdminStaffAuth() {
     checkSession();
   }, []);
 
+  // Best effort: if Cognito cannot be reached the browser stays remembered, and the next sign-in is caught by the
+  // amr check below, which retries this and asks for the code.
+  const stopRemembering = () => stopRememberingThisBrowser(selectedRegion).catch(() => false);
+  const location = useLocation();
+
+  // The admin/staff page guard sends a session without a code here (T8-89); say why.
+  useEffect(() => {
+    if ((location.state as { portalSessionEnded?: boolean } | null)?.portalSessionEnded) {
+      toast({ variant: "destructive", title: signInContent.portalCodeRequiredTitle, description: signInContent.portalSessionEndedDescription });
+    }
+  }, [location.state, toast]);
+
   async function checkSession() {
     try {
       const user = await getCurrentUser();
@@ -82,6 +94,13 @@ export default function AdminStaffAuth() {
         const session = await fetchAuthSession();
         const payload = session.tokens?.idToken?.payload;
         const groups = (payload?.['cognito:groups'] as string[]) || [];
+        // A session that skipped the code (remembered browser) never enters the portal.
+        if (!hasMfaAuthentication(payload)) {
+          await stopRemembering();
+          await signOut();
+          toast({ variant: "destructive", title: signInContent.portalCodeRequiredTitle, description: signInContent.portalSessionEndedDescription });
+          return;
+        }
 
         if (groups.includes('admin')) {
           navigate('/admin/dashboard', { replace: true });
@@ -91,6 +110,8 @@ export default function AdminStaffAuth() {
           navigate('/staff/dashboard', { replace: true });
           return;
         }
+        // A session of another kind is not left behind under the portal's app client.
+        await signOut();
       }
     } catch {
       // No session
@@ -99,23 +120,33 @@ export default function AdminStaffAuth() {
     }
   }
 
+  /**
+   * Starts a sign-in. 'code': Cognito asked for the authenticator code; 'handled': the sign-in finished or was refused
+   * and the user was told; 'setup': a step this page cannot finish (also told). Retries at most once.
+   */
+  async function startSignIn(retryWithCode: boolean): Promise<'code' | 'handled' | 'setup'> {
+    const { isSignedIn, nextStep } = await signIn({ username: email, password });
+    if (nextStep?.signInStep === 'CONFIRM_SIGN_IN_WITH_TOTP_CODE') {
+      setOtpValue("");
+      setAuthStep("mfa-verify");
+      return 'code';
+    }
+    if (isSignedIn) {
+      await verifyAndRedirect(retryWithCode);
+      return 'handled';
+    }
+    // Authenticator setup, new password and other steps cannot be finished on this page.
+    toast({ variant: "destructive", title: signInContent.portalSetupRequiredTitle, description: signInContent.portalSetupRequiredDescription });
+    return 'setup';
+  }
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     try {
-      const { isSignedIn, nextStep } = await signIn({ username: email, password });
-
-      if (nextStep?.signInStep === 'CONFIRM_SIGN_IN_WITH_TOTP_CODE') {
-        setAuthStep("mfa-verify");
-        setLoading(false);
-        return;
-      }
-
-      if (isSignedIn) {
-        await verifyAndRedirect();
-      }
+      await startSignIn(true);
     } catch (error: any) {
-      toast({ variant: "destructive", title: "Authentication Failed", description: error.message });
+      toast({ variant: "destructive", title: signInContent.portalSignInFailedTitle, description: error.message });
     } finally {
       setLoading(false);
     }
@@ -125,17 +156,23 @@ export default function AdminStaffAuth() {
     setLoading(true);
     try {
       await confirmSignIn({ challengeResponse: otpValue });
-      await verifyAndRedirect();
     } catch (error: any) {
-      toast({ variant: "destructive", title: "Invalid Code", description: error.message });
+      // Wrong or expired code: nothing is signed in; the user starts again from the sign-in form.
+      toast({ variant: "destructive", title: signInContent.portalInvalidCodeTitle, description: error.message });
       setAuthStep("login");
       setOtpValue("");
+      setLoading(false);
+      return;
+    }
+    try {
+      await verifyAndRedirect(false);
     } finally {
       setLoading(false);
     }
   };
 
-  async function verifyAndRedirect() {
+  /** retryWithCode: a password-only sign-in (remembered browser) is turned into a sign-in that asks for the code. */
+  async function verifyAndRedirect(retryWithCode: boolean) {
     try {
       const user = await getCurrentUser();
       const session = await fetchAuthSession();
@@ -147,17 +184,34 @@ export default function AdminStaffAuth() {
       const isAdmin = groups.includes('admin');
       const isStaff = groups.includes('staff');
 
+      if (!hasMfaAuthentication(payload)) {
+        // Un-remember before signing out: the call needs the session's access token.
+        const browserReset = await stopRemembering();
+        await signOut();
+        setAuthStep("login");
+        setOtpValue("");
+        if (retryWithCode) {
+          if (await startSignIn(false) === 'code') {
+            toast({ title: signInContent.portalCodeRequiredTitle, description: signInContent.portalCodeRequiredDescription });
+          }
+          return;
+        }
+        toast({ variant: "destructive", title: signInContent.portalCodeRequiredTitle,
+          description: browserReset ? signInContent.portalSessionEndedDescription : signInContent.portalBrowserResetFailedDescription });
+        return;
+      }
+
       if (!isAdmin && !isStaff) {
         await signOut();
-        toast({
-          variant: "destructive",
-          title: "Access Denied",
-          description: "This portal is restricted to admin and staff accounts. Please use the main login for patient/doctor access."
-        });
+        setAuthStep("login");
+        setOtpValue("");
+        toast({ variant: "destructive", title: signInContent.portalAccessDeniedTitle, description: signInContent.portalAccessDeniedDescription });
         return;
       }
 
       const role = isAdmin ? 'admin' : 'staff';
+      // The next sign-in on this browser must ask for the code again.
+      await stopRemembering();
 
       setUser({
         name: userName,
@@ -168,10 +222,15 @@ export default function AdminStaffAuth() {
       });
       markAuthenticated();
 
-      toast({ title: `Welcome, ${userName}`, description: `Signed in as ${role.charAt(0).toUpperCase() + role.slice(1)}` });
+      toast({ title: signInContent.portalWelcomeTitle.replace('{name}', userName),
+        description: signInContent.portalWelcomeDescription.replace('{role}', role === 'admin' ? signInContent.portalAdminRole : signInContent.portalStaffRole) });
       navigate(isAdmin ? '/admin/dashboard' : '/staff/dashboard', { replace: true });
     } catch (error: any) {
-      toast({ variant: "destructive", title: "Verification Error", description: error.message });
+      // Never leave a half-finished sign-in behind: the user starts again from the sign-in form.
+      await signOut().catch(() => undefined);
+      setAuthStep("login");
+      setOtpValue("");
+      toast({ variant: "destructive", title: signInContent.portalSignInFailedTitle, description: error.message });
     }
   }
 
@@ -269,7 +328,7 @@ export default function AdminStaffAuth() {
                   {(["US", "EU"] as Region[]).map((r) => (
                     <button
                       key={r}
-                      onClick={() => setSelectedRegion(r)}
+                      onClick={() => setSelectedRegion(r)} disabled={loading}
                       className={`px-4 py-1.5 rounded-md text-xs font-medium transition-all ${
                         selectedRegion === r
                           ? 'bg-rose-600 text-white shadow-sm'
@@ -305,6 +364,7 @@ export default function AdminStaffAuth() {
                   <div className="flex gap-2 bg-white/5 rounded-xl p-1 mb-6">
                     <button
                       onClick={() => setPortalType("admin")}
+                      disabled={loading}
                       className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition-all ${
                         portalType === "admin"
                           ? 'bg-white/10 text-white shadow-sm'
@@ -315,6 +375,7 @@ export default function AdminStaffAuth() {
                     </button>
                     <button
                       onClick={() => setPortalType("staff")}
+                      disabled={loading}
                       className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition-all ${
                         portalType === "staff"
                           ? 'bg-white/10 text-white shadow-sm'

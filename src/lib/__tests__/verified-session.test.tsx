@@ -15,7 +15,8 @@ function view() {
   </Routes></MemoryRouter>);
 }
 function session(groups: string[], expires = Math.floor(Date.now() / 1000) + 60) {
-  return { tokens: { idToken: { payload: { sub: 'test-user', exp: expires, 'cognito:groups': groups } } } };
+  // Admin and staff sessions must carry the second-factor mark (T8-89); the guard test lives in admin-portal-mfa.test.tsx.
+  return { tokens: { idToken: { payload: { sub: 'test-user', exp: expires, 'cognito:groups': groups, amr: ['mfa', 'otp', 'pwd'] } } } };
 }
 describe('Identity-provider session boundary', () => {
   beforeEach(() => { cleanup(); clearAllSensitive(); localStorage.clear(); vi.clearAllMocks(); });

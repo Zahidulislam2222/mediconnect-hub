@@ -10,7 +10,6 @@ interface ConfirmSignupProps {
   setOtpValue: (val: string) => void;
   handleVerification: () => void;
   loading: boolean;
-  handleSkip: () => void;
 }
 
 export const ConfirmSignup: React.FC<ConfirmSignupProps> = ({
@@ -18,8 +17,7 @@ export const ConfirmSignup: React.FC<ConfirmSignupProps> = ({
   otpValue,
   setOtpValue,
   handleVerification,
-  loading,
-  handleSkip
+  loading
 }) => {
   return (
     <Card className="shadow-elevated border-border/50 animate-in fade-in slide-in-from-right-4 duration-500">
@@ -55,14 +53,6 @@ export const ConfirmSignup: React.FC<ConfirmSignupProps> = ({
             {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "Verify Account"}
           </Button>
 
-          {/* 🟢 DEMO SKIP BUTTON */}
-          <Button 
-            variant="ghost" 
-            className="w-full text-muted-foreground text-xs" 
-            onClick={handleSkip}
-          >
-            Skip Verification (Demo Mode)
-          </Button>
         </div>
       </CardContent>
     </Card>

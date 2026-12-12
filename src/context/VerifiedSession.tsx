@@ -1,15 +1,18 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
-import { fetchAuthSession } from 'aws-amplify/auth';
+import { fetchAuthSession, signOut } from 'aws-amplify/auth';
 import { Hub } from 'aws-amplify/utils';
 import { z } from 'zod';
 import policySource from '@/content/session-policy.json';
 import { clearAllSensitive, getUser, markAuthenticated, setUser, SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
+import { hasMfaAuthentication } from '@/lib/portal-mfa';
 
 const roleSchema = z.enum(['patient', 'doctor', 'admin', 'staff']);
 const policy = z.object({
   loading: z.string(), unknownName: z.string(), loginPath: z.string(), defaultRole: roleSchema,
   groups: z.record(roleSchema), home: z.record(roleSchema, z.string()),
+  // Roles whose session must have been confirmed with a second factor (T8-89).
+  mfaRoles: z.array(roleSchema), mfaLoginPath: z.string().startsWith('/'),
 }).parse(policySource);
 type Role = z.infer<typeof roleSchema>;
 type Identity = { id: string; role: Role; expires: number };
@@ -20,6 +23,8 @@ export const useVerifiedSession = () => useContext(SessionContext);
 export function VerifiedSession({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [loading, setLoading] = useState(true);
+  // A session refused for lacking a second factor goes to the portal sign-in, not the patient sign-in (T8-89).
+  const [mfaRefused, setMfaRefused] = useState(false);
   useEffect(() => {
     let mounted = true;
     let generation = 0;
@@ -49,15 +54,24 @@ export function VerifiedSession({ children }: { children: ReactNode }) {
         }));
         if (roles.size > 1 || (Array.isArray(groups) && groups.length > 0 && roles.size === 0)) throw new Error('AMBIGUOUS_ROLE');
         const role = roles.values().next().value ?? policy.defaultRole;
+        if (policy.mfaRoles.includes(role) && !hasMfaAuthentication(payload)) throw new Error('MFA_REQUIRED');
         const previous = getUser();
         setUser({ ...(previous?.id === id ? previous : {}), id, role,
           name: typeof payload?.name === 'string' ? payload.name : policy.unknownName });
         markAuthenticated();
+        setMfaRefused(false);
         setIdentity({ id, role, expires });
         clearTimeout(expiry);
         expiry = setTimeout(() => { invalidate(); clearAllSensitive(); }, Math.min(expires * 1000 - Date.now(), 2147483647));
-      } catch {
-        if (mounted && generation === current) { invalidate(); clearAllSensitive(); }
+      } catch (error) {
+        if (mounted && generation === current) {
+          if (error instanceof Error && error.message === 'MFA_REQUIRED') {
+            setMfaRefused(true);
+            // End the identity-provider session too, so no other page sends it back here.
+            void signOut().catch(() => undefined);
+          }
+          invalidate(); clearAllSensitive();
+        }
       } finally {
         if (mounted && generation === current) setLoading(false);
       }
@@ -74,7 +88,11 @@ export function VerifiedSession({ children }: { children: ReactNode }) {
     };
   }, []);
   if (loading) return <p role="status" className="p-8 text-muted-foreground">{policy.loading}</p>;
-  if (!identity) return <Navigate to={policy.loginPath} replace />;
+  if (!identity) {
+    return mfaRefused
+      ? <Navigate to={policy.mfaLoginPath} replace state={{ portalSessionEnded: true }} />
+      : <Navigate to={policy.loginPath} replace />;
+  }
   return <SessionContext.Provider value={identity}>{children}</SessionContext.Provider>;
 }
 

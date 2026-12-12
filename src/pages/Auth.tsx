@@ -686,11 +686,11 @@ export default function Auth() {
           )}
 
           {authStep === "confirm-signup" && (
-            <ConfirmSignup email={email} otpValue={otpValue} setOtpValue={setOtpValue} handleVerification={handleVerification} loading={loading} handleSkip={handleSkip} />
+            <ConfirmSignup email={email} otpValue={otpValue} setOtpValue={setOtpValue} handleVerification={handleVerification} loading={loading} />
           )}
 
           {(authStep === "mfa-setup" || authStep === "mfa-verify") && (
-            <MfaManager authStep={authStep} mfaSetupKey={mfaSetupKey} email={email} otpValue={otpValue} setOtpValue={setOtpValue} loading={loading} handleMfaSetupConfirm={handleMfaSetupConfirm} handleMfaVerifyCode={handleMfaVerifyCode} handleSkip={handleSkip} />
+            <MfaManager authStep={authStep} mfaSetupKey={mfaSetupKey} email={email} otpValue={otpValue} setOtpValue={setOtpValue} loading={loading} handleMfaSetupConfirm={handleMfaSetupConfirm} handleMfaVerifyCode={handleMfaVerifyCode} />
           )}
 
           {(authStep === "forgot-password" || authStep === "reset-password") && (

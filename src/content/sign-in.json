@@ -10,5 +10,19 @@
   "termsAcceptedDescription": "Sign in once more to finish setting up your account.",
   "showcaseUnavailableTitle": "Sign-in is not available on this public demo",
   "showcaseUnavailableDescription": "This site shows MediConnect with fictional information. Patient and clinician accounts work only in the connected test environment, so no one can sign in or create an account here.",
-  "showcaseUnavailableAction": "Back to the home page"
+  "showcaseUnavailableAction": "Back to the home page",
+  "portalCodeRequiredTitle": "Authenticator code required",
+  "portalCodeRequiredDescription": "This portal asks for your authenticator code at every sign-in. Enter the code from your authenticator app.",
+  "portalSessionEndedDescription": "Your earlier session was not confirmed with an authenticator code, so you were signed out. Please sign in again.",
+  "portalSetupRequiredTitle": "Account setup not finished",
+  "portalSetupRequiredDescription": "This account has to finish its authenticator or password setup before it can use the portal. Ask an administrator to complete it.",
+  "portalAccessDeniedTitle": "Access denied",
+  "portalAccessDeniedDescription": "This portal is only for admin and staff accounts. Patients and doctors sign in on the main sign-in page.",
+  "portalInvalidCodeTitle": "Invalid code",
+  "portalSignInFailedTitle": "Sign-in failed",
+  "portalBrowserResetFailedDescription": "This browser could not be reset to ask for your authenticator code, so you were signed out. Please try again in a minute, or use another browser.",
+  "portalWelcomeTitle": "Welcome, {name}",
+  "portalWelcomeDescription": "Signed in as {role}",
+  "portalAdminRole": "Admin",
+  "portalStaffRole": "Staff"
 }

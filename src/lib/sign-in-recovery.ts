@@ -10,6 +10,13 @@ export const signInContent = z.object({
   termsAcceptedTitle: z.string().min(1), termsAcceptedDescription: z.string().min(1),
   showcaseUnavailableTitle: z.string().min(1), showcaseUnavailableDescription: z.string().min(1),
   showcaseUnavailableAction: z.string().min(1),
+  portalCodeRequiredTitle: z.string().min(1), portalCodeRequiredDescription: z.string().min(1),
+  portalSessionEndedDescription: z.string().min(1), portalSetupRequiredTitle: z.string().min(1),
+  portalSetupRequiredDescription: z.string().min(1), portalAccessDeniedTitle: z.string().min(1),
+  portalAccessDeniedDescription: z.string().min(1), portalInvalidCodeTitle: z.string().min(1),
+  portalSignInFailedTitle: z.string().min(1),
+  portalBrowserResetFailedDescription: z.string().min(1), portalWelcomeTitle: z.string().includes('{name}'),
+  portalWelcomeDescription: z.string().includes('{role}'), portalAdminRole: z.string().min(1), portalStaffRole: z.string().min(1),
 }).parse(content);
 
 /**
