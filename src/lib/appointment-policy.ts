@@ -10,13 +10,17 @@ import { getAptTime } from '@/components/patient-queue/utils';
  */
 export const appointmentPolicy = z.object({
   noShowAfterMinutes: z.number().int().positive().max(240),
+  checkInOpensBeforeStartMinutes: z.number().int().positive().max(1440),
+  checkInClosesAfterStartMinutes: z.number().int().positive().max(1440),
   patientCancellationNoticeHours: z.number().int().positive().max(720),
   freeVisitSpecialties: z.array(z.string().regex(/^[a-z_]+$/)).min(1),
+  specialtyAliases: z.record(z.string().regex(/^[a-z_]+$/)),
 }).strict().parse(policySource);
 
 const text = z.string().trim().min(1);
 const policyText = z.object({
   title: text, patientCancellation: text, missed: text, missedPayment: text, doctorFault: text,
+  joinEarly: text.includes('{opens}'), joinClosed: text.includes('{closes}'), joinNotConfirmed: text,
 }).strict().parse(textSource);
 
 /** The patient-facing policy lines, filled from the configured values. */
@@ -34,10 +38,11 @@ export function queueText(key: string, values: Record<string, string | number> =
   return Object.entries(values).reduce((result, [name, value]) => result.split(`{${name}}`).join(String(value)), template);
 }
 
-/** Whether a membership's free GP visit can apply to this specialty (the booking service decides the charge). */
+/** Whether a membership's free GP visit can apply to this specialty; same rule as the booking service, which decides the charge. */
 export function isFreeVisitSpecialty(specialty: unknown): boolean {
   if (typeof specialty !== 'string') return false;
-  return appointmentPolicy.freeVisitSpecialties.includes(specialty.trim().toLowerCase().replace(/[\s-]+/g, '_'));
+  const id = specialty.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  return appointmentPolicy.freeVisitSpecialties.includes(appointmentPolicy.specialtyAliases[id] ?? id);
 }
 
 // The booking service judges the no-show window by `timeSlot`, so that value wins here too.
@@ -57,3 +62,24 @@ export function isMissedAppointment(appointment: { status?: unknown; patientArri
   return start !== null && now >= start + appointmentPolicy.noShowAfterMinutes * 60_000;
 }
 export const canMarkNoShow = isMissedAppointment;
+
+export interface JoinableAppointment { status?: unknown; patientArrived?: unknown; timeSlot?: unknown; [field: string]: unknown }
+export type JoinState = 'open' | 'early' | 'closed' | 'notConfirmed';
+/**
+ * Whether a patient can join now. Joining checks the patient in, and the booking service refuses that outside this window;
+ * a patient already checked in, or a visit in progress, can always be joined.
+ */
+export function joinState(appointment: JoinableAppointment, now = Date.now()): JoinState {
+  if (appointment.status === 'IN_PROGRESS') return 'open';
+  if (appointment.status !== 'CONFIRMED') return 'notConfirmed';
+  if (appointment.patientArrived === true) return 'open';
+  const start = startMs(appointment);
+  if (start === null) return 'notConfirmed';
+  if (now < start - appointmentPolicy.checkInOpensBeforeStartMinutes * 60_000) return 'early';
+  return now < start + appointmentPolicy.checkInClosesAfterStartMinutes * 60_000 ? 'open' : 'closed';
+}
+export const joinText: Record<Exclude<JoinState, 'open'>, string> = {
+  early: policyText.joinEarly.replace('{opens}', String(appointmentPolicy.checkInOpensBeforeStartMinutes)),
+  closed: policyText.joinClosed.replace('{closes}', String(appointmentPolicy.checkInClosesAfterStartMinutes)),
+  notConfirmed: policyText.joinNotConfirmed,
+};

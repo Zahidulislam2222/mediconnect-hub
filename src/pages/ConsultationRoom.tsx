@@ -18,12 +18,12 @@ import {
   PhoneOff,
   Sparkles,
   ChevronRight,
-  Settings,
   Users,
   ShieldCheck,
   Loader2
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { controlLabels } from "@/lib/control-labels";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -31,7 +31,8 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
-import { api } from "@/lib/api";
+import copy from "@/content/consultation.json";
+import { api, rejectionReason } from "@/lib/api";
 import { getUser, clearAllSensitive } from "@/lib/secure-storage";
 import { publicEnv } from "@/config/env";
 
@@ -332,7 +333,7 @@ export default function ConsultationRoom() {
       const msg = error?.message || String(error);
       
       // 🟢 ADDED AUTH RULE
-      if (msg.includes('401') || msg.includes('403') || msg.includes('The user is not authenticated')) {
+      if (msg.includes('401') || msg.includes('The user is not authenticated')) {
         // ─── SECURE STORAGE FIX ───
         // ORIGINAL: localStorage.clear();
         clearAllSensitive();
@@ -340,7 +341,7 @@ export default function ConsultationRoom() {
         return;
       }
 
-      toast({ variant: "destructive", title: "Connection Failed", description: "Could not establish secure link." });
+      toast({ variant: "destructive", title: "Connection Failed", description: rejectionReason(error) ?? "Could not establish secure link." });
     } finally {
       setIsJoining(false);
     }
@@ -359,33 +360,32 @@ export default function ConsultationRoom() {
           <div className="space-y-4">
             <div className="relative aspect-video bg-slate-900 rounded-2xl overflow-hidden border border-slate-800 shadow-2xl flex items-center justify-center">
               <Video className="h-16 w-16 text-slate-700 animate-pulse" />
-              <p className="absolute bottom-4 text-xs text-slate-500">Camera preview starts securely after joining</p>
+              <p className="absolute bottom-4 text-xs text-slate-300">{copy.previewNote}</p>
             </div>
           </div>
 
           <div className="space-y-6 text-center md:text-left">
             <div>
-              <h1 className="text-3xl font-bold mb-2">Consultation Ready</h1>
-              <p className="text-slate-400">ID: {appointmentId}</p>
+              <h1 className="text-3xl font-bold mb-2">{appointmentId ? copy.title : copy.noAppointmentTitle}</h1>
+              {!appointmentId && <p className="text-slate-300">{copy.noAppointmentDescription}</p>}
             </div>
 
             <div className="flex flex-col gap-3">
-              <Button
+              {appointmentId ? <Button
                 size="lg"
-                className="w-full h-14 text-lg bg-emerald-600 hover:bg-emerald-700 shadow-lg shadow-emerald-900/20"
+                className="w-full h-14 text-lg bg-emerald-700 text-white hover:bg-emerald-800 shadow-lg shadow-emerald-900/20"
                 onClick={handleJoin}
-                disabled={isJoining || !appointmentId}
+                disabled={isJoining}
               >
-                {isJoining ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <ShieldCheck className="mr-2 h-5 w-5" />}
+                {isJoining ? <Loader2 aria-hidden="true" className="mr-2 h-5 w-5 animate-spin" /> : <ShieldCheck aria-hidden="true" className="mr-2 h-5 w-5" />}
                 {isJoining ? "Establishing Secure Link..." : "Join Consultation"}
-              </Button>
+              </Button> : <Button size="lg" className="w-full h-14 text-lg bg-emerald-700 text-white hover:bg-emerald-800"
+                onClick={() => navigate(getUser()?.role === 'doctor' ? '/patient-queue' : '/appointments')}>{copy.chooseAppointment}</Button>}
               <Button variant="outline" className="w-full bg-slate-800 text-white border-slate-700 hover:bg-slate-700" onClick={() => navigate(-1)}>
-                Cancel
+                {copy.cancel}
               </Button>
             </div>
-            <p className="text-[10px] text-slate-600 text-center md:text-left">
-              By joining, you consent to the secure transmission of audio/video data in compliance with HIPAA regulations.
-            </p>
+            {appointmentId && <p className="text-xs text-slate-300 text-center md:text-left">{copy.consent}</p>}
           </div>
         </div>
       </div>
@@ -400,8 +400,7 @@ export default function ConsultationRoom() {
       {/* Header */}
       <header className="h-16 flex items-center justify-between px-6 border-b border-white/10 bg-slate-900/50 backdrop-blur-sm fixed top-0 left-0 right-0 z-50">
         <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={() => navigate(-1)}>
-            {/* Note: In a real app, confirm before leaving */}
+          <Button variant="ghost" size="icon" aria-label={controlLabels.back} onClick={() => navigate(-1)}>
             <ChevronRight className="h-5 w-5 rotate-180" />
           </Button>
           <div>
@@ -416,7 +415,6 @@ export default function ConsultationRoom() {
           <Badge variant="outline" className="border-white/10 bg-white/5 hidden md:flex">
             <Users className="w-3 h-3 mr-1" /> {Object.keys(roster).length} Active
           </Badge>
-          <Button variant="ghost" size="icon"><Settings className="w-5 h-5" /></Button>
         </div>
       </header>
 
@@ -481,6 +479,7 @@ export default function ConsultationRoom() {
               variant="secondary"
               size="icon"
               className={cn("h-14 w-14 rounded-full shadow-lg transition-all", isMuted ? "bg-red-500 text-white hover:bg-red-600" : "bg-slate-800 text-white hover:bg-slate-700")}
+              aria-label={isMuted ? controlLabels.unmute : controlLabels.mute}
               onClick={toggleMute}
             >
               {isMuted ? <MicOff className="h-6 w-6" /> : <Mic className="h-6 w-6" />}
@@ -489,6 +488,7 @@ export default function ConsultationRoom() {
               variant="secondary"
               size="icon"
               className={cn("h-14 w-14 rounded-full shadow-lg transition-all", isVideoOff ? "bg-red-500 text-white hover:bg-red-600" : "bg-slate-800 text-white hover:bg-slate-700")}
+              aria-label={isVideoOff ? controlLabels.cameraOn : controlLabels.cameraOff}
               onClick={toggleVideo}
             >
               {isVideoOff ? <VideoOff className="h-6 w-6" /> : <Video className="h-6 w-6" />}
@@ -496,7 +496,8 @@ export default function ConsultationRoom() {
             <Button
               variant="destructive"
               size="icon"
-              className="h-14 w-14 rounded-full shadow-lg bg-red-600 hover:bg-red-700"
+              className="h-14 w-14 rounded-full shadow-lg bg-red-600 hover:bg-red-800"
+              aria-label={controlLabels.leaveCall}
               onClick={handleExit}
             >
               <PhoneOff className="h-6 w-6" />
@@ -583,7 +584,7 @@ export default function ConsultationRoom() {
                 <div className="space-y-4">
                   {messages.map((m, i) => (
                     <div key={i} className={cn("flex flex-col", m.senderId === 'me' ? "items-end" : "items-start")}>
-                      <div className={cn("max-w-[80%] p-3 rounded-2xl text-sm", m.senderId === 'me' ? "bg-emerald-600 text-white" : "bg-slate-800 text-slate-200")}>
+                      <div className={cn("max-w-[80%] p-3 rounded-2xl text-sm", m.senderId === 'me' ? "bg-emerald-700 text-white" : "bg-slate-800 text-slate-200")}>
                         {m.text}
                       </div>
                       <span className="text-[10px] text-slate-500 mt-1">
@@ -602,7 +603,7 @@ export default function ConsultationRoom() {
                     onChange={(e) => setChatInput(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && sendChatMessage()}
                   />
-                  <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700" onClick={sendChatMessage}>Send</Button>
+                  <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800" onClick={sendChatMessage}>Send</Button>
                 </div>
               </div>
             </TabsContent>

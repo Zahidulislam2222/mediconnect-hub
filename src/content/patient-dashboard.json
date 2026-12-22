@@ -1,0 +1,10 @@
+{
+  "joinLabel": "Join Call",
+  "noAppointments": "Your schedule is currently clear.",
+  "noAppointmentsDetail": "No upcoming appointments found.",
+  "appointmentsFailed": "Your appointments could not be loaded. Open the full schedule to try again.",
+  "balanceFailed": "Your balance could not be loaded.",
+  "balanceLabel": "Outstanding Balance",
+  "recordsLabel": "Records",
+  "recordsDescription": "Health records"
+}

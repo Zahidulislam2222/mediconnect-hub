@@ -1,0 +1,9 @@
+{
+  "title": "Consultation Ready",
+  "noAppointmentTitle": "No appointment selected",
+  "noAppointmentDescription": "A video visit starts from its appointment. Choose the appointment first, then join from there.",
+  "chooseAppointment": "Choose an appointment",
+  "cancel": "Cancel",
+  "previewNote": "Camera preview starts after joining",
+  "consent": "By joining, you agree to share your audio and video with the other participant."
+}

@@ -5,8 +5,9 @@ import { Plus } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
-import { api } from "@/lib/api";
+import { api, rejectionReason } from "@/lib/api";
 import { appointmentRouting } from "@/config/env";
 import { appointmentActionContent as actionContent } from "@/lib/appointment-content";
 import { getUser, clearAllSensitive } from "@/lib/secure-storage";
@@ -20,6 +21,7 @@ import { AppointmentPolicyNotice } from "@/components/appointments/AppointmentPo
 export default function Appointments() {
     const navigate = useNavigate();
     const { toast } = useToast();
+    const endSession = useSignOut();
     const lifecycle = useRef({ active: true, generation: 0 });
     const pendingActions = useRef(new Map<string, AbortController>());
     const submittedCancellations = useRef(new Set<string>());
@@ -165,9 +167,9 @@ export default function Appointments() {
             if (!lifecycle.current.active || generation !== lifecycle.current.generation) return;
             const query = new URLSearchParams({ appointmentId: apt.appointmentId });
             navigate(`${appointmentRouting.consultation}?${query}`);
-        } catch {
+        } catch (error) {
             if (lifecycle.current.active && generation === lifecycle.current.generation)
-                toast({ variant: "destructive", title: actionContent.errorTitle, description: actionContent.checkInFailed });
+                toast({ variant: "destructive", title: actionContent.errorTitle, description: rejectionReason(error) ?? actionContent.checkInFailed });
         } finally {
             if (generation === lifecycle.current.generation) pendingActions.current.delete(key);
         }
@@ -187,7 +189,7 @@ export default function Appointments() {
             userRole="patient"
             userName={user?.name || "User"}
             userAvatar={user?.avatar || ""}
-            onLogout={() => navigate("/")}
+            onLogout={endSession}
         >
             <div className="space-y-6 animate-fade-in">
                 <div className="flex justify-between items-center">

@@ -26,7 +26,7 @@ export function PastAppointments({ appointments, doctors, onReceipt, lastEvaluat
                             <div className="flex items-center gap-3 sm:gap-4 min-w-0">
                                 <div className="bg-muted p-2 rounded-xl text-center min-w-[46px] sm:min-w-[50px] flex-shrink-0">
                                     <div className="font-bold text-muted-foreground font-display">{dateObj.getDate()}</div>
-                                    <div className="text-[10px] font-bold uppercase text-muted-foreground/70">{dateObj.toLocaleString('default', { month: 'short' })}</div>
+                                    <div className="text-[10px] font-bold uppercase text-muted-foreground">{dateObj.toLocaleString('default', { month: 'short' })}</div>
                                 </div>
                                 <div className="min-w-0">
                                     <div className="font-semibold text-base sm:text-lg truncate">{docName}</div>

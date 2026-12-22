@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Appointments from '@/pages/Appointments';
+import { HttpResponseError } from '@/lib/api';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), navigate: vi.fn(), toast: vi.fn(), confirm: vi.fn() }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }));
 vi.mock('aws-amplify/auth', () => ({ fetchUserAttributes: async () => ({ sub: 'test-patient', name: 'Test person' }) }));
-vi.mock('@/lib/api', () => ({ api: { get: mocks.get, put: mocks.put, post: mocks.post } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, put: mocks.put, post: mocks.post } }));
 vi.mock('@/lib/secure-storage', () => ({ getUser: () => null, clearAllSensitive: vi.fn() }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
@@ -53,6 +54,12 @@ describe('patient appointment action boundaries', () => {
   it('does not navigate after failed check-in', async () => {
     mocks.put.mockRejectedValue(new Error('TEST_REQUEST_FAILURE')); await open(); fireEvent.click(screen.getByText('Test check in'));
     await waitFor(() => expect(mocks.toast).toHaveBeenCalled()); expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+  it('shows the service reason when check-in is refused', async () => {
+    mocks.put.mockRejectedValue(new HttpResponseError('refused', 409, 'Check-in opens 60 minutes before the appointment start.', 'CHECK_IN_TOO_EARLY'));
+    await open(); fireEvent.click(screen.getByText('Test check in'));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ description: 'Check-in opens 60 minutes before the appointment start.' })));
+    expect(mocks.navigate).not.toHaveBeenCalled();
   });
   it('blocks duplicate in-flight check-in and ignores completion after unmount', async () => {
     let resolve!: (value: unknown) => void; mocks.put.mockImplementation(() => new Promise(done => { resolve = done; }));
