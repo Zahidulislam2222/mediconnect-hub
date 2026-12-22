@@ -1,0 +1,12 @@
+{
+  "patient": {
+    "title": "Discuss this topic with a doctor?",
+    "description": "Book a video visit with a doctor on MediConnect.",
+    "action": "Book a visit"
+  },
+  "doctor": {
+    "title": "Back to your patients?",
+    "description": "Your appointments of today are in the patient queue.",
+    "action": "Open the patient queue"
+  }
+}

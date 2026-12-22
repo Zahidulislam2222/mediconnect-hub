@@ -9,6 +9,7 @@ import { TrendingUp, Users, Activity, DollarSign, Calendar } from "lucide-react"
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { controlLabels } from "@/lib/control-labels";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
@@ -32,8 +33,7 @@ export default function Analytics() {
 
     const [metrics, setMetrics] = useState({
         revenue: 0,
-        consultations: 0,
-        satisfaction: "4.9"
+        consultations: 0
     });
 
     const [revenueData, setRevenueData] = useState<any[]>([]);
@@ -87,8 +87,7 @@ export default function Analytics() {
                 const data: any = analyticsRes.value;
                 setMetrics({
                     revenue: data.totalRevenue || 0,
-                    consultations: data.consultationCount || 0,
-                    satisfaction: data.patientSatisfaction || "4.9"
+                    consultations: data.consultationCount || 0
                 });
                 setRevenueData(data.chartData || []);
             }
@@ -162,7 +161,7 @@ export default function Analytics() {
                         Performance Overview
                     </h2>
                     <Select value={period} onValueChange={(v) => setPeriod(v)}>
-    <SelectTrigger className="w-[160px] bg-white">
+    <SelectTrigger aria-label={controlLabels.period} className="w-[160px] bg-white">
         <SelectValue placeholder="Period" />
     </SelectTrigger>
     <SelectContent>
@@ -181,7 +180,7 @@ export default function Analytics() {
                         <CardHeader className="pb-2">
                             <CardTitle className="text-sm font-medium text-muted-foreground flex justify-between">
                                 Total Revenue
-                                <DollarSign className="h-4 w-4 text-emerald-600" />
+                                <DollarSign className="h-4 w-4 text-emerald-700" />
                             </CardTitle>
                         </CardHeader>
                         <CardContent>
@@ -190,7 +189,7 @@ export default function Analytics() {
                                     <div className="text-3xl font-bold text-slate-900">
                                         ${metrics.revenue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                                     </div>
-                                    <div className="flex items-center text-xs text-emerald-600 mt-2 font-medium bg-emerald-50 w-fit px-2 py-1 rounded-full">
+                                    <div className="flex items-center text-xs text-emerald-700 mt-2 font-medium bg-emerald-50 w-fit px-2 py-1 rounded-full">
                                         <TrendingUp className="h-3 w-3 mr-1" />
                                         +Live Data
                                     </div>
@@ -214,26 +213,6 @@ export default function Analytics() {
                                     <div className="flex items-center text-xs text-blue-600 mt-2 font-medium bg-blue-50 w-fit px-2 py-1 rounded-full">
                                         <Calendar className="h-3 w-3 mr-1" />
                                         Confirmed Visits
-                                    </div>
-                                </>
-                            )}
-                        </CardContent>
-                    </Card>
-
-                    {/* SATISFACTION */}
-                    <Card className="shadow-card border-border/50">
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-muted-foreground flex justify-between">
-                                Patient Satisfaction
-                                <Activity className="h-4 w-4 text-purple-600" />
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            {isLoading ? <SkeletonMetric /> : (
-                                <>
-                                    <div className="text-3xl font-bold text-slate-900">{metrics.satisfaction}/5.0</div>
-                                    <div className="flex items-center text-xs text-purple-600 mt-2 font-medium bg-purple-50 w-fit px-2 py-1 rounded-full">
-                                        Based on Feedback
                                     </div>
                                 </>
                             )}
@@ -302,7 +281,7 @@ export default function Analytics() {
                                                     dataKey="value"
                                                 >
                                                     {demographicData.map((entry, index) => (
-                                                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                                                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} aria-label={`${entry.name}: ${entry.value}`} />
                                                     ))}
                                                 </Pie>
                                                 <Tooltip contentStyle={{ backgroundColor: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0' }} />

@@ -44,11 +44,6 @@ export const subscriptionApi = {
     getPortalUrl: (): Promise<{ url: string }> =>
         api.get('/subscriptions/portal'),
 
-    addFamilyMember: (memberId: string, relationship: string) =>
-        api.post('/subscriptions/family/add', { memberId, relationship }),
-
-    removeFamilyMember: (memberId: string) =>
-        api.post('/subscriptions/family/remove', { memberId }),
 };
 
 // ─── Doctor API ─────────────────────────────────────────────────────────

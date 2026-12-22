@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { getCurrentUser, signOut, fetchAuthSession } from 'aws-amplify/auth';
+import { getCurrentUser, fetchAuthSession } from 'aws-amplify/auth';
 import {
   Users,
   Clock,
@@ -8,9 +8,6 @@ import {
   MoreVertical,
   Video,
   Loader2,
-  TrendingUp,
-  Activity,
-  Star,
   CreditCard,
   Stethoscope
 } from "lucide-react";
@@ -18,13 +15,14 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
+import copy from "@/content/doctor-dashboard.json";
+import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
@@ -43,6 +41,8 @@ const getInitials = (name: string) => {
 export default function DoctorDashboard() {
   const navigate = useNavigate();
   const { toast } = useToast();
+  const endSession = useSignOut();
+  const [scheduleFailed, setScheduleFailed] = useState(false);
 
   const [appointments, setAppointments] = useState<any[]>([]);
   // 🟢 NEW: Store real patient profiles here (Secure S3 Links)
@@ -93,6 +93,7 @@ export default function DoctorDashboard() {
       }
 
       // 2. Handle Schedule
+      setScheduleFailed(scheduleData === null);
       if (scheduleData) {
         const data: any = scheduleData;
         let list = [];
@@ -169,9 +170,8 @@ export default function DoctorDashboard() {
   };
 
   const handleJoinConsultation = (apt: any) => {
-    // 🟢 PASS PATIENT NAME SAFELY
-    const details = getPatientDetails(apt);
-    navigate(`/consultation?appointmentId=${apt.appointmentId}&patientName=${encodeURIComponent(details.name)}`);
+    // No name in the address: it would stay in the browser history.
+    navigate(`/consultation?appointmentId=${encodeURIComponent(apt.appointmentId)}`);
   };
 
   // SKELETON LOADING
@@ -205,23 +205,17 @@ export default function DoctorDashboard() {
       userRole="doctor"
       userName={doctorProfile.name}
       userAvatar={doctorProfile.avatar}
-      onLogout={async () => {
-        await signOut();
-        // ─── SECURE STORAGE FIX ───
-        // ORIGINAL: localStorage.clear();
-        clearAllSensitive();
-        window.location.href = "/";
-      }}
+      onLogout={endSession}
     >
       <div className="space-y-6 animate-fade-in pb-10">
 
         {/* 1. METRICS */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
           <Card className="shadow-card border-border rounded-2xl">
             <CardContent className="p-6">
               <div className="flex justify-between items-start">
                 <div>
-                  <p className="text-sm font-medium text-muted-foreground">Today's Visits</p>
+                  <p className="text-sm font-medium text-muted-foreground">{copy.visitsToday}</p>
                   <h3 className="text-2xl font-display font-bold mt-2">{appointments.length}</h3>
                 </div>
                 <div className="p-2.5 bg-primary/10 rounded-xl">
@@ -235,27 +229,11 @@ export default function DoctorDashboard() {
             <CardContent className="p-6">
               <div className="flex justify-between items-start">
                 <div>
-                  <p className="text-sm font-medium text-muted-foreground">Patient Satisfaction</p>
-                  <h3 className="text-2xl font-display font-bold mt-2">4.9/5.0</h3>
+                  <p className="text-sm font-medium text-muted-foreground">{copy.checkedIn}</p>
+                  <h3 className="text-2xl font-display font-bold mt-2">{appointments.filter(apt => apt.patientArrived).length}</h3>
                 </div>
-                <div className="p-2.5 bg-yellow-500/10 rounded-xl">
-                  <Star className="h-5 w-5 text-yellow-600" />
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="shadow-card border-border rounded-2xl">
-            <CardContent className="p-6">
-              <div className="flex justify-between items-start">
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Revenue (Est)</p>
-                  <h3 className="text-2xl font-display font-bold mt-2">
-                    ${(appointments.length * 50).toLocaleString()}
-                  </h3>
-                </div>
-                <div className="p-2.5 bg-emerald-500/10 rounded-xl">
-                  <TrendingUp className="h-5 w-5 text-emerald-600" />
+                <div className="p-2.5 bg-primary/10 rounded-xl">
+                  <Video className="h-5 w-5 text-primary" />
                 </div>
               </div>
             </CardContent>
@@ -281,10 +259,12 @@ export default function DoctorDashboard() {
                 <div className="space-y-4">
                   <SkeletonRow /><SkeletonRow /><SkeletonRow />
                 </div>
+              ) : scheduleFailed ? (
+                <p role="alert" className="py-12 text-center text-sm">{copy.scheduleFailed}</p>
               ) : appointments.length === 0 ? (
                 <div className="text-center py-12 text-muted-foreground bg-muted/10 rounded-xl border border-dashed">
                   <Calendar className="h-12 w-12 mx-auto mb-3 opacity-20" />
-                  <p>No appointments remaining for today.</p>
+                  <p>{copy.noVisits}</p>
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -326,11 +306,11 @@ export default function DoctorDashboard() {
                                 {details.reason}
                               </span>
                               {apt.paymentStatus === 'paid' && (
-                                <span className="flex items-center gap-1 text-emerald-600 text-xs font-medium">
+                                <span className="flex items-center gap-1 text-emerald-700 text-xs font-medium">
                                   <CreditCard className="h-3 w-3" /> Paid
                                 </span>
                               )}
-                              {apt.patientArrived && <span className="text-xs font-bold text-green-600">Online</span>}
+                              {apt.patientArrived && <span className="text-xs font-bold text-green-700">Online</span>}
                             </div>
                           </div>
                         </div>
@@ -338,17 +318,17 @@ export default function DoctorDashboard() {
                           <Button
                             size="sm"
                             onClick={() => handleJoinConsultation(apt)}
-                            className={cn("shadow-sm flex-1 sm:flex-none", apt.patientArrived ? "bg-green-600 hover:bg-green-700 animate-pulse" : "bg-accent text-accent-foreground")}
+                            className={cn("shadow-sm flex-1 sm:flex-none", apt.patientArrived ? "bg-green-700 hover:bg-green-800 animate-pulse" : "bg-accent text-accent-foreground")}
                           >
                             <Video className="h-4 w-4 mr-2" /> {apt.patientArrived ? "Join Now" : "Join"}
                           </Button>
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon" className="flex-shrink-0"><MoreVertical className="h-4 w-4" /></Button>
+                              <Button variant="ghost" size="icon" className="flex-shrink-0" aria-label={copy.moreActions.replace('{patient}', details.name)}><MoreVertical aria-hidden="true" className="h-4 w-4" /></Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
-                              <DropdownMenuItem onClick={() => navigate(`/patient-records`, { state: { patientId: apt.patientId } })}>
-                                View Patient Record
+                              <DropdownMenuItem onClick={() => navigate(`/patient-records?patientId=${encodeURIComponent(apt.patientId)}`)}>
+                                {copy.viewRecord}
                               </DropdownMenuItem>
                             </DropdownMenuContent>
                           </DropdownMenu>
@@ -363,30 +343,6 @@ export default function DoctorDashboard() {
 
           {/* RIGHT: INSIGHTS */}
           <div className="space-y-6">
-            <Card className="bg-foreground text-background border-none shadow-elevated overflow-hidden relative">
-              <CardContent className="p-6 relative z-10">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="font-bold text-lg">Practice Health</h3>
-                  <Activity className="h-5 w-5 opacity-80" />
-                </div>
-                <div className="space-y-4">
-                  <div className="flex justify-between items-center text-sm border-b border-white/20 pb-2">
-                    <span className="opacity-90">Today's Load</span>
-                    <span className="font-bold text-xl">{appointments.length}</span>
-                  </div>
-                  <div className="flex justify-between items-center text-sm border-b border-white/20 pb-2">
-                    <span className="opacity-90">Pending Reports</span>
-                    <span className="font-bold text-xl">0</span>
-                  </div>
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="opacity-90">Compliance</span>
-                    <Badge variant="secondary" className="bg-emerald-400/20 text-emerald-50 hover:bg-emerald-400/30 border-none">100%</Badge>
-                  </div>
-                </div>
-              </CardContent>
-              <div className="absolute -bottom-10 -right-10 w-32 h-32 bg-white/10 rounded-full blur-2xl"></div>
-            </Card>
-
             {/* Tier, rate and earnings (T3-11); honest empty and unavailable states. */}
             <DoctorEarnings />
           </div>

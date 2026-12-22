@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
-  ArrowLeft, Share2, Bookmark, Heart, TrendingUp,
+  ArrowLeft, Heart, TrendingUp,
   Brain, Syringe, Apple, Pill, Moon, BookOpen, UserCheck, ShieldCheck,
   ChevronRight, MessageSquare, Loader2
 } from "lucide-react";
@@ -19,6 +19,7 @@ import { cmsContent } from "@/config/cms";
 import { CmsImage } from "@/components/CmsImage";
 import { CmsBlocks } from "@/components/CmsBlocks";
 import { articleRouteSource } from "@/lib/article-identity";
+import visitPrompt from "@/content/knowledge-post.json";
 
 const categoryIcons: Record<string, any> = {
   "Heart Health": Heart,
@@ -248,10 +249,6 @@ export default function KnowledgeBasePost({ role = "patient" }: KnowledgeBasePos
             <ArrowLeft className="mr-2 h-4 w-4 transition-transform group-hover:-translate-x-1" />
             <span className="font-medium text-muted-foreground">Back to Library</span>
           </Button>
-          <div className="flex gap-2">
-            <Button variant="outline" size="icon" className="rounded-xl h-10 w-10 border-border"><Bookmark className="h-4 w-4 text-muted-foreground" /></Button>
-            <Button variant="outline" size="icon" className="rounded-xl h-10 w-10 border-border"><Share2 className="h-4 w-4 text-muted-foreground" /></Button>
-          </div>
         </div>
 
         {/* Hero Banner */}
@@ -296,11 +293,11 @@ export default function KnowledgeBasePost({ role = "patient" }: KnowledgeBasePos
               </div>
               <div className="flex items-center gap-4 sm:gap-6 text-sm">
                 <div className="text-center px-3 sm:border-r border-border">
-                  <p className="text-[10px] uppercase font-semibold text-muted-foreground/60 mb-0.5">Updated</p>
+                  <p className="text-[10px] uppercase font-semibold text-muted-foreground mb-0.5">Updated</p>
                   <p className="text-sm font-medium text-foreground">{article.publishDate}</p>
                 </div>
                 <div className="text-center px-3">
-                  <p className="text-[10px] uppercase font-semibold text-muted-foreground/60 mb-0.5">Duration</p>
+                  <p className="text-[10px] uppercase font-semibold text-muted-foreground mb-0.5">Duration</p>
                   <p className="text-sm font-medium text-foreground">{article._sourceCms ? cmsContent.sourceLabel : "5 min read"}</p>
                 </div>
               </div>
@@ -338,16 +335,16 @@ export default function KnowledgeBasePost({ role = "patient" }: KnowledgeBasePos
                 <MessageSquare className="h-28 w-28 -mr-6 -mt-6" />
               </div>
               <CardContent className="p-6 sm:p-7 space-y-5 relative z-10">
-                <h4 className="font-display text-xl font-bold text-white leading-tight">Discuss this topic with a doctor?</h4>
+                <h4 className="font-display text-xl font-bold text-white leading-tight">{visitPrompt[role].title}</h4>
                 <p className="text-white/70 text-sm leading-relaxed">
-                  Connect with a certified specialist in less than 15 minutes via secure video call.
+                  {visitPrompt[role].description}
                 </p>
                 <Button
                   variant="secondary"
                   className="w-full h-12 rounded-xl font-semibold text-primary shadow-sm hover:shadow-card transition-all"
-                  onClick={() => navigate("/consultation")}
+                  onClick={() => navigate(role === 'doctor' ? "/patient-queue" : "/appointments")}
                 >
-                  Book Consultation
+                  {visitPrompt[role].action}
                   <ChevronRight className="ml-2 h-4 w-4" />
                 </Button>
               </CardContent>
