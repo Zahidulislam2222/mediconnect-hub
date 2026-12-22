@@ -4,7 +4,8 @@ import type * as RouterModule from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Auth from '@/pages/Auth';
 import { getPendingAcceptance, recordTermsAcceptance } from '@/lib/consent';
-import { getSignedInClient } from '@/lib/signed-in-client';
+import { getSignedInClient, rememberSignedInClient } from '@/lib/signed-in-client';
+import { sessionAccess } from '@/lib/session-identity';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), currentUser: vi.fn(), signIn: vi.fn(), fetchSession: vi.fn(),
@@ -32,11 +33,12 @@ vi.mock('@/lib/api', () => ({
 }));
 vi.mock('@/config/session-recovery.json', () => ({ default: { profileReadRetryDelaysMs: [0] } }));
 vi.mock('@/lib/secure-storage', () => ({
+  SESSION_CLEARED_EVENT: 'test-session-cleared',
   setUser: mocks.setUser, getUser: () => null, markAuthenticated: vi.fn(), clearAllSensitive: vi.fn(),
 }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/config/env', () => ({ publicEnv: () => '', isStaticShowcaseBuild: false }));
-vi.mock('@/aws-config', () => ({ getRegionalResources: () => ({}) }));
+vi.mock('@/aws-config', () => ({ getRegionalResources: () => ({}), getAwsConfig: () => ({ test: 'portal client' }) }));
 vi.mock('@/components/PublicHeader', () => ({ PublicHeader: () => null }));
 vi.mock('@/components/auth/LoginCard', () => ({
   LoginCard: ({ handleLogin, setUserType }: { handleLogin: React.FormEventHandler; setUserType: (value: 'patient' | 'provider') => void }) =>
@@ -391,5 +393,74 @@ describe('signed-in client marker (T8-90)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Test switch to provider' }));
     // Already on the provider tab: switching to it again does not re-point Amplify.
     expect(mocks.configure).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('session left by the admin and staff portal, and refused sessions (T8-43)', () => {
+  const token = (groups: string[], amr: string[] = ['pwd', 'mfa']) => ({ tokens: { idToken: {
+    payload: { sub: 'test-user', email: TEST_EMAIL, exp: Date.now() / 1000 + 600, amr, 'cognito:groups': groups }, toString: () => 'test-token' } } });
+  beforeEach(() => {
+    vi.clearAllMocks(); for (const mock of [mocks.get, mocks.post, mocks.currentUser, mocks.fetchSession]) mock.mockReset();
+    localStorage.clear(); mocks.signOut.mockResolvedValue(undefined); mocks.currentUser.mockRejectedValue(noSession());
+    mocks.signIn.mockResolvedValue({ isSignedIn: true, nextStep: { signInStep: 'DONE' } });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
+
+  it.each(['admin', 'staff'] as const)('sends a signed-in %s who opens this page to the own home, under the portal client', async role => {
+    rememberSignedInClient({ kind: role, region: 'US' });
+    mocks.fetchSession.mockResolvedValue(token([role]));
+    render(<MemoryRouter><Auth /></MemoryRouter>);
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith(sessionAccess.home[role], { replace: true }));
+    expect(mocks.configure.mock.calls).toEqual([[{ test: 'portal client' }]]);
+    expect(getSignedInClient()?.kind).toBe(role);
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+  it.each([['without a second factor', ['pwd'], ['admin']], ['of an account with two roles', ['pwd', 'mfa'], ['admin', 'doctor']]])(
+    'ends a portal session %s and shows the normal sign-in', async (_case, amr, groups) => {
+      rememberSignedInClient({ kind: 'admin', region: 'US' });
+      mocks.fetchSession.mockResolvedValue(token(groups, amr));
+      render(<MemoryRouter><Auth /></MemoryRouter>);
+      await waitFor(() => expect(mocks.currentUser).toHaveBeenCalled());
+      expect(await screen.findByRole('form', { name: 'Test sign-in' })).toBeInTheDocument();
+      expect(mocks.signOut).toHaveBeenCalledTimes(1);
+      expect(mocks.navigate).not.toHaveBeenCalled();
+      expect(getSignedInClient()).toBeNull();
+    });
+  it('keeps a portal session when the identity service cannot be reached, and shows the normal sign-in', async () => {
+    rememberSignedInClient({ kind: 'admin', region: 'US' });
+    mocks.fetchSession.mockRejectedValue(Object.assign(new Error('A network error has occurred.'), { name: 'NetworkError' }));
+    render(<MemoryRouter><Auth /></MemoryRouter>);
+    expect(await screen.findByRole('form', { name: 'Test sign-in' })).toBeInTheDocument();
+    await waitFor(() => expect(mocks.currentUser).toHaveBeenCalled());
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    expect(getSignedInClient()?.kind).toBe('admin');
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+  it('forgets a portal marker without a session and continues with the patient client', async () => {
+    rememberSignedInClient({ kind: 'staff', region: 'US' });
+    mocks.fetchSession.mockResolvedValue({});
+    render(<MemoryRouter><Auth /></MemoryRouter>);
+    await waitFor(() => expect(mocks.currentUser).toHaveBeenCalled());
+    expect(getSignedInClient()).toBeNull();
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    expect(mocks.configure).toHaveBeenLastCalledWith(expect.objectContaining({ Auth: expect.anything() }));
+  });
+  it.each([['admin'], ['staff'], ['patient', 'doctor']])('never registers a patient or doctor profile for groups %s', async (...groups) => {
+    recordTermsAcceptance(TEST_EMAIL);
+    mocks.get.mockRejectedValue(new mocks.HttpResponseError('404_NOT_FOUND', 404));
+    mocks.fetchSession.mockResolvedValue(token(groups));
+    mocks.currentUser.mockReset().mockRejectedValueOnce(noSession()).mockRejectedValueOnce(noSession()).mockResolvedValue({ userId: 'test-user' });
+    render(<MemoryRouter><Auth /></MemoryRouter>);
+    fireEvent.submit(await screen.findByRole('form', { name: 'Test sign-in' }));
+    await waitFor(() => expect(mocks.signOut).toHaveBeenCalledTimes(1));
+    expect(mocks.post).not.toHaveBeenCalled(); expect(mocks.get).not.toHaveBeenCalled(); expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+  it('says why the page guard ended the session', async () => {
+    render(<MemoryRouter initialEntries={[{ pathname: '/auth', state: { sessionRefused: 'profile-missing' } }]}><Auth /></MemoryRouter>);
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent(sessionAccess.refusals['profile-missing'].title);
+    expect(notice).toHaveTextContent(sessionAccess.refusals['profile-missing'].description);
   });
 });

@@ -1,11 +1,17 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { VerifiedSession, VerifiedRole } from '@/context/VerifiedSession';
 import { clearAllSensitive, getUser, setUser } from '@/lib/secure-storage';
+import { confirmOwnProfile } from '@/lib/own-profile';
+import { HttpResponseError, MutationOutcomeUnknownError } from '@/lib/api';
+import policy from '@/content/session-policy.json';
 
-const mocks = vi.hoisted(() => ({ session: vi.fn(), auth: null as null | ((event: { payload: { event: string } }) => void) }));
-vi.mock('aws-amplify/auth', () => ({ fetchAuthSession: mocks.session }));
+const mocks = vi.hoisted(() => ({ session: vi.fn(), signOut: vi.fn(), get: vi.fn(), auth: null as null | ((event: { payload: { event: string } }) => void) }));
+vi.mock('aws-amplify/auth', () => ({ fetchAuthSession: mocks.session, signOut: mocks.signOut }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get } }));
+vi.mock('@/lib/sign-in-recovery', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/sign-in-recovery')>(),
+  sessionRecovery: { profileReadRetryDelaysMs: [0] } }));
 vi.mock('aws-amplify/utils', () => ({ Hub: { listen: (_channel: string, callback: typeof mocks.auth) => { mocks.auth = callback; return () => {}; } } }));
 function view() {
   return render(<MemoryRouter initialEntries={['/private']}><Routes>
@@ -19,7 +25,10 @@ function session(groups: string[], expires = Math.floor(Date.now() / 1000) + 60)
   return { tokens: { idToken: { payload: { sub: 'test-user', exp: expires, 'cognito:groups': groups, amr: ['mfa', 'otp', 'pwd'] } } } };
 }
 describe('Identity-provider session boundary', () => {
-  beforeEach(() => { cleanup(); clearAllSensitive(); localStorage.clear(); vi.clearAllMocks(); });
+  beforeEach(() => {
+    cleanup(); clearAllSensitive(); localStorage.clear(); vi.clearAllMocks();
+    mocks.signOut.mockResolvedValue(undefined); mocks.get.mockResolvedValue({ patientId: 'test-user' });
+  });
   it.each(['toString', 'constructor', '__proto__'])('rejects unconfigured inherited group %s', async group => {
     mocks.session.mockResolvedValue(session([group]));
     view();
@@ -63,4 +72,119 @@ describe('Identity-provider session boundary', () => {
     await screen.findByText('Authentication required');
     expect(getUser()).toBeNull();
   });
+});
+
+/** T8-43: a valid sign-in is not enough; the account needs an own profile of the role it signed in with. */
+describe('Own-profile boundary', () => {
+  const home = { patient: '/patient-dashboard', doctor: '/doctor-dashboard', admin: '/admin/dashboard', staff: '/staff/dashboard' } as const;
+  type Role = keyof typeof home;
+  const Where = () => { const { pathname, state } = useLocation(); return <p data-testid="where">{pathname} {JSON.stringify(state)}</p>; };
+  function open(path: string) {
+    const page = (role: Role) => <VerifiedSession><VerifiedRole allowedRoles={[role]}><p>{role} page</p></VerifiedRole></VerifiedSession>;
+    return render(<MemoryRouter initialEntries={[path]}><Where /><Routes>
+      <Route path="/auth" element={<p>Sign in</p>} /><Route path="/admin-auth" element={<p>Portal sign in</p>} />
+      {(Object.keys(home) as Role[]).map(role => <Route key={role} path={home[role]} element={page(role)} />)}
+    </Routes></MemoryRouter>);
+  }
+  const own = { patient: { patientId: 'test-user' }, doctor: { doctorId: 'test-user' } };
+  const missing = () => new HttpResponseError('404_NOT_FOUND', 404);
+  const unavailable = () => new MutationOutcomeUnknownError(); // one of the two errors isTransientFailure accepts
+  beforeEach(() => {
+    cleanup(); clearAllSensitive(); localStorage.clear(); vi.resetAllMocks(); mocks.signOut.mockResolvedValue(undefined);
+  });
+
+  it.each(['patient', 'doctor'] as const)('admits a %s whose own profile exists, reading it once', async role => {
+    mocks.session.mockResolvedValue(session([role])); mocks.get.mockResolvedValue(own[role]);
+    open(home[role]);
+    await screen.findByText(`${role} page`);
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+    expect(mocks.get).toHaveBeenCalledWith(`/${role}s/test-user`);
+    await act(async () => { mocks.auth?.({ payload: { event: 'tokenRefresh' } }); });
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(`${role} page`)).toBeVisible();
+  });
+  it.each(['admin', 'staff'] as const)('admits a confirmed %s without a profile read: those roles have no profile', async role => {
+    mocks.session.mockResolvedValue(session([role]));
+    open(home[role]);
+    await screen.findByText(`${role} page`);
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+  it.each(['patient', 'doctor'] as const)('never shows a %s page without a profile, ends the session and says why', async role => {
+    mocks.session.mockResolvedValue(session([role])); mocks.get.mockRejectedValue(missing());
+    open(home[role]);
+    await screen.findByText('Sign in');
+    expect(screen.queryByText(`${role} page`)).toBeNull();
+    expect(screen.getByTestId('where')).toHaveTextContent('"sessionRefused":"profile-missing"');
+    expect(mocks.signOut).toHaveBeenCalledTimes(1);
+    expect(getUser()).toBeNull();
+  });
+  it('refuses an account without a group, which counts as a patient, when it has no patient profile', async () => {
+    mocks.session.mockResolvedValue(session([])); mocks.get.mockRejectedValue(missing());
+    open(home.patient);
+    await screen.findByText('Sign in');
+  });
+  it.each([
+    ['another person', { patientId: 'someone-else' }], ['a doctor row', { doctorId: 'test-user' }], ['an empty answer', null],
+  ])('refuses a patient whose profile answer is %s', async (_case, value) => {
+    mocks.session.mockResolvedValue(session(['patient'])); mocks.get.mockResolvedValue(value);
+    open(home.patient);
+    await screen.findByText('Sign in');
+    expect(screen.getByTestId('where')).toHaveTextContent('"sessionRefused":"profile-unreadable"');
+    expect(mocks.signOut).toHaveBeenCalledTimes(1);
+  });
+  it('shows nothing private while the profile is being checked', async () => {
+    mocks.session.mockResolvedValue(session(['patient'])); mocks.get.mockReturnValue(new Promise(() => undefined));
+    open(home.patient);
+    await waitFor(() => expect(mocks.get).toHaveBeenCalled());
+    expect(screen.queryByText('patient page')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(policy.loading);
+    expect(getUser()).toBeNull();
+  });
+  it('keeps the session when the service does not answer, says so and admits after a retry', async () => {
+    mocks.session.mockResolvedValue(session(['doctor'])); mocks.get.mockRejectedValue(unavailable());
+    open(home.doctor);
+    expect(await screen.findByRole('alert')).toHaveTextContent(policy.unavailableDescription);
+    expect(screen.queryByText('doctor page')).toBeNull();
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    mocks.get.mockResolvedValue(own.doctor);
+    fireEvent.click(screen.getByRole('button', { name: policy.retryLabel }));
+    await screen.findByText('doctor page');
+  });
+  it('offers sign-out while the service does not answer', async () => {
+    mocks.session.mockResolvedValue(session(['patient'])); mocks.get.mockRejectedValue(unavailable());
+    open(home.patient);
+    fireEvent.click(await screen.findByRole('button', { name: policy.signOutLabel }));
+    await screen.findByText('Sign in');
+    expect(mocks.signOut).toHaveBeenCalledTimes(1);
+  });
+  it('drops a profile answer that arrives after sign-out', async () => {
+    let finish!: (value: unknown) => void;
+    mocks.session.mockResolvedValue(session(['patient'])); mocks.get.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    open(home.patient);
+    await waitFor(() => expect(mocks.get).toHaveBeenCalled());
+    act(() => { mocks.auth?.({ payload: { event: 'signedOut' } }); });
+    await act(async () => finish(own.patient));
+    expect(screen.queryByText('patient page')).toBeNull();
+    expect(getUser()).toBeNull();
+  });
+  it('does not read the profile again right after a sign-in that already confirmed it, and forgets that on sign-out', async () => {
+    confirmOwnProfile('patient', 'test-user');
+    mocks.session.mockResolvedValue(session(['patient'])); mocks.get.mockResolvedValue(own.patient);
+    const first = open(home.patient);
+    await screen.findByText('patient page');
+    expect(mocks.get).not.toHaveBeenCalled();
+    first.unmount();
+    act(() => clearAllSensitive());
+    open(home.patient);
+    await screen.findByText('patient page');
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+  });
+  it.each((Object.keys(home) as Role[]).flatMap(role => (Object.keys(home) as Role[]).filter(other => other !== role).map(other => [role, other] as const)))(
+    'sends a %s who opens a %s link to the own home page', async (role, other) => {
+      mocks.session.mockResolvedValue(session([role])); mocks.get.mockResolvedValue({ patientId: 'test-user', doctorId: 'test-user' });
+      open(home[other]);
+      await screen.findByText(`${role} page`);
+      expect(screen.getByTestId('where')).toHaveTextContent(home[role]);
+      expect(screen.queryByText(`${other} page`)).toBeNull();
+    });
 });

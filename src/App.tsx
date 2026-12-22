@@ -64,6 +64,7 @@ import { CheckoutProvider } from "./context/CheckoutContext";
 import { SubscriptionProvider } from "./context/SubscriptionContext";
 import { VerifiedSession, VerifiedRole as RoleGuard } from "./context/VerifiedSession";
 import { ChatWidget } from "./components/chat/ChatWidget";
+import { IsolatedFeature } from "./components/IsolatedFeature";
 
 const Router = Capacitor.isNativePlatform() ? HashRouter : BrowserRouter;
 const queryClient = new QueryClient();
@@ -235,12 +236,13 @@ const AppContent = () => {
         <Route path="/patient-dashboard" element={<RoleGuard allowedRoles={['patient']}><PatientDashboard /></RoleGuard>} />
         <Route path="/billing" element={<RoleGuard allowedRoles={['patient']}><Billing /></RoleGuard>} />
         <Route path="/subscription" element={<RoleGuard allowedRoles={['patient']}><Subscription /></RoleGuard>} />
-        <Route path="/appointments" element={<Appointments />} />
-        <Route path="/consultation" element={<ConsultationRoom />} />
+        <Route path="/appointments" element={<RoleGuard allowedRoles={['patient']}><Appointments /></RoleGuard>} />
+        <Route path="/consultation" element={<RoleGuard allowedRoles={['patient', 'doctor']}><ConsultationRoom /></RoleGuard>} />
         <Route path="/symptom-checker" element={<RoleGuard allowedRoles={['patient']}><SymptomChecker /></RoleGuard>} />
         <Route path="/healthRecords" element={<RoleGuard allowedRoles={['patient']}><HealthRecords /></RoleGuard>} />
-        <Route path="/pharmacy" element={<Pharmacy />} />
-        <Route path="/pharmacy/scan" element={<PharmacyScanner />} />
+        <Route path="/pharmacy" element={<RoleGuard allowedRoles={['patient']}><Pharmacy /></RoleGuard>} />
+        {/* Only an approved clinician may record a pickup. */}
+        <Route path="/pharmacy/scan" element={<RoleGuard allowedRoles={['doctor']}><PharmacyScanner /></RoleGuard>} />
         <Route path="/patient/messages" element={<RoleGuard allowedRoles={['patient']}><Messages /></RoleGuard>} />
         <Route path="/patient/settings" element={<RoleGuard allowedRoles={['patient']}><Settings /></RoleGuard>} />
 
@@ -283,7 +285,7 @@ const AppContent = () => {
 const ApplicationExtras = () => {
   const { pathname } = useLocation();
   if (isJourneyApplicationPath(pathname)) return null;
-  return <><GdprBanner />{!shellContent.routesWithoutFloatingChat.includes(pathname) && <ChatWidget />}</>;
+  return <><GdprBanner />{!shellContent.routesWithoutFloatingChat.includes(pathname) && <IsolatedFeature><ChatWidget /></IsolatedFeature>}</>;
 };
 
 const App = () => (

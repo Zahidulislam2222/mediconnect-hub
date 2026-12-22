@@ -34,7 +34,7 @@ vi.mock('@/lib/api', () => ({
 }));
 vi.mock('@/config/session-recovery.json', () => ({ default: { profileReadRetryDelaysMs: [0] } }));
 vi.mock('@/lib/secure-storage', () => ({
-  setUser: mocks.setUser, getUser: () => null, markAuthenticated: vi.fn(), clearAllSensitive: vi.fn(),
+  setUser: mocks.setUser, getUser: () => null, markAuthenticated: vi.fn(), clearAllSensitive: vi.fn(), SESSION_CLEARED_EVENT: 'test-session-cleared',
 }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/config/env', () => ({ publicEnv: () => '', isStaticShowcaseBuild: true }));

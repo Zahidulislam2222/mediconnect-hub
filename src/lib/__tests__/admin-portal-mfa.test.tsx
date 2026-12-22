@@ -29,7 +29,8 @@ vi.mock('aws-amplify/auth/cognito', () => ({
   cognitoUserPoolsTokenProvider: { tokenOrchestrator: { getDeviceMetadata: mocks.deviceMetadata } },
 }));
 vi.mock('aws-amplify/utils', () => ({ Hub: { listen: () => () => {} } }));
-vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(),
+  api: { get: async (path: string) => ({ patientId: path.split('/').pop() }), post: vi.fn() } }));
 vi.mock('@/lib/secure-storage', () => ({
   setUser: mocks.setUser, getUser: () => null, markAuthenticated: mocks.markAuthenticated, clearAllSensitive: vi.fn(),
   SESSION_CLEARED_EVENT: 'test-session-cleared',

@@ -1,5 +1,8 @@
 {
   "completeEndpoint": "/me/mfa/complete",
+  "stepUpAvailable": false,
+  "unavailableTitle": "This action needs an extra check",
+  "unavailableDescription": "The extra identity check is not available on the website yet, so nothing was changed. Contact support to continue.",
   "title": "Verify your identity",
   "description": "Use your password and authenticator code to verify this session.",
   "passwordLabel": "Current password",

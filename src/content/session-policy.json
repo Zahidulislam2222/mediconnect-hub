@@ -6,5 +6,23 @@
   "groups": { "patient": "patient", "patients": "patient", "doctor": "doctor", "doctors": "doctor", "practitioner": "doctor", "admin": "admin", "staff": "staff" },
   "home": { "patient": "/patient-dashboard", "doctor": "/doctor-dashboard", "admin": "/admin/dashboard", "staff": "/staff/dashboard" },
   "mfaRoles": ["admin", "staff"],
-  "mfaLoginPath": "/admin-auth"
+  "mfaLoginPath": "/admin-auth",
+  "unavailableTitle": "We could not open your account yet",
+  "unavailableDescription": "The service did not answer, so your account could not be checked. You are still signed in. Try again in a moment.",
+  "retryLabel": "Try again",
+  "signOutLabel": "Sign out",
+  "refusals": {
+    "profile-missing": {
+      "title": "Your account is not set up yet",
+      "description": "Your sign-in is valid, but this account has no profile for its role, so you were signed out. Sign in with your password to finish the setup, or contact support."
+    },
+    "profile-unreadable": {
+      "title": "Your account could not be confirmed",
+      "description": "The profile we received does not match your account, so you were signed out. Sign in again, or contact support if this continues."
+    },
+    "account-roles": {
+      "title": "Your account needs a correction",
+      "description": "This account does not have exactly one role on MediConnect, so you were signed out. Contact support to correct it."
+    }
+  }
 }

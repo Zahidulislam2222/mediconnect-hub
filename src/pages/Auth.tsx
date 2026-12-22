@@ -1,10 +1,11 @@
 import privacyNotices from '@/content/privacy-notices.json';
 import { getPendingAcceptance, recordTermsAcceptance, consentContent } from "@/lib/consent";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useState, useEffect, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 // AWS Imports
 import { Amplify } from 'aws-amplify';
 import { signIn, signUp, confirmSignUp, confirmSignIn, getCurrentUser, fetchAuthSession, signOut, resetPassword, confirmResetPassword } from 'aws-amplify/auth';
@@ -15,13 +16,15 @@ import { HeartPulse, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { PublicHeader } from "@/components/PublicHeader";
 import { api, HttpResponseError, isTransientFailure } from "@/lib/api";
-import { sessionRecovery, signInContent } from "@/lib/sign-in-recovery";
+import { signInContent } from "@/lib/sign-in-recovery";
+import { confirmOwnProfile, ownProfilePath, readOwnProfile } from "@/lib/own-profile";
+import { identityFromToken, isUnusableSession, sessionAccess, sessionRefusalNotice, sessionRoles } from "@/lib/session-identity";
 import { isProfileMissing, verifyOwnProfile } from "@/lib/profile-bootstrap";
 import { publicEnv, isProductionBuild, isStaticShowcaseBuild } from "@/config/env";
 import { ShowcaseSignInNotice } from "@/components/auth/ShowcaseSignInNotice";
 import { setUser, getUser, markAuthenticated, clearAllSensitive } from "@/lib/secure-storage";
-import { getRegionalResources } from "../aws-config";
-import { getSignedInClient, rememberSignedInClient } from "@/lib/signed-in-client";
+import { getAwsConfig, getRegionalResources } from "../aws-config";
+import { forgetSignedInClient, getSignedInClient, rememberSignedInClient } from "@/lib/signed-in-client";
 
 // 🟢 CHILD COMPONENTS
 import { LoginCard } from "@/components/auth/LoginCard";
@@ -69,6 +72,14 @@ export default function Auth() {
   const [userType, setUserType] = useState<"patient" | "provider">(
     () => getSignedInClient()?.kind === 'doctor' ? 'provider' : 'patient'
   );
+  // An admin or staff session is stored under its own client: it is looked for first, before this page points Amplify
+  // at the patient or doctor client (T8-43).
+  const [portalFirst, setPortalFirst] = useState(() => {
+    const kind = getSignedInClient()?.kind;
+    return !isStaticShowcaseBuild && (kind === 'admin' || kind === 'staff');
+  });
+  // Why the page guard ended the last session, if it did.
+  const refusal = sessionRefusalNotice(useLocation().state);
   const [authStep, setAuthStep] = useState<AuthStep>("login");
   const [needsAcceptance, setNeedsAcceptance] = useState(false);
   const [acceptedCurrentTerms, setAcceptedCurrentTerms] = useState(false);
@@ -103,6 +114,7 @@ export default function Auth() {
   const [mfaSetupKey, setMfaSetupKey] = useState("");
 
   useEffect(() => {
+    if (portalFirst) return;
     localStorage.setItem('userRegion', selectedRegion);
     const isEU = selectedRegion === 'EU';
     Amplify.configure({
@@ -116,13 +128,35 @@ export default function Auth() {
         }
       }
     });
-  }, [selectedRegion, userType]);
+  }, [selectedRegion, userType, portalFirst]);
 
   useEffect(() => {
     // The public static showcase cannot reach the identity service, so it never looks for a session (T7-21).
     if (isStaticShowcaseBuild) return;
-    checkSession();
-  }, []);
+    if (portalFirst) void checkPortalSession(); else void checkSession();
+  }, [portalFirst]);
+
+  /** Sends a usable admin or staff session to its own home page; otherwise forgets it and looks for a normal session. */
+  async function checkPortalSession() {
+    try {
+      Amplify.configure(getAwsConfig());
+      const session = await fetchAuthSession();
+      if (session.tokens) {
+        const { role } = identityFromToken(session.tokens.idToken?.payload);
+        if (mounted.current) navigate(sessionAccess.home[role], { replace: true });
+        return;
+      }
+      forgetSignedInClient();
+    } catch (error) {
+      // A session that may not be used here (no second factor, two roles) must not stay behind. When the identity service
+      // only could not be reached, the session is kept, as Amplify does, and the next visit of this page looks again.
+      if (isUnusableSession(error)) {
+        await signOut().catch(() => undefined);
+        forgetSignedInClient();
+      }
+    }
+    if (mounted.current) setPortalFirst(false);
+  }
 
   // ─── SECURE STORAGE FIX: Use encrypted storage, no raw token ───
   const clearAuthData = () => {
@@ -227,19 +261,6 @@ export default function Auth() {
     }
   }
 
-  // Reads the own profile, retrying while the service wakes up (a cold start can exceed the client timeout).
-  const readOwnProfile = async (profilePath: string) => {
-    // Bounded by config: each read already includes the API layer's own failover.
-    for (const delay of sessionRecovery.profileReadRetryDelaysMs) {
-      try { return await api.get(profilePath); }
-      catch (error) {
-        if (!isTransientFailure(error)) throw error;
-        await new Promise(resolve => setTimeout(resolve, delay));
-      }
-    }
-    return api.get(profilePath);
-  };
-
   const strictVerifyAndRedirect = async (userId: string, token: string, isFreshLogin: boolean = false): Promise<VerifyOutcome> => {
     try {
       let profile: PatientProfile | DoctorProfile | null = null;
@@ -253,13 +274,15 @@ export default function Auth() {
       const userName = payload?.name?.toString() || userEmail.split('@')[0];
 
       const groups = (payload?.['cognito:groups'] as string[]) || [];
-      const isDoctor = groups.includes('doctor') || groups.includes('doctors');
+      const roles = sessionRoles(groups);
+      // An admin or staff account belongs to the portal and must never be registered here; two roles need support.
+      if (roles.size > 1 || roles.has('admin') || roles.has('staff')) return 'signout';
+      const isDoctor = roles.has('doctor');
 
       const role = isDoctor ? 'doctor' : 'patient';
-      const profilePath = isDoctor ? `/doctors/${userId}` : `/patients/${userId}`;
       let data;
       try {
-        data = await readOwnProfile(profilePath);
+        data = await readOwnProfile(role, userId);
       } catch (error) {
         // Only an explicit missing-profile response permits registration.
         if (!isProfileMissing(error) || !isFreshLogin) throw error;
@@ -279,12 +302,13 @@ export default function Auth() {
           if (!(registrationError instanceof HttpResponseError) || registrationError.status !== 409) {
             throw registrationError;
           }
-          data = await api.get(profilePath);
+          data = await api.get(ownProfilePath(role, userId));
         }
         verifyOwnProfile(data, userId, role);
         localStorage.removeItem('pending_consent');
       }
       verifyOwnProfile(data, userId, role);
+      confirmOwnProfile(role, userId); // The page guard need not read it again.
       profile = data;
       roleKey = role;
 
@@ -682,6 +706,13 @@ export default function Auth() {
         <div className="absolute top-0 right-0 w-80 h-80 bg-primary/3 rounded-full blur-3xl -translate-y-1/2 translate-x-1/3" />
         <div className="w-full max-w-md relative z-10">
           {isStaticShowcaseBuild && (authStep === "login" || authStep === "signup") && <ShowcaseSignInNotice />}
+
+          {refusal && authStep === "login" && (
+            <Alert variant="destructive" className="mb-6">
+              <AlertTitle>{refusal.title}</AlertTitle>
+              <AlertDescription>{refusal.description}</AlertDescription>
+            </Alert>
+          )}
 
           {!isStaticShowcaseBuild && authStep === "login" && (
             <LoginCard userType={userType} setUserType={chooseUserType} selectedRegion={selectedRegion} setSelectedRegion={chooseRegion} email={email} setEmail={setEmail} password={password} setPassword={setPassword} loading={loading} handleLogin={handleLogin} setAuthStep={setAuthStep} />

@@ -3,11 +3,12 @@ import { isMfaStepUpRequired, nativeMfaContent } from '@/lib/cognito-native-auth
 import privacyNotices from '@/content/privacy-notices.json';
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { signOut, getCurrentUser, fetchAuthSession, fetchUserAttributes } from 'aws-amplify/auth';
+import { getCurrentUser, fetchAuthSession, fetchUserAttributes } from 'aws-amplify/auth';
 import { Save, Loader2, Download } from "lucide-react";
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Button } from "@/components/ui/button";
+import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 import { getUser, setUser as setStoredUser, clearAllSensitive } from "@/lib/secure-storage";
@@ -52,6 +53,11 @@ export default function Settings() {
     const [isSaving, setIsSaving] = useState(false);
     const [isExporting, setIsExporting] = useState(false);
     const [mfaOpen, setMfaOpen] = useState(false);
+    /** The confirmation needs a service that does not exist yet: say so instead of asking for a password in vain. */
+    const requestStepUp = () => {
+        if (nativeMfaContent.stepUpAvailable) setMfaOpen(true);
+        else toast({ variant: "destructive", title: nativeMfaContent.unavailableTitle, description: nativeMfaContent.unavailableDescription });
+    };
     const [userRole] = useState<"patient" | "doctor">(() =>
         (localUser.role === 'doctor' || localUser.role === 'provider') ? 'doctor' : 'patient'
     );
@@ -284,15 +290,7 @@ export default function Settings() {
         }
     };
 
-    const handleLogout = async () => {
-        try {
-            await signOut();
-            // ─── SECURE STORAGE FIX ───
-            // ORIGINAL: localStorage.removeItem('user');
-            clearAllSensitive();
-            navigate("/");
-        } catch (error) { console.error("Sign out error", error); }
-    };
+    const handleLogout = useSignOut();
 
     const handleDiscard = () => {
         setIsLoading(true);
@@ -328,7 +326,7 @@ export default function Settings() {
             URL.revokeObjectURL(url);
             toast({ title: "Export Complete", description: "Your data has been downloaded as a FHIR R4 JSON bundle." });
         } catch (error: any) {
-            if (isMfaStepUpRequired(error)) setMfaOpen(true);
+            if (isMfaStepUpRequired(error)) requestStepUp();
             else toast({ variant: "destructive", title: "Export Failed", description: error?.message || "Could not export your data." });
         } finally {
             setIsExporting(false);
@@ -348,7 +346,7 @@ export default function Settings() {
                     toast({ title: "Erasure request recorded", description: "Your request is pending review or processing. Erasure has not been confirmed." });
                 }
             } catch (e) {
-                if (isMfaStepUpRequired(e)) setMfaOpen(true);
+                if (isMfaStepUpRequired(e)) requestStepUp();
                 else toast({ variant: "destructive", title: "Error", description: "Could not complete deletion." });
             }
         } else if (closureStatus === "APPROVED_FOR_DELETION") {
@@ -445,7 +443,7 @@ export default function Settings() {
 
                         {userRole === 'doctor' && closureStatus === "PENDING_CLOSURE" && (
                             <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200 mb-4">
-                                <Loader2 className="h-4 w-4 text-amber-600 mt-0.5 flex-shrink-0 animate-spin" />
+                                <Loader2 className="h-4 w-4 text-amber-700 mt-0.5 flex-shrink-0 animate-spin" />
                                 <div>
                                     <p className="text-sm font-medium text-amber-800">Closure Request Pending</p>
                                     <p className="text-xs text-amber-700">
@@ -458,7 +456,7 @@ export default function Settings() {
 
                         {userRole === 'doctor' && closureStatus === "APPROVED_FOR_DELETION" && (
                             <div className="flex items-start gap-2 p-3 rounded-lg bg-green-50 border border-green-200 mb-4">
-                                <Save className="h-4 w-4 text-green-600 mt-0.5 flex-shrink-0" />
+                                <Save className="h-4 w-4 text-green-700 mt-0.5 flex-shrink-0" />
                                 <div>
                                     <p className="text-sm font-medium text-green-800">Closure Approved</p>
                                     <p className="text-xs text-green-700">
@@ -492,7 +490,7 @@ export default function Settings() {
                             variant="destructive"
                             onClick={handleDeleteAccount}
                             disabled={closureStatus === "PENDING_CLOSURE"}
-                            className="bg-red-600 hover:bg-red-700 shadow-sm"
+                            className="bg-red-600 hover:bg-red-800 shadow-sm"
                         >
                             {userRole === 'patient'
                                 ? 'Delete My Account'

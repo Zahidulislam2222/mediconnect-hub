@@ -6,6 +6,8 @@ import { HttpResponseError } from './api';
 
 const text = z.string().min(1);
 export const nativeMfaContent = z.object({ completeEndpoint: z.string().regex(/^\/[A-Za-z0-9/_-]+$/),
+  // The service has no completion route yet (Phase 7 route check, 2026-12-22); true only once it is deployed.
+  stepUpAvailable: z.boolean(), unavailableTitle: text, unavailableDescription: text,
   title: text, description: text, passwordLabel: text, codeLabel: text, continueLabel: text,
   verifyLabel: text, cancelLabel: text, error: text, verifiedTitle: text, verifiedDescription: text, stepUpCode: text,
 }).strict().parse(rawContent);
