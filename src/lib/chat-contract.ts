@@ -1,6 +1,6 @@
 /**
  * Contract for POST /chat/ws-event (communication-service, backend ChatWsEventBody in shared/validation.ts):
- * { type: 'message' | 'typing' | 'read', recipientId, content?, appointmentId? }. The backend drops unlisted keys,
+ * { type: 'message' | 'typing' | 'read', recipientId, content?, appointmentId?, messageId? }. The backend drops unlisted keys,
  * so the web must send exactly these field names (T7-22: the old { routeKey, body: { recipientId, text } } shape was
  * rejected on every send).
  */
@@ -15,14 +15,20 @@ export interface ChatMessagePayload {
     type: 'message';
     recipientId: string;
     content: string;
+    /** Chosen once per message and repeated on every resend, so the service stores the message once (T8-56). */
+    messageId: string;
 }
 
+/** Refusal code: this id was already used for a different message; nothing was stored. */
+export const MESSAGE_ID_REUSED = 'MESSAGE_ID_REUSED';
+export const newMessageId = (): string => crypto.randomUUID();
+
 /** Builds the send payload, or returns null when there is nothing valid to send. */
-export function buildChatMessagePayload(recipientId: string | null | undefined, text: string): ChatMessagePayload | null {
+export function buildChatMessagePayload(recipientId: string | null | undefined, text: string, messageId: string): ChatMessagePayload | null {
     const content = text.trim();
     const recipient = recipientId?.trim();
     if (!recipient || !content || content.length > CHAT_MESSAGE_MAX_LENGTH) return null;
-    return { type: 'message', recipientId: recipient, content };
+    return { type: 'message', recipientId: recipient, content, messageId };
 }
 
 interface ChatHistoryItem {
