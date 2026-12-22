@@ -7,15 +7,16 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const mocks = vi.hoisted(() => ({ currentUser: vi.fn(), navigate: vi.fn(), toast: vi.fn() }));
-vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate, useLocation: () => ({ state: null }) }));
+vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof import('react-router-dom')>(), useNavigate: () => mocks.navigate, useLocation: () => ({ state: null }) }));
 vi.mock('aws-amplify', () => ({ Amplify: { configure: vi.fn() } }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: mocks.currentUser, fetchAuthSession: vi.fn(), signIn: vi.fn(), signOut: vi.fn(), confirmSignIn: vi.fn() }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('@/lib/chatbot', () => ({ chatbotApi: { sendMessage: vi.fn() } }));
-vi.mock('@/lib/secure-storage', () => ({ getUser: () => null, setUser: vi.fn(), markAuthenticated: vi.fn(), clearAllSensitive: vi.fn() }));
+vi.mock('@/lib/secure-storage', () => ({ SESSION_CLEARED_EVENT: 'test-session-cleared', getUser: () => null, setUser: vi.fn(), markAuthenticated: vi.fn(), clearAllSensitive: vi.fn() }));
 vi.mock('@/config/env', () => ({ publicEnv: (name: string) => `test-${name.toLowerCase()}`, isStaticShowcaseBuild: false }));
 
+import { MemoryRouter } from 'react-router-dom';
 import { ChatWidget } from '@/components/chat/ChatWidget';
 import { LoginCard } from '@/components/auth/LoginCard';
 import AdminStaffAuth from '@/pages/AdminStaffAuth';
@@ -48,7 +49,7 @@ describe('public page accessibility regressions', () => {
   });
 
   it('the floating assistant launcher has an accessible name', () => {
-    render(<ChatWidget />);
+    render(<MemoryRouter><ChatWidget /></MemoryRouter>);
     expect(screen.getByRole('button', { name: /AI assistant/i })).toBeInTheDocument();
   });
 

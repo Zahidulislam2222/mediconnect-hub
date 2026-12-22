@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { controlLabels } from "@/lib/control-labels";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -244,7 +245,7 @@ export default function StaffDashboard() {
                     <h3 className="text-2xl font-bold mt-2">{openTasksCount}</h3>
                   </div>
                   <div className="p-2 bg-orange-50 rounded-lg">
-                    <ClipboardList className="h-5 w-5 text-orange-600" />
+                    <ClipboardList className="h-5 w-5 text-orange-700" />
                   </div>
                 </div>
               )}
@@ -262,7 +263,7 @@ export default function StaffDashboard() {
                     <h3 className="text-2xl font-bold mt-2">{inProgressCount}</h3>
                   </div>
                   <div className="p-2 bg-amber-50 rounded-lg">
-                    <Clock className="h-5 w-5 text-amber-600" />
+                    <Clock className="h-5 w-5 text-amber-700" />
                   </div>
                 </div>
               )}
@@ -343,7 +344,7 @@ export default function StaffDashboard() {
           <Card className="shadow-sm border-border/50">
             <CardHeader className="pb-2">
               <div className="flex items-center gap-2">
-                <ClipboardList className="h-5 w-5 text-orange-600" />
+                <ClipboardList className="h-5 w-5 text-orange-700" />
                 <div>
                   <CardTitle className="text-lg">My Tasks</CardTitle>
                   <CardDescription>Open and in-progress tasks</CardDescription>
@@ -412,11 +413,13 @@ export default function StaffDashboard() {
               {showNewAnnouncement && (
                 <div className="mb-4 p-3 border border-purple-200 rounded-lg bg-purple-50/30 space-y-2">
                   <Input
+                    aria-label={controlLabels.announcementTitle}
                     placeholder="Announcement title"
                     value={newAnnouncement.title}
                     onChange={(e) => setNewAnnouncement(prev => ({ ...prev, title: e.target.value }))}
                   />
                   <textarea
+                    aria-label={controlLabels.announcementContent}
                     placeholder="Content..."
                     value={newAnnouncement.content}
                     onChange={(e) => setNewAnnouncement(prev => ({ ...prev, content: e.target.value }))}
@@ -424,6 +427,7 @@ export default function StaffDashboard() {
                   />
                   <div className="flex items-center gap-2">
                     <select
+                      aria-label={controlLabels.announcementPriority}
                       value={newAnnouncement.priority}
                       onChange={(e) => setNewAnnouncement(prev => ({ ...prev, priority: e.target.value }))}
                       className="text-sm border rounded-md p-1.5 bg-background"
@@ -468,7 +472,7 @@ export default function StaffDashboard() {
                       <p className="text-xs text-muted-foreground">
                         {truncate(announcement.content, 100)}
                       </p>
-                      <p className="text-xs text-muted-foreground/60">
+                      <p className="text-xs text-muted-foreground">
                         {formatDate(announcement.createdAt)}
                       </p>
                     </div>

@@ -5,6 +5,7 @@ import { ScrollText, Search, Filter, RefreshCw } from "lucide-react";
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { controlLabels } from "@/lib/control-labels";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -192,7 +193,7 @@ export default function AdminAuditLogs() {
                                     Action Type
                                 </label>
                                 <Select value={selectedAction} onValueChange={setSelectedAction}>
-                                    <SelectTrigger>
+                                    <SelectTrigger aria-label={controlLabels.actionType}>
                                         <SelectValue placeholder="All actions" />
                                     </SelectTrigger>
                                     <SelectContent>

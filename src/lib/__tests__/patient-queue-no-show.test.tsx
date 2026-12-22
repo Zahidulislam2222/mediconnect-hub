@@ -38,9 +38,10 @@ beforeEach(() => { vi.clearAllMocks(); });
 afterEach(cleanup);
 
 describe('no-show policy', () => {
-  it('matches the booking service rules (cancellation-policy.ts: 10 minutes; 24 hours; its GP specialties)', () => {
-    expect(policySource).toEqual({ noShowAfterMinutes: 10, patientCancellationNoticeHours: 24,
-      freeVisitSpecialties: ['general_practice', 'family_medicine', 'internal_medicine', 'primary_care'] });
+  it('matches the booking service rules (cancellation-policy.ts: 10 minutes; 24 hours; check-in 60 before to 30 after; its GP specialties)', () => {
+    expect(policySource).toEqual({ noShowAfterMinutes: 10, checkInOpensBeforeStartMinutes: 60, checkInClosesAfterStartMinutes: 30, patientCancellationNoticeHours: 24,
+      freeVisitSpecialties: ['general_practice', 'family_medicine', 'internal_medicine', 'primary_care'],
+      specialtyAliases: { gp: 'general_practice', g_p: 'general_practice', general_practitioner: 'general_practice' } });
   });
 
   it('judges the window by timeSlot, like the service, when both times are present', () => {

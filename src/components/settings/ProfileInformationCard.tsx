@@ -1,6 +1,7 @@
 import React from "react";
 import { User, Mail, Phone, MapPin, Camera, Lock } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { controlLabels } from "@/lib/control-labels";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -62,13 +63,14 @@ export const ProfileInformationCard: React.FC<ProfileInformationCardProps> = ({
                 {getInitials(formData.name)}
               </AvatarFallback>
             </Avatar>
-            <div
+            <button
+              type="button"
+              aria-label={controlLabels.changePhoto}
               className="absolute bottom-0 right-0 p-2 bg-primary text-white rounded-full shadow-md cursor-pointer hover:bg-primary/90 transition-transform active:scale-95 z-10"
               onClick={() => fileInputRef.current?.click()}
-              title="Change Photo"
             >
-              <Camera className="h-4 w-4" />
-            </div>
+              <Camera aria-hidden="true" className="h-4 w-4" />
+            </button>
             <input
               type="file"
               ref={fileInputRef}
@@ -80,8 +82,7 @@ export const ProfileInformationCard: React.FC<ProfileInformationCardProps> = ({
           <div className="space-y-1">
             <h3 className="font-medium text-lg">Profile Picture</h3>
             <p className="text-sm text-muted-foreground">
-              JPG or PNG. Max size 2MB. <br />
-              <span className="text-xs italic text-primary/70">Secure regional storage active.</span>
+              JPG or PNG. Max size 2MB.
             </p>
           </div>
         </div>

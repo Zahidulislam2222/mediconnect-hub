@@ -15,6 +15,7 @@ import {
     CardTitle, 
     CardDescription 
 } from "@/components/ui/card";
+import { controlLabels } from "@/lib/control-labels";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 
@@ -63,6 +64,7 @@ export const IntegrationsAndAlertsCard: React.FC<IntegrationsAndAlertsCardProps>
                             </div>
                         </div>
                         <Switch
+                            aria-label={controlLabels.emailAlerts}
                             checked={preferences.email}
                             onCheckedChange={(c) => setPreferences({ ...preferences, email: c })}
                             className="data-[state=checked]:bg-primary"
@@ -79,6 +81,7 @@ export const IntegrationsAndAlertsCard: React.FC<IntegrationsAndAlertsCardProps>
                             </div>
                         </div>
                         <Switch
+                            aria-label={controlLabels.smsAlerts}
                             checked={preferences.sms}
                             onCheckedChange={(c) => setPreferences({ ...preferences, sms: c })}
                             className="data-[state=checked]:bg-primary"
@@ -107,7 +110,7 @@ export const IntegrationsAndAlertsCard: React.FC<IntegrationsAndAlertsCardProps>
                         }`}>
                             <div className="flex items-center gap-5 mb-4 md:mb-0">
                                 <div className={`p-4 rounded-full shadow-inner ${
-                                    calendarConnected ? 'bg-white text-green-600' : 'bg-muted text-muted-foreground'
+                                    calendarConnected ? 'bg-white text-green-700' : 'bg-muted text-muted-foreground'
                                 }`}>
                                     {calendarConnected ? <CheckCircle className="h-7 w-7" /> : <Calendar className="h-7 w-7" />}
                                 </div>
@@ -143,7 +146,7 @@ export const IntegrationsAndAlertsCard: React.FC<IntegrationsAndAlertsCardProps>
                             )}
                         </div>
                         
-                        <p className="mt-4 text-[10px] text-center text-muted-foreground uppercase font-semibold tracking-tighter opacity-70">
+                        <p className="mt-4 text-[10px] text-center text-muted-foreground uppercase font-semibold tracking-tighter">
                             {privacyNotices.encryptionDescription}
                         </p>
                     </CardContent>

@@ -194,7 +194,7 @@ export default function AdminClosures() {
                                                         <Button
                                                             size="sm"
                                                             variant="default"
-                                                            className="bg-green-600 hover:bg-green-700"
+                                                            className="bg-green-700 hover:bg-green-800"
                                                             onClick={() => openDecisionDialog(doctor, "approve")}
                                                         >
                                                             <CheckCircle className="mr-1 h-3 w-3" />
@@ -244,7 +244,7 @@ export default function AdminClosures() {
                         </p>
                         {dialogAction === "approve" && (
                             <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200">
-                                <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 flex-shrink-0" />
+                                <AlertTriangle className="h-4 w-4 text-amber-700 mt-0.5 flex-shrink-0" />
                                 <p className="text-xs text-amber-700">
                                     Once approved, the doctor can permanently delete their account, anonymizing all appointment
                                     records and erasing their identity from the platform. This cannot be undone.
@@ -269,7 +269,7 @@ export default function AdminClosures() {
                         </Button>
                         <Button
                             variant={dialogAction === "approve" ? "default" : "destructive"}
-                            className={dialogAction === "approve" ? "bg-green-600 hover:bg-green-700" : ""}
+                            className={dialogAction === "approve" ? "bg-green-700 hover:bg-green-800" : ""}
                             onClick={handleDecision}
                             disabled={reason.length < 10 || submitting}
                         >
@@ -336,7 +336,7 @@ export default function AdminClosures() {
                                 </h4>
                                 {futureAppointments.length > 0 && (
                                     <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200 mb-3">
-                                        <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 flex-shrink-0" />
+                                        <AlertTriangle className="h-4 w-4 text-amber-700 mt-0.5 flex-shrink-0" />
                                         <p className="text-xs text-amber-700">
                                             This doctor has {futureAppointments.length} future appointment(s).
                                             Patients with upcoming appointments should be notified or reassigned before approval.
@@ -373,7 +373,7 @@ export default function AdminClosures() {
                             <>
                                 <Button
                                     variant="default"
-                                    className="bg-green-600 hover:bg-green-700"
+                                    className="bg-green-700 hover:bg-green-800"
                                     onClick={() => {
                                         setDetailOpen(false);
                                         openDecisionDialog(detailData, "approve");

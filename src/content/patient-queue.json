@@ -23,6 +23,8 @@
   "updateUnconfirmedTitle": "Update outcome unconfirmed",
   "updateUnconfirmedDescription": "We could not confirm this change. Refresh the queue and check the appointment before trying again.",
   "summaryCancelledHeading": "Cancelled / No-Show ({count})",
+  "summaryDescription": "Appointments of today that have ended ({date}).",
+  "summaryCompleted": "Completed",
   "summaryCancelled": "Cancelled",
   "summaryNoShow": "No-show",
   "summaryDoctorFault": "Doctor missed"

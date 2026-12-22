@@ -29,10 +29,10 @@ export function DiscountBanner({ doctorFee, doctorSpecialty }: DiscountBannerPro
     if (hasFreeGpVisit) {
         return (
             <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                <Tag className="h-4 w-4 text-emerald-600 flex-shrink-0" />
+                <Tag className="h-4 w-4 text-emerald-700 flex-shrink-0" />
                 <div className="text-sm">
                     <span className="font-medium text-emerald-700">Free GP Visit</span>
-                    <span className="text-emerald-600 ml-1">
+                    <span className="text-emerald-700 ml-1">
                         - Included with Premium ({subscription.freeGpVisitsRemaining} remaining this month)
                     </span>
                 </div>

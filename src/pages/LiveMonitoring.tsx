@@ -26,6 +26,7 @@ import {
 } from "recharts";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { controlLabels, labelFor } from "@/lib/control-labels";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -136,7 +137,7 @@ export default function LiveMonitoring() {
                     const uniqueIds = Array.from(uniquePatientsMap.keys());
                     if (uniqueIds.length > 0) {
                         const profilePromises = uniqueIds.map(pid =>
-                            api.get(`/register-patient?id=${pid}`).catch(() => null)
+                            api.get(`/patients/${encodeURIComponent(pid)}`).catch(() => null)
                         );
                         const profiles = await Promise.all(profilePromises);
 
@@ -270,7 +271,7 @@ useEffect(() => {
             await getCurrentUser();
 
             const [profileRes, vitalsRes] = await Promise.allSettled([
-                api.get(`/register-patient?id=${patientId}`),
+                api.get(`/patients/${encodeURIComponent(patientId)}`),
                 api.get(`/vitals?patientId=${patientId}&limit=20`)
             ]);
 
@@ -413,13 +414,13 @@ useEffect(() => {
                                     </Avatar>
                                     <div>
                                         <div className="text-xl font-bold capitalize">{pt.name}</div>
-                                        <p className="text-xs text-green-600 font-medium mt-1">
+                                        <p className="text-xs text-green-700 font-medium mt-1">
                                             Click to Monitor
                                         </p>
                                     </div>
                                 </div>
-                                <Button className="w-full mt-4" variant="secondary">
-                                    View Vitals <ArrowRight className="ml-2 h-4 w-4" />
+                                <Button className="w-full mt-4" variant="secondary" aria-label={labelFor('monitorPatientOf', pt.name)}>
+                                    {controlLabels.monitorPatient} <ArrowRight className="ml-2 h-4 w-4" />
                                 </Button>
                             </CardContent>
                         </Card>
@@ -491,7 +492,7 @@ useEffect(() => {
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-card p-4 rounded-xl border shadow-sm">
                     <div className="flex items-center gap-4">
                         {/* UPDATE: Back Button now clears the ID to show list */}
-                        <Button variant="ghost" size="icon" onClick={() => navigate("/live-monitoring")}>
+                        <Button variant="ghost" size="icon" aria-label={controlLabels.backToPatients} onClick={() => navigate("/live-monitoring")}>
                             <ArrowLeft className="h-5 w-5" />
                         </Button>
                         <Avatar className="h-12 w-12 border-2 border-primary/10">
@@ -648,14 +649,14 @@ useEffect(() => {
                             </CardHeader>
                             <CardContent className="space-y-3">
                                 <Button
-                                    className="w-full bg-red-600 hover:bg-red-700 text-white shadow-md"
+                                    className="w-full bg-red-600 hover:bg-red-800 text-white shadow-md"
                                     onClick={handleEmergencyDispatch}
                                     disabled={emergencyLoading}
                                 >
                                     {emergencyLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                                     {emergencyLoading ? "Dispatching..." : "Dispatch Emergency Unit"}
                                 </Button>
-                                <p className="text-xs text-red-600/80 text-center">
+                                <p className="text-xs text-red-700 text-center">
                                     Pressing this triggers an immediate alert to the On-Call ER Team.
                                 </p>
                             </CardContent>

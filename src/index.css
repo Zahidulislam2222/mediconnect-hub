@@ -32,13 +32,14 @@
     --accent: 221 83% 53%;
     --accent-foreground: 0 0% 100%;
 
-    --destructive: 0 84% 60%;
+    /* Also used as text, on white and on a 10% tint: at least 4.5:1 (WCAG 1.4.3). Same for success and warning. */
+    --destructive: 0 72% 45%;
     --destructive-foreground: 0 0% 100%;
 
-    --success: 142 71% 45%;
+    --success: 142 72% 27%;
     --success-foreground: 0 0% 100%;
 
-    --warning: 38 92% 50%;
+    --warning: 32 95% 32%;
     --warning-foreground: 0 0% 100%;
 
     --info: 199 89% 48%;
@@ -213,7 +214,7 @@
   }
 
   .nav-item-inactive {
-    @apply text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground;
+    @apply text-sidebar-foreground/80 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground;
   }
 
   /* Consultation video */

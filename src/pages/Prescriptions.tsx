@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { getCurrentUser, signOut, fetchAuthSession } from 'aws-amplify/auth';
+import { getCurrentUser, fetchAuthSession } from 'aws-amplify/auth';
 import {
     Pill, FileSignature, AlertTriangle, CheckCircle2,
     Plus, RefreshCw, Loader2, ClipboardList,
@@ -9,6 +9,7 @@ import {
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Button } from "@/components/ui/button";
+import { controlLabels, labelFor } from "@/lib/control-labels";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -17,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
 
 import { api, isRejection, rejectionReason } from "@/lib/api";
@@ -32,6 +34,7 @@ const patientLabel = (patient: { name?: string | null }): string => patient.name
 export default function Prescriptions() {
     const navigate = useNavigate();
     const { toast } = useToast();
+    const endSession = useSignOut();
 
     // --- STATE ---
     const [user, setUser] = useState<any>({ name: "Doctor", id: "" });
@@ -118,7 +121,7 @@ export default function Prescriptions() {
                 const uniqueIds = Array.from(uniqueMap.keys());
                 if (uniqueIds.length > 0) {
                     const profilePromises = uniqueIds.map(pid =>
-                        api.get(`/register-patient?id=${pid}`).catch(() => null)
+                        api.get(`/patients/${encodeURIComponent(pid)}`).catch(() => null)
                     );
                     const profiles = await Promise.all(profilePromises);
 
@@ -321,7 +324,7 @@ export default function Prescriptions() {
             userRole="doctor"
             userName={user.name}
             userAvatar={user.avatar}
-            onLogout={async () => { await signOut(); navigate("/"); }}
+            onLogout={endSession}
         >
             <div className="space-y-6 animate-fade-in pb-10">
 
@@ -385,7 +388,7 @@ export default function Prescriptions() {
                                                         </span>
                                                     </div>
                                                 </div>
-                                                <Button variant="ghost" size="icon">
+                                                <Button variant="ghost" size="icon" aria-label={labelFor('openPrescriptions', patientLabel(patient))}>
                                                     <ArrowLeft className="h-4 w-4 rotate-180 text-slate-400" />
                                                 </Button>
                                             </CardContent>
@@ -407,7 +410,7 @@ export default function Prescriptions() {
                                     size="icon"
                                     onClick={() => setSelectedPatient(null)} // GO BACK TO LIST
                                     className="h-9 w-9"
-                                    title="Back to Patient List"
+                                    aria-label={controlLabels.backToPatients}
                                 >
                                     <ArrowLeft className="h-4 w-4" />
                                 </Button>
@@ -464,7 +467,7 @@ export default function Prescriptions() {
                                                 <CardHeader className="pb-2 flex flex-row items-start justify-between">
                                                     <div className="flex items-center gap-3">
                                                         <div className="bg-green-50 p-2 rounded-lg">
-                                                            <Pill className="h-5 w-5 text-green-600" />
+                                                            <Pill className="h-5 w-5 text-green-700" />
                                                         </div>
                                                         <div>
                                                             <CardTitle className="text-base">{rx.medication}</CardTitle>
@@ -492,7 +495,7 @@ export default function Prescriptions() {
                             <TabsContent value="refills" className="space-y-4">
                                 {refillRx.length === 0 ? (
                                     <div className="text-center py-16 bg-slate-50/50 rounded-xl border border-dashed">
-                                        <CheckCircle2 className="h-10 w-10 mx-auto text-green-500/50 mb-2" />
+                                        <CheckCircle2 className="h-10 w-10 mx-auto text-green-700 mb-2" />
                                         <p className="text-slate-500">{copy.refillEmpty}</p>
                                     </div>
                                 ) : (
@@ -503,7 +506,7 @@ export default function Prescriptions() {
                                             <Card key={rx.prescriptionId} className="border-l-4 border-l-orange-500 shadow-sm flex flex-col md:flex-row items-center p-4 gap-4 bg-white">
                                                 <div className="flex-1">
                                                     <div className="flex items-center gap-2 mb-1">
-                                                        <Badge variant="outline" className="text-orange-600 bg-orange-50 border-orange-200">
+                                                        <Badge variant="outline" className="text-orange-700 bg-orange-50 border-orange-200">
                                                             {awaitingPayment ? copy.refillAwaitingPayment : copy.legacyRefillRequested}
                                                         </Badge>
                                                         <span className="text-xs text-slate-400">{new Date(rx.updatedAt || rx.timestamp).toLocaleDateString()}</span>
@@ -519,7 +522,7 @@ export default function Prescriptions() {
                                                     </Button>
                                                 ) : (
                                                     <Button
-                                                        className="bg-green-600 hover:bg-green-700 text-white"
+                                                        className="bg-green-700 hover:bg-green-800 text-white"
                                                         disabled={rowBusy(rx.prescriptionId)}
                                                         onClick={() => handleApproveRefill(rx)}
                                                     >

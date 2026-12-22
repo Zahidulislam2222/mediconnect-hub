@@ -38,7 +38,7 @@ export function PatientCard({ patient, isUpcoming = false, isMissed = false, pat
 
     if (!isUpcoming) {
         if (diffMins > 10) timeStatus = { text: `LATE (+${diffMins}m)`, color: "text-red-600 bg-red-50 border-red-200", icon: AlertCircle };
-        else if (diffMins < -10) timeStatus = { text: "Early Arrival", color: "text-emerald-600 bg-emerald-50 border-emerald-200", icon: CheckCircle2 };
+        else if (diffMins < -10) timeStatus = { text: "Early Arrival", color: "text-emerald-700 bg-emerald-50 border-emerald-200", icon: CheckCircle2 };
     } else {
         timeStatus = { text: aptDate.toLocaleDateString(), color: "text-gray-600 bg-gray-50 border-gray-200", icon: CalendarDays };
     }
@@ -114,7 +114,7 @@ export function PatientCard({ patient, isUpcoming = false, isMissed = false, pat
                     {patient.status === 'IN_PROGRESS' ? (
                         <Button
                             onClick={() => onUpdateStatus(patient.appointmentId, 'COMPLETED', patient.patientName)}
-                            className="bg-emerald-600 hover:bg-emerald-700 text-white min-w-[120px]"
+                            className="bg-emerald-700 hover:bg-emerald-800 text-white min-w-[120px]"
                             disabled={!!processingId}
                         >
                             {processingId === patient.appointmentId ? <Loader2 className="h-4 w-4 animate-spin" /> : "Complete Visit"}
@@ -122,7 +122,7 @@ export function PatientCard({ patient, isUpcoming = false, isMissed = false, pat
                     ) : isMissed ? null : (
                         <Button
                             onClick={() => onUpdateStatus(patient.appointmentId, 'IN_PROGRESS', patient.patientName)}
-                            className={cn("min-w-[120px] text-white", patient.patientArrived ? "bg-green-600 hover:bg-green-700 animate-pulse" : "bg-blue-600 hover:bg-blue-700")}
+                            className={cn("min-w-[120px] text-white", patient.patientArrived ? "bg-green-700 hover:bg-green-800 animate-pulse" : "bg-blue-600 hover:bg-blue-700")}
                             disabled={!!processingId || isUpcoming}
                         >
                             {processingId === patient.appointmentId ? <Loader2 className="h-4 w-4 animate-spin" /> : (
@@ -138,7 +138,7 @@ export function PatientCard({ patient, isUpcoming = false, isMissed = false, pat
                             </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => navigate(`/patient-records`, { state: { patientId: patient.patientId } })}>
+                            <DropdownMenuItem onClick={() => navigate(`/patient-records?patientId=${encodeURIComponent(patient.patientId)}`)}>
                                 {queueText('viewHistory')}
                             </DropdownMenuItem>
                             {noShowAllowed && (

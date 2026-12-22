@@ -11,6 +11,7 @@ import {
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Button } from "@/components/ui/button";
+import { controlLabels, labelFor } from "@/lib/control-labels";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -108,7 +109,7 @@ export default function PatientRecords() {
             if (uniqueIds.length > 0) {
                 // Fetch all profiles in parallel
                 const profilePromises = uniqueIds.map(pid =>
-                    api.get(`/register-patient?id=${pid}`).catch(() => null)
+                    api.get(`/patients/${encodeURIComponent(pid)}`).catch(() => null)
                 );
                 const profiles = await Promise.all(profilePromises);
 
@@ -143,7 +144,7 @@ export default function PatientRecords() {
         const version = ++detailsVersion.current;
         const current = () => version === detailsVersion.current && selectedIdRef.current === pid;
         const [profile, documents, measurements] = await Promise.allSettled([
-            api.get(`/register-patient?id=${encodeURIComponent(pid)}`),
+            api.get(`/patients/${encodeURIComponent(pid)}`),
             api.post('/ehr', { action: 'list_records', patientId: pid }),
             api.get(`/vitals?patientId=${encodeURIComponent(pid)}`),
         ]);
@@ -425,6 +426,7 @@ export default function PatientRecords() {
                         <div className="relative">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                             <Input
+                                aria-label={controlLabels.findPatient}
                                 placeholder="Find patient..."
                                 className="pl-9 bg-slate-50"
                                 value={searchQuery}
@@ -444,11 +446,13 @@ export default function PatientRecords() {
                             </div>
                         ) : (
                             filteredPatients.map((p) => (
-                                <div
+                                <button
+                                    type="button"
                                     key={p.id}
                                     onClick={() => setSelectedPatientId(p.id)}
+                                    aria-current={selectedPatientId === p.id ? "true" : undefined}
                                     className={cn(
-                                        "p-4 flex items-center gap-3 cursor-pointer border-l-4 transition-all hover:bg-white border-b border-b-slate-100",
+                                        "w-full text-left p-4 flex items-center gap-3 cursor-pointer border-l-4 transition-all hover:bg-white border-b border-b-slate-100",
                                         selectedPatientId === p.id
                                             ? "bg-white border-l-primary shadow-sm"
                                             : "border-l-transparent"
@@ -463,10 +467,10 @@ export default function PatientRecords() {
                                         </AvatarFallback>
                                     </Avatar>
                                     <div className="flex-1 min-w-0">
-                                        <h4 className="font-semibold text-sm text-slate-900">{p.name}</h4>
+                                        <p className="font-semibold text-sm text-slate-900">{p.name}</p>
                                         <p className="text-[10px] text-muted-foreground">Last: {new Date(p.lastVisit).toLocaleDateString()}</p>
                                     </div>
-                                </div>
+                                </button>
                             ))
                         )}
                     </div>
@@ -487,6 +491,7 @@ export default function PatientRecords() {
                                         variant="ghost"
                                         size="icon"
                                         className="md:hidden -ml-3"
+                                        aria-label={controlLabels.backToPatients}
                                         onClick={() => setSelectedPatientId(null)}
                                     >
                                         <ChevronLeft className="h-5 w-5" />
@@ -606,7 +611,7 @@ export default function PatientRecords() {
                                                                 {/* 🟢 CHANGE START: SMART ICON LOGIC */}
                                                                 <div className="aspect-square bg-slate-50 rounded-lg flex items-center justify-center mb-2">
                                                                     {doc.type === 'NOTE' ? (
-                                                                        <FileText className="h-8 w-8 text-amber-600" />
+                                                                        <FileText className="h-8 w-8 text-amber-700" />
                                                                     ) : doc.fileType?.includes("image") ? (
                                                                         <ImageIcon className="h-8 w-8 text-blue-400" />
                                                                     ) : (
@@ -623,7 +628,7 @@ export default function PatientRecords() {
                                                                 <p className="text-[10px] text-muted-foreground">{new Date(doc.createdAt).toLocaleDateString()}</p>
                                                                 {/* Open Button */}
                                                                 <div
-                                                                    className="absolute inset-0 bg-black/5 rounded-xl opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity cursor-pointer"
+                                                                    className="absolute inset-0 bg-black/5 rounded-xl opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center justify-center transition-opacity cursor-pointer"
                                                                     onClick={() => {
     if (doc.type === 'NOTE') {
         setSelectedNote(doc);
@@ -638,11 +643,11 @@ export default function PatientRecords() {
 }}
                                                                 >
                                                                     {isApproved ? (
-                                                                        <Button variant="secondary" size="icon" className="h-8 w-8 rounded-full shadow-sm">
+                                                                        <Button variant="secondary" size="icon" className="h-8 w-8 rounded-full shadow-sm" aria-label={labelFor('openItem', doc.resource?.description || doc.fileName || doc.type)}>
                                                                             <Eye className="h-4 w-4" />
                                                                         </Button>
                                                                     ) : (
-                                                                        <Button variant="destructive" size="icon" className="h-8 w-8 rounded-full shadow-sm">
+                                                                        <Button variant="destructive" size="icon" className="h-8 w-8 rounded-full shadow-sm" aria-label={labelFor('openRestricted', doc.resource?.description || doc.fileName || doc.type)}>
                                                                             <Lock className="h-4 w-4" />
                                                                         </Button>
                                                                     )}
@@ -774,7 +779,7 @@ export default function PatientRecords() {
                                                                 onClick={() => handleRunPrediction("NO_SHOW")}
                                                                 disabled={isAnalyzing || !completeVitals(vitals)}
                                                             >
-                                                                <Clock className="h-4 w-4 mr-2 text-orange-500" />
+                                                                <Clock className="h-4 w-4 mr-2 text-orange-700" />
                                                                 No-Show Probability
                                                             </Button>
                                                         </div>
@@ -830,7 +835,7 @@ export default function PatientRecords() {
                                                         <Brain className="h-12 w-12 mx-auto mb-3 text-slate-300" />
                                                         <p className="font-medium text-slate-500">Clinical Decision Support</p>
                                                         {!completeVitals(vitals) ? (
-                                                            <Badge variant="outline" className="mt-2 text-orange-500 border-orange-200">
+                                                            <Badge variant="outline" className="mt-2 text-orange-700 border-orange-200">
                                                                 Measurements incomplete
                                                             </Badge>
                                                         ) : (
@@ -862,7 +867,7 @@ export default function PatientRecords() {
                     <DialogContent className="max-w-2xl">
                         <DialogHeader>
                             <DialogTitle className="flex items-center gap-2">
-                                <FileText className="h-5 w-5 text-amber-500" />
+                                <FileText className="h-5 w-5 text-amber-700" />
                                 {selectedNote.resource?.description || selectedNote.fileName || "Clinical Note"}
                             </DialogTitle>
                             <DialogDescription>

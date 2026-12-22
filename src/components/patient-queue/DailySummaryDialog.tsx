@@ -18,15 +18,17 @@ interface Props {
 }
 
 export function DailySummaryDialog({ show, onOpenChange, fullHistory }: Props) {
-    const completed = fullHistory.filter(a => a.status === 'COMPLETED');
-    const cancelled = fullHistory.filter(a => Object.prototype.hasOwnProperty.call(ENDED_WITHOUT_VISIT, a.status));
+    const today = new Date().toDateString();
+    const endedToday = fullHistory.filter(a => new Date(getAptTime(a)).toDateString() === today);
+    const completed = endedToday.filter(a => a.status === 'COMPLETED');
+    const cancelled = endedToday.filter(a => Object.prototype.hasOwnProperty.call(ENDED_WITHOUT_VISIT, a.status));
 
     return (
         <Dialog open={show} onOpenChange={onOpenChange}>
             <DialogContent className="max-w-2xl bg-white max-h-[80vh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle>Daily Practice Summary</DialogTitle>
-                    <DialogDescription>Patients processed today ({new Date().toLocaleDateString()}).</DialogDescription>
+                    <DialogDescription>{queueText('summaryDescription', { date: new Date().toLocaleDateString() })}</DialogDescription>
                 </DialogHeader>
 
                 <div className="space-y-4">
@@ -45,7 +47,7 @@ export function DailySummaryDialog({ show, onOpenChange, fullHistory }: Props) {
                                                 <p className="text-xs text-muted-foreground">{new Date(getAptTime(apt)).toLocaleTimeString()}</p>
                                             </div>
                                         </div>
-                                        <Badge className="bg-emerald-200 text-emerald-800 border-none">Billed</Badge>
+                                        <Badge className="bg-emerald-200 text-emerald-800 border-none">{queueText('summaryCompleted')}</Badge>
                                     </div>
                                 ))}
                             </div>

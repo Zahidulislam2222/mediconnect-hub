@@ -49,9 +49,9 @@ interface PlatformConfig {
 const statusIcon = (status: string) => {
     switch (status) {
         case "UP":
-            return <CheckCircle className="h-4 w-4 text-emerald-600" />;
+            return <CheckCircle className="h-4 w-4 text-emerald-700" />;
         case "DEGRADED":
-            return <AlertTriangle className="h-4 w-4 text-amber-600" />;
+            return <AlertTriangle className="h-4 w-4 text-amber-700" />;
         case "DOWN":
             return <XCircle className="h-4 w-4 text-red-600" />;
         default:
@@ -339,7 +339,7 @@ export default function AdminSystemHealth() {
                 {/* Section 2: Live Health Check */}
                 <div className="space-y-4">
                     <h2 className="text-lg font-semibold flex items-center gap-2">
-                        <Wifi className="h-5 w-5 text-green-600" />
+                        <Wifi className="h-5 w-5 text-green-700" />
                         Live Health Check
                     </h2>
                     {loadingHealth ? (
@@ -372,7 +372,7 @@ export default function AdminSystemHealth() {
                                                 service.status === "UP" ? "bg-emerald-100 text-emerald-700" :
                                                 service.status === "DEGRADED" ? "bg-amber-100 text-amber-700" :
                                                 service.status === "DOWN" ? "bg-red-100 text-red-700" :
-                                                "bg-slate-100 text-slate-500"
+                                                "bg-slate-100 text-slate-600"
                                             )}>
                                                 {service.status}
                                             </Badge>
@@ -384,8 +384,8 @@ export default function AdminSystemHealth() {
                                             <Clock className="h-3 w-3" />
                                             Latency: <span className={cn(
                                                 "font-medium",
-                                                service.latencyMs < 100 ? "text-emerald-600" :
-                                                service.latencyMs < 500 ? "text-amber-600" :
+                                                service.latencyMs < 100 ? "text-emerald-700" :
+                                                service.latencyMs < 500 ? "text-amber-700" :
                                                 "text-red-600"
                                             )}>{service.latencyMs}ms</span>
                                         </p>
@@ -463,7 +463,7 @@ export default function AdminSystemHealth() {
                                                     "text-xs shrink-0",
                                                     enabled
                                                         ? "bg-emerald-100 text-emerald-700"
-                                                        : "bg-slate-100 text-slate-500"
+                                                        : "bg-slate-100 text-slate-600"
                                                 )}>
                                                     {enabled ? "ON" : "OFF"}
                                                 </Badge>

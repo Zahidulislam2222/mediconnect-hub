@@ -28,12 +28,14 @@ import {
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { labelFor } from "@/lib/control-labels";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
+import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 import { getUser, setUser as setStoredUser, clearAllSensitive, SESSION_CLEARED_EVENT } from "@/lib/secure-storage";
@@ -110,7 +112,7 @@ export default function HealthRecords() {
 
       // A. Fetch Profile for Avatar/Name
       try {
-        const profile: any = await api.get(`/register-patient?id=${userId}`);
+        const profile: any = await api.get(`/patients/${encodeURIComponent(userId)}`);
         const userData = { name: profile.name || "Patient", id: userId, avatar: profile.avatar };
 
         setUser(userData);
@@ -209,9 +211,7 @@ export default function HealthRecords() {
     }
   };
 
-  const handleLogout = () => {
-    navigate("/");
-  };
+  const handleLogout = useSignOut();
 
   // --- HELPER: Initials ---
   const getInitials = (name: string) => name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
@@ -346,7 +346,7 @@ export default function HealthRecords() {
       <div className="space-y-6 animate-fade-in">
 
         {/* Top Stats Banner */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Card className="bg-primary/5 border-primary/20">
             <CardContent className="p-4 flex items-center gap-4">
               <div className="h-10 w-10 rounded-full bg-primary/20 flex items-center justify-center text-primary">
@@ -366,17 +366,6 @@ export default function HealthRecords() {
               <div>
                 <p className="text-sm text-muted-foreground">Imaging Scans</p>
                 <p className="text-2xl font-bold">{records.filter(r => r.fileType?.includes('image')).length}</p>
-              </div>
-            </CardContent>
-          </Card>
-          <Card className="bg-green-500/5 border-green-500/20">
-            <CardContent className="p-4 flex items-center gap-4">
-              <div className="h-10 w-10 rounded-full bg-green-500/20 flex items-center justify-center text-green-600">
-                <CheckCircle2 className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">System Status</p>
-                <p className="text-2xl font-bold">Online</p>
               </div>
             </CardContent>
           </Card>
@@ -407,32 +396,16 @@ export default function HealthRecords() {
                     </CardDescription>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className="bg-blue-100 text-blue-700 border-blue-200 hidden sm:flex">
                       {privacyNotices.reviewStatus}
                     </Badge>
 
-                    {/* 🟢 NEW UPLOAD BUTTON */}
-                    <Button size="sm" onClick={() => vaultInputRef.current?.click()} disabled={isUploading}>
-                      {isUploading ? (
-                        <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                      ) : (
-                        <Plus className="h-4 w-4 mr-2" />
-                      )}
-                      Upload Record
-                    </Button>
-                    <div className="flex items-center gap-2">
-                    <Badge variant="outline" className="bg-blue-100 text-blue-700 border-blue-200 hidden sm:flex">
-                      {privacyNotices.reviewStatus}
-                    </Badge>
-
-                    {/* EXISTING BUTTON */}
                     <Button size="sm" variant="outline" onClick={() => vaultInputRef.current?.click()} disabled={isUploading}>
                       {isUploading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Plus className="h-4 w-4 mr-2" />}
                       Add Document
                     </Button>
 
-                    {/* 🟢 NEW DICOM BUTTON */}
                     <Button size="sm" onClick={() => dicomInputRef.current?.click()} disabled={isUploading} className="bg-indigo-600 hover:bg-indigo-700">
                       {isUploading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <ScanLine className="h-4 w-4 mr-2" />}
                       Upload DICOM
@@ -440,15 +413,6 @@ export default function HealthRecords() {
 
                     <input type="file" ref={vaultInputRef} className="hidden" onChange={handleVaultUpload} />
                     <input type="file" ref={dicomInputRef} className="hidden" accept=".dcm" onChange={handleDicomUpload} />
-                  </div>
-
-                    {/* 🟢 HIDDEN INPUT FOR VAULT */}
-                    <input
-                      type="file"
-                      ref={vaultInputRef}
-                      className="hidden"
-                      onChange={handleVaultUpload}
-                    />
                   </div>
                 </div>
               </CardHeader>
@@ -472,7 +436,7 @@ export default function HealthRecords() {
                         {/* 🟢 CHANGE START: SMART ICON LOGIC */}
                         <div className="aspect-square bg-slate-100 rounded-lg mb-2 overflow-hidden flex items-center justify-center">
                           {doc.type === 'NOTE' ? (
-                            <FileText className="h-8 w-8 text-amber-500" /> /* Amber for Notes */
+                            <FileText className="h-8 w-8 text-amber-700" /> /* Amber for Notes */
                           ) : doc.fileType?.includes("image") ? (
                             <ImageIcon className="h-8 w-8 text-blue-400" /> /* Blue for Images */
                           ) : (
@@ -486,13 +450,13 @@ export default function HealthRecords() {
                         </span>
                         {/* 🟢 CHANGE END */}
 
-                        <span className="text-xs text-blue-600/70 block text-center mt-1">
+                        <span className="text-xs text-blue-700 block text-center mt-1">
                           {new Date(doc.createdAt).toLocaleDateString()}
                         </span>
 
                         {/* Open Button */}
                         <div
-                          className="absolute inset-0 bg-black/40 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 backdrop-blur-[1px] cursor-pointer"
+                          className="absolute inset-0 bg-black/40 rounded-xl opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center justify-center gap-2 backdrop-blur-[1px] cursor-pointer"
                           onClick={() => {
                             if (doc.type === 'NOTE') {
                               setSelectedNote(doc); // This opens the text modal
@@ -502,8 +466,8 @@ export default function HealthRecords() {
                             }
                           }}
                         >
-                          <Button variant="secondary" size="icon" className="h-8 w-8 rounded-full">
-                            <Eye className="h-4 w-4" />
+                          <Button variant="secondary" size="icon" className="h-8 w-8 rounded-full" aria-label={labelFor('openItem', doc.resource?.description || doc.fileName || (doc.type === 'NOTE' ? "Untitled Clinical Note" : "Untitled File"))}>
+                            <Eye aria-hidden="true" className="h-4 w-4" />
                           </Button>
                         </div>
                       </div>
@@ -745,7 +709,7 @@ export default function HealthRecords() {
                                 className="absolute -translate-x-1/2 -translate-y-1/2 z-10 flex flex-col items-center"
                                 style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
                               >
-                                <div className="w-12 h-12 rounded-full bg-amber-50 border-2 border-amber-200 shadow-md flex items-center justify-center text-amber-600 hover:scale-110 transition-all">
+                                <div className="w-12 h-12 rounded-full bg-amber-50 border-2 border-amber-200 shadow-md flex items-center justify-center text-amber-700 hover:scale-110 transition-all">
                                   <Pill className="h-4 w-4" />
                                 </div>
                                 <span className="mt-1 text-[9px] font-semibold text-slate-500 capitalize bg-white/50 px-1">
@@ -777,7 +741,7 @@ export default function HealthRecords() {
           <DialogContent className="max-w-2xl">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
-                <FileText className="h-5 w-5 text-amber-500" />
+                <FileText className="h-5 w-5 text-amber-700" />
                 {selectedNote.resource?.description || selectedNote.fileName || "Clinical Note"}
               </DialogTitle>
               <DialogDescription>

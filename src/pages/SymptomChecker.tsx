@@ -116,8 +116,8 @@ export default function SymptomChecker() {
   const getRiskColor = (risk: string) => {
     const r = risk?.toLowerCase() || "";
     if (r.includes("high") || r.includes("critical")) return "text-red-600 bg-red-50 border-red-200";
-    if (r.includes("medium")) return "text-orange-600 bg-orange-50 border-orange-200";
-    if (r === "low") return "text-green-600 bg-green-50 border-green-200";
+    if (r.includes("medium")) return "text-orange-700 bg-orange-50 border-orange-200";
+    if (r === "low") return "text-green-700 bg-green-50 border-green-200";
     return "text-muted-foreground bg-muted border-border";
   };
 

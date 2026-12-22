@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { signOut, fetchUserAttributes } from 'aws-amplify/auth';
+import { fetchUserAttributes } from 'aws-amplify/auth';
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { labelFor } from "@/lib/control-labels";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -12,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 import { getUser, clearAllSensitive } from "@/lib/secure-storage";
@@ -66,6 +68,7 @@ const statusBadge = (status: string) => {
 export default function StaffTasks() {
     const navigate = useNavigate();
     const { toast } = useToast();
+    const endSession = useSignOut();
 
     // --- User session ---
     const [profile] = useState<any>(() => {
@@ -251,7 +254,7 @@ export default function StaffTasks() {
             userRole="staff"
             userName={profile?.name || "Staff"}
             userAvatar={profile?.avatar || ""}
-            onLogout={() => { signOut(); clearAllSensitive(); navigate("/"); }}
+            onLogout={endSession}
         >
             <div className="space-y-6 animate-fade-in pb-10">
                 {/* Header */}
@@ -273,7 +276,7 @@ export default function StaffTasks() {
                     </CardHeader>
                     <CardContent>
                         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-                            <TabsList className="mb-4">
+                            <TabsList className="mb-4 h-auto flex-wrap justify-start">
                                 <TabsTrigger value="all">
                                     All ({tasks.length})
                                 </TabsTrigger>
@@ -335,6 +338,7 @@ export default function StaffTasks() {
                                                             <Button
                                                                 variant="ghost"
                                                                 size="sm"
+                                                                aria-label={labelFor('updateTask', task.title)}
                                                                 onClick={(e) => {
                                                                     e.stopPropagation();
                                                                     openUpdateDialog(task);

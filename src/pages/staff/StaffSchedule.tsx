@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { signOut, fetchUserAttributes } from 'aws-amplify/auth';
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { labelFor } from "@/lib/control-labels";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -338,6 +339,7 @@ export default function StaffSchedule() {
                                                     <Button
                                                         variant="ghost"
                                                         size="icon"
+                                                        aria-label={labelFor('editShift', `${formatDate(shift.startTime)} ${formatTime(shift.startTime)}`)}
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             openEditDialog(shift);
@@ -348,6 +350,7 @@ export default function StaffSchedule() {
                                                     <Button
                                                         variant="ghost"
                                                         size="icon"
+                                                        aria-label={labelFor('deleteShift', `${formatDate(shift.startTime)} ${formatTime(shift.startTime)}`)}
                                                         className="text-destructive hover:text-destructive"
                                                         onClick={(e) => {
                                                             e.stopPropagation();

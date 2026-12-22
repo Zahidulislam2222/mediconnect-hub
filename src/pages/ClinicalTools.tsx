@@ -9,6 +9,7 @@ import {
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Button } from "@/components/ui/button";
+import { labelFor } from "@/lib/control-labels";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -210,7 +211,7 @@ function InteractionChecker() {
                                     <Badge key={drug.rxcui} variant="secondary" className="py-1.5 px-3 gap-1.5 text-sm">
                                         <Pill className="h-3 w-3" />
                                         {drug.name}
-                                        <button onClick={() => removeDrug(drug.rxcui)} className="ml-1 hover:text-destructive">
+                                        <button type="button" aria-label={labelFor('removeDrug', drug.name)} onClick={() => removeDrug(drug.rxcui)} className="ml-1 hover:text-destructive">
                                             <XCircle className="h-3.5 w-3.5" />
                                         </button>
                                     </Badge>

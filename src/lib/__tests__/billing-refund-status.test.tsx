@@ -38,7 +38,7 @@ describe('Billing refund rows', () => {
     render(<MemoryRouter><Billing /></MemoryRouter>);
     const issued = await row('aaaaaaaa');
     expect(issued.getByText(paymentCopy.refundedBadge)).toBeTruthy();
-    expect(issued.getByText('+$50.00').className).toContain('text-green-600');
+    expect(issued.getByText('+$50.00').className).toContain('text-green-700');
   });
 
   it('labels partial refunds without claiming the entire charge came back', async () => {

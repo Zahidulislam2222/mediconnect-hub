@@ -337,8 +337,8 @@ function BillingContent() {
                                                 <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
                                                     <div className={cn(
                                                         "h-9 w-9 sm:h-10 sm:w-10 rounded-xl flex items-center justify-center flex-shrink-0",
-                                                        isRefunded ? "bg-green-500/10 text-green-600" :
-                                                            isUnpaid ? "bg-orange-500/10 text-orange-600" : "bg-secondary text-muted-foreground"
+                                                        isRefunded ? "bg-green-500/10 text-green-700" :
+                                                            isUnpaid ? "bg-orange-500/10 text-orange-700" : "bg-secondary text-muted-foreground"
                                                     )}>
                                                         {isRefund ? <ArrowUpRight className="h-4 w-4 sm:h-5 sm:w-5" /> :
                                                             isUnpaid ? <AlertCircle className="h-4 w-4 sm:h-5 sm:w-5" /> : <FileText className="h-4 w-4 sm:h-5 sm:w-5" />}
@@ -395,7 +395,7 @@ function BillingContent() {
                                                 <div className="text-right flex-shrink-0">
                                                     <span className={cn(
                                                         "font-bold block text-base sm:text-lg whitespace-nowrap",
-                                                        isRefunded ? "text-green-600" : refundOpen ? "text-muted-foreground" : "text-foreground"
+                                                        isRefunded ? "text-green-700" : refundOpen ? "text-muted-foreground" : "text-foreground"
                                                     )}>
                                                         {isRefunded ? '+' : refundOpen ? '' : '-'}${Math.abs(tx.amount || tx.totalAmount || 0).toFixed(2)}
                                                     </span>
@@ -423,7 +423,7 @@ function BillingContent() {
                             // Legacy Data Fallback
                             <div className="p-4 border border-border rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-card">
                                 <div className="flex items-center gap-3">
-                                    <div className="h-10 w-10 rounded-full bg-orange-100 flex items-center justify-center text-orange-600">
+                                    <div className="h-10 w-10 rounded-full bg-orange-100 flex items-center justify-center text-orange-700">
                                         <AlertCircle className="h-5 w-5" />
                                     </div>
                                     <div>
@@ -431,7 +431,7 @@ function BillingContent() {
                                         <p className="text-xs text-muted-foreground">Outstanding amount from previous visits</p>
                                     </div>
                                 </div>
-                                <span className="font-bold text-orange-600">
+                                <span className="font-bold text-orange-700">
                                     ${billingData?.outstandingBalance?.toFixed(2)}
                                 </span>
                             </div>

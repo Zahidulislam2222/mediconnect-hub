@@ -263,7 +263,7 @@ export default function AdminDashboard() {
             value={overview ? formatNumber(overview.patients.verified) : "0"}
             subtitle="Identity confirmed"
             icon={UserCheck}
-            iconColor="text-emerald-600"
+            iconColor="text-emerald-700"
             iconBg="bg-emerald-50"
             loading={isLoading}
           />
@@ -281,7 +281,7 @@ export default function AdminDashboard() {
             value={overview ? formatNumber(overview.doctors.approved) : "0"}
             subtitle="Credentialed & active"
             icon={ShieldCheck}
-            iconColor="text-emerald-600"
+            iconColor="text-emerald-700"
             iconBg="bg-emerald-50"
             loading={isLoading}
           />
@@ -293,7 +293,7 @@ export default function AdminDashboard() {
             value={overview ? formatNumber(overview.doctors.pending) : "0"}
             subtitle="Awaiting approval"
             icon={Activity}
-            iconColor="text-amber-600"
+            iconColor="text-amber-700"
             iconBg="bg-amber-50"
             loading={isLoading}
           />
@@ -311,7 +311,7 @@ export default function AdminDashboard() {
             value={revenue ? formatCurrency(revenue.netRevenue) : "$0.00"}
             subtitle={`Period: ${PERIOD_LABELS[revenuePeriod]}`}
             icon={DollarSign}
-            iconColor="text-emerald-600"
+            iconColor="text-emerald-700"
             iconBg="bg-emerald-50"
             loading={isLoading}
           />
@@ -335,7 +335,7 @@ export default function AdminDashboard() {
               <div className="flex items-center justify-between">
                 <div className="space-y-1">
                   <CardTitle className="text-lg flex items-center gap-2">
-                    <DollarSign className="h-5 w-5 text-emerald-600" />
+                    <DollarSign className="h-5 w-5 text-emerald-700" />
                     Revenue Breakdown
                   </CardTitle>
                   <CardDescription>Financial summary for the selected period</CardDescription>
@@ -376,7 +376,7 @@ export default function AdminDashboard() {
                   </div>
                   <div className="flex justify-between items-center py-2 border-b border-border/50">
                     <span className="text-sm text-muted-foreground">Net Revenue</span>
-                    <span className="text-lg font-bold text-emerald-600">
+                    <span className="text-lg font-bold text-emerald-700">
                       {formatCurrency(revenue.netRevenue)}
                     </span>
                   </div>

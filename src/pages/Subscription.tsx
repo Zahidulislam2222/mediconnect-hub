@@ -189,7 +189,7 @@ export default function Subscription() {
                                 <p className="text-sm text-muted-foreground">
                                     {subscription?.discountPercent}% discount on all visits
                                     {subscription?.cancelAtPeriodEnd && (
-                                        <span className="text-amber-600 ml-2">
+                                        <span className="text-amber-700 ml-2">
                                             <AlertTriangle className="inline h-3.5 w-3.5 mr-1" />
                                             Cancels on {new Date(subscription.cycleEnd).toLocaleDateString()}
                                         </span>

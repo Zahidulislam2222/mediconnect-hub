@@ -32,7 +32,7 @@ it('a delayed previous patient response cannot replace the selected monitoring p
   const delayed: Array<(value: unknown) => void> = [];
   mocks.get.mockImplementation(async (path: string) => {
     if (path.includes('test-a')) return new Promise(resolve => { delayed.push(resolve); });
-    if (path.startsWith('/register-patient')) return { name: 'Patient B', patientId: 'test-b' };
+    if (path.startsWith('/patients/')) return { name: 'Patient B', patientId: 'test-b' };
     if (path.startsWith('/vitals')) return { history: [{ timestamp: new Date().toISOString(), heartRate: 72 }] };
     return { existingBookings: [] };
   });

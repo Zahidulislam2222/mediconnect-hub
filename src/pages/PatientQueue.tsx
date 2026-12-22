@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { getCurrentUser, signOut } from 'aws-amplify/auth';
+import { getCurrentUser } from 'aws-amplify/auth';
 import { CalendarCheck, CalendarDays, CalendarX, Loader2 } from "lucide-react";
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
 import { api, isRejection, rejectionReason } from "@/lib/api";
 import { appointmentPolicy, isMissedAppointment, queueText } from "@/lib/appointment-policy";
@@ -19,6 +20,7 @@ import { DailySummaryDialog } from "@/components/patient-queue/DailySummaryDialo
 export default function PatientQueue() {
     const navigate = useNavigate();
     const { toast } = useToast();
+    const endSession = useSignOut();
 
     // --- STATE ---
     const [todayQueue, setTodayQueue] = useState<any[]>([]);
@@ -155,7 +157,7 @@ export default function PatientQueue() {
                 toast({ title: queueText('statusUpdatedTitle'),
                     description: queueText('statusUpdatedTemplate', { status: queueText(`statusLabels.${newStatus}`) }) });
                 if (newStatus === 'IN_PROGRESS') {
-                    setTimeout(() => navigate(`/consultation?appointmentId=${appointmentId}&patientName=${patientName}`), 500);
+                    setTimeout(() => navigate(`/consultation?appointmentId=${encodeURIComponent(appointmentId)}`), 500);
                 } else {
                     loadQueueData();
                 }
@@ -181,7 +183,7 @@ export default function PatientQueue() {
             userRole="doctor"
             userName={doctorName}
             userAvatar={doctorAvatar}
-            onLogout={() => { signOut(); navigate("/"); }}
+            onLogout={endSession}
         >
             <div className="space-y-6 animate-fade-in pb-10">
                 
