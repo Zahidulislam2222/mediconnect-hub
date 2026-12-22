@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppointmentBookingForm } from '@/components/appointments/AppointmentBookingForm';
+import membershipCopy from '@/content/membership';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), payment: vi.fn(), toast: vi.fn(),
   success: vi.fn(), cancel: vi.fn(), lifetime: { current: new AbortController() } }));
@@ -72,6 +73,15 @@ describe('booking form payment and lifecycle safety', () => {
     expect(mocks.post).toHaveBeenCalledTimes(1); expect(mocks.payment).toHaveBeenCalledTimes(1);
     expect(mocks.success).not.toHaveBeenCalled(); expect(JSON.stringify(mocks.toast.mock.calls)).not.toContain('TEST_PRIVATE_SERVER_ERROR');
     expect(screen.getByText(/Check your appointments and payment status/)).toBeInTheDocument();
+  });
+  it('treats a used-up free visit as a definite refusal: says so and lets the patient submit again', async () => {
+    mocks.post.mockRejectedValueOnce(Object.assign(new Error('refused'), { status: 409, code: 'FREE_GP_VISIT_UNAVAILABLE' }));
+    await open(); choose(); submit();
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ description: membershipCopy.bookingFreeVisitUnavailable })));
+    expect(screen.queryByText(/Check your appointments and payment status/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Proceed to Payment' })).toBeEnabled());
+    submit(); await waitFor(() => expect(mocks.success).toHaveBeenCalledTimes(1));
+    expect(mocks.post).toHaveBeenCalledTimes(2);
   });
   it('ignores success after the requester has left', async () => {
     let resolve!: (value: unknown) => void;

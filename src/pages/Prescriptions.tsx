@@ -21,8 +21,13 @@ import { useToast } from "@/hooks/use-toast";
 
 import { api, isRejection, rejectionReason } from "@/lib/api";
 import copy from "@/content/pharmacy";
-import { pharmacyRoutes, refillApprovalFrom, prescriptionCancellationPath, prescriptionCancellationFrom } from "@/lib/pharmacy-contract";
+import { pharmacyRoutes, refillApprovalFrom, refillDenialFrom, isRefillAwaitingPayment, prescriptionCancellationPath, prescriptionCancellationFrom } from "@/lib/pharmacy-contract";
 import { clearAllSensitive } from "@/lib/secure-storage";
+
+/** A name the doctor can read, or null: the service passes a stored value through when it cannot decrypt it. */
+const readableName = (value: unknown): string | null =>
+    typeof value === 'string' && value.trim() && !value.startsWith('phi:') ? value : null;
+const patientLabel = (patient: { name?: string | null }): string => patient.name || copy.patientUnknown;
 
 export default function Prescriptions() {
     const navigate = useNavigate();
@@ -46,6 +51,7 @@ export default function Prescriptions() {
     const [approvingIds, setApprovingIds] = useState<ReadonlySet<string>>(new Set());
     const mutationLocks = useRef(new Set<string>());
     const [cancellationTarget, setCancellationTarget] = useState<string | null>(null);
+    const [denialTarget, setDenialTarget] = useState<any | null>(null);
     const [interactionError, setInteractionError] = useState<string | null>(null);
 
     const [formData, setFormData] = useState({
@@ -80,14 +86,13 @@ export default function Prescriptions() {
             }
 
             // Set Prescriptions
-            if (rxData) {
-                const data: any = rxData;
-                setPrescriptions(data.prescriptions || []);
-            }
+            const rxRows: any[] = Array.isArray((rxData as any)?.prescriptions) ? (rxData as any).prescriptions : [];
+            if (rxData) setPrescriptions(rxRows);
 
-            // Build Unique Patient List
-            if (appointmentsData) {
-                const data: any = appointmentsData;
+            // Build Unique Patient List: from appointments, and from prescriptions (T3-12) so a patient with a refill
+            // request is listed even without an appointment in the current list.
+            if (appointmentsData || rxRows.length > 0) {
+                const data: any = appointmentsData ?? {};
                 const rawList = data.existingBookings || [];
                 const uniqueMap = new Map();
 
@@ -95,11 +100,18 @@ export default function Prescriptions() {
                     if (apt.patientId && apt.patientName) {
                         uniqueMap.set(apt.patientId, {
                             id: apt.patientId,
-                            name: apt.patientName,
+                            name: readableName(apt.patientName),
                             lastVisit: apt.date,
                             avatar: "" // Placeholder
                         });
                     }
+                });
+                rxRows.forEach((rx: any) => {
+                    if (typeof rx?.patientId !== 'string' || !rx.patientId) return;
+                    const listed = uniqueMap.get(rx.patientId);
+                    const name = readableName(rx.patientName);
+                    if (listed) { listed.name = listed.name ?? name; return; }
+                    uniqueMap.set(rx.patientId, { id: rx.patientId, name, lastVisit: undefined, avatar: "" });
                 });
 
                 // 🟢 NEW: Fetch real profiles to get the photos
@@ -144,6 +156,11 @@ export default function Prescriptions() {
     const handleIssueRx = async () => {
         if (!selectedPatient || !formData.medication || !formData.dosage) {
             toast({ variant: "destructive", title: "Missing Fields", description: "Please fill out all fields." });
+            return;
+        }
+        // A prescription is signed with the patient's name: never sign one with a placeholder or an unreadable name.
+        if (!selectedPatient.name) {
+            toast({ variant: "destructive", title: copy.patientUnknown, description: copy.patientUnknownPrescribe });
             return;
         }
 
@@ -249,11 +266,36 @@ export default function Prescriptions() {
         }
     };
 
+    // --- 4. DENY A REFILL AWAITING PAYMENT (T3-12) ---
+    // Only the service's confirmed answer changes the row. A refusal (for example payment already started) keeps the
+    // request; an unconfirmed outcome keeps the row locked so the doctor refreshes before another action.
+    const handleDenyRefill = async () => {
+        const rx = denialTarget;
+        const id = rx?.prescriptionId;
+        if (!id || !lockPrescription(id)) return;
+        let uncertain = false;
+        try {
+            const denial = refillDenialFrom(await api.post(pharmacyRoutes.denyRefill, { prescriptionId: id }), id);
+            setPrescriptions(current => current.map(item =>
+                item.prescriptionId === id ? { ...item, status: denial.status, updatedAt: new Date().toISOString() } : item
+            ));
+            toast({ title: copy.deniedTitle, description: copy.deniedTemplate.replace('{medication}', rx.medication) });
+        } catch (error) {
+            uncertain = !isRejection(error);
+            toast({ variant: 'destructive',
+                title: uncertain ? copy.denyUnconfirmedTitle : copy.denyRejectedTitle,
+                description: uncertain ? copy.denyUnconfirmedDescription : rejectionReason(error) ?? copy.denyRejectedDescription });
+        } finally {
+            setDenialTarget(null);
+            if (!uncertain) unlockPrescription(id);
+        }
+    };
+
     // --- HELPERS ---
     const getInitials = (name: string) => name ? name.substring(0, 2).toUpperCase() : "PT";
 
     const filteredPatients = patientList.filter(p =>
-        p.name.toLowerCase().includes(searchTerm.toLowerCase())
+        patientLabel(p).toLowerCase().includes(searchTerm.toLowerCase())
     );
 
     // Filter prescriptions for the SELECTED patient
@@ -262,12 +304,14 @@ export default function Prescriptions() {
         return prescriptions.filter(p => p.patientId === selectedPatient.id);
     }, [prescriptions, selectedPatient]);
 
+    // A refill awaiting payment (PENDING) is a refill request for the doctor to deny or cancel, not an active medication.
+    const isRefillRequest = (p: any) => p.status === "REFILL_REQUESTED" || isRefillAwaitingPayment(p.status);
     const activeRx = patientRx.filter(p =>
         p.status === "ISSUED" ||
-        p.status === "READY_FOR_PICKUP" ||
-        p.status === "PENDING"
+        p.status === "READY_FOR_PICKUP"
     );
-    const refillRx = patientRx.filter(p => p.status === "REFILL_REQUESTED");
+    const refillRx = patientRx.filter(isRefillRequest);
+    const rowBusy = (id: string) => approvingIds.has(id) || cancellationTarget === id || denialTarget?.prescriptionId === id;
 
     // --- RENDER ---
     return (
@@ -310,9 +354,9 @@ export default function Prescriptions() {
                                 {filteredPatients.map(patient => {
                                     const rxCount = prescriptions.filter(p =>
                                         p.patientId === patient.id &&
-                                        (p.status === "ISSUED" || p.status === "READY_FOR_PICKUP" || p.status === "PENDING")
+                                        (p.status === "ISSUED" || p.status === "READY_FOR_PICKUP")
                                     ).length;
-                                    const refillCount = prescriptions.filter(p => p.patientId === patient.id && p.status === "REFILL_REQUESTED").length;
+                                    const refillCount = prescriptions.filter(p => p.patientId === patient.id && isRefillRequest(p)).length;
 
                                     return (
                                         <Card
@@ -325,11 +369,11 @@ export default function Prescriptions() {
                                                     {/* 🟢 NEW: Add AvatarImage here */}
                                                     <AvatarImage src={patient.avatar} className="object-cover" />
                                                     <AvatarFallback className="bg-primary/10 text-primary font-bold">
-                                                        {getInitials(patient.name)}
+                                                        {getInitials(patientLabel(patient))}
                                                     </AvatarFallback>
                                                 </Avatar>
                                                 <div className="flex-1">
-                                                    <h4 className="font-semibold text-slate-900">{patient.name}</h4>
+                                                    <h4 className="font-semibold text-slate-900">{patientLabel(patient)}</h4>
                                                     <div className="flex items-center gap-2 mt-1">
                                                         {refillCount > 0 && (
                                                             <Badge variant="destructive" className="text-[10px] h-5 px-1.5">
@@ -372,7 +416,7 @@ export default function Prescriptions() {
 
                                 <div>
                                     <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-                                        {selectedPatient.name}
+                                        {patientLabel(selectedPatient)}
                                         <Badge variant="outline" className="ml-2 font-normal text-slate-500">
                                             KMS Secured
                                         </Badge>
@@ -380,9 +424,16 @@ export default function Prescriptions() {
                                 </div>
                             </div>
 
-                            <Button onClick={() => setIsModalOpen(true)} className="shadow-md bg-primary hover:bg-primary/90">
-                                <Plus className="h-4 w-4 mr-2" /> New Prescription
-                            </Button>
+                            <div className="flex flex-col items-end gap-1">
+                                <Button onClick={() => setIsModalOpen(true)} disabled={!selectedPatient.name}
+                                    aria-describedby={selectedPatient.name ? undefined : 'prescribe-name-unknown'}
+                                    className="shadow-md bg-primary hover:bg-primary/90">
+                                    <Plus className="h-4 w-4 mr-2" /> New Prescription
+                                </Button>
+                                {!selectedPatient.name && (
+                                    <p id="prescribe-name-unknown" className="text-xs text-slate-600 max-w-xs text-right">{copy.patientUnknownPrescribe}</p>
+                                )}
+                            </div>
                         </div>
 
                         {/* Tabs: Active vs Refills */}
@@ -392,7 +443,7 @@ export default function Prescriptions() {
                                     <ClipboardList className="h-4 w-4" /> Active ({activeRx.length})
                                 </TabsTrigger>
                                 <TabsTrigger value="refills" className="gap-2 px-6">
-                                    <RefreshCw className="h-4 w-4" /> Refill Requests
+                                    <RefreshCw className="h-4 w-4" /> {copy.refillTab}
                                     {refillRx.length > 0 && (
                                         <span className="ml-1 bg-orange-500 text-white text-[10px] px-1.5 py-0.5 rounded-full">{refillRx.length}</span>
                                     )}
@@ -442,33 +493,47 @@ export default function Prescriptions() {
                                 {refillRx.length === 0 ? (
                                     <div className="text-center py-16 bg-slate-50/50 rounded-xl border border-dashed">
                                         <CheckCircle2 className="h-10 w-10 mx-auto text-green-500/50 mb-2" />
-                                        <p className="text-slate-500">No pending refill requests.</p>
+                                        <p className="text-slate-500">{copy.refillEmpty}</p>
                                     </div>
                                 ) : (
                                     <div className="space-y-3">
-                                        {refillRx.map((rx) => (
+                                        {refillRx.map((rx) => {
+                                            const awaitingPayment = isRefillAwaitingPayment(rx.status);
+                                            return (
                                             <Card key={rx.prescriptionId} className="border-l-4 border-l-orange-500 shadow-sm flex flex-col md:flex-row items-center p-4 gap-4 bg-white">
                                                 <div className="flex-1">
                                                     <div className="flex items-center gap-2 mb-1">
-                                                        <Badge variant="outline" className="text-orange-600 bg-orange-50 border-orange-200">Refill Requested</Badge>
+                                                        <Badge variant="outline" className="text-orange-600 bg-orange-50 border-orange-200">
+                                                            {awaitingPayment ? copy.refillAwaitingPayment : copy.legacyRefillRequested}
+                                                        </Badge>
                                                         <span className="text-xs text-slate-400">{new Date(rx.updatedAt || rx.timestamp).toLocaleDateString()}</span>
                                                     </div>
                                                     <h4 className="font-semibold text-lg">{rx.medication} <span className="text-sm font-normal text-slate-500">• {rx.dosage}</span></h4>
+                                                    {awaitingPayment && <p className="text-xs text-slate-500 mt-1">{copy.refillAwaitingPaymentDescription}</p>}
                                                 </div>
-                                                <Button
-                                                    className="bg-green-600 hover:bg-green-700 text-white"
-                                                    disabled={approvingIds.has(rx.prescriptionId) || cancellationTarget === rx.prescriptionId}
-                                                    onClick={() => handleApproveRefill(rx)}
-                                                >
-                                                    <CheckCircle2 className="w-4 h-4 mr-2" /> Approve
-                                                </Button>
+                                                {awaitingPayment ? (
+                                                    <Button variant="destructive"
+                                                        disabled={rowBusy(rx.prescriptionId)}
+                                                        onClick={() => setDenialTarget(rx)}>
+                                                        {copy.denyRefill}
+                                                    </Button>
+                                                ) : (
+                                                    <Button
+                                                        className="bg-green-600 hover:bg-green-700 text-white"
+                                                        disabled={rowBusy(rx.prescriptionId)}
+                                                        onClick={() => handleApproveRefill(rx)}
+                                                    >
+                                                        <CheckCircle2 className="w-4 h-4 mr-2" /> Approve
+                                                    </Button>
+                                                )}
                                                 <Button variant="outline"
-                                                    disabled={approvingIds.has(rx.prescriptionId) || cancellationTarget === rx.prescriptionId}
+                                                    disabled={rowBusy(rx.prescriptionId)}
                                                     onClick={() => setCancellationTarget(rx.prescriptionId)}>
                                                     {copy.cancelPrescription}
                                                 </Button>
                                             </Card>
-                                        ))}
+                                            );
+                                        })}
                                     </div>
                                 )}
                             </TabsContent>
@@ -493,11 +558,33 @@ export default function Prescriptions() {
                     </DialogContent>
                 </Dialog>
 
+                <Dialog open={denialTarget !== null} onOpenChange={open => {
+                    if (!open && denialTarget && !approvingIds.has(denialTarget.prescriptionId)) setDenialTarget(null);
+                }}>
+                    <DialogContent>
+                        <DialogHeader>
+                            <DialogTitle>{copy.denyConfirmTitle}</DialogTitle>
+                            <DialogDescription>
+                                {typeof denialTarget?.medication === 'string' && denialTarget.medication && (
+                                    <strong className="block text-foreground">{denialTarget.medication}</strong>
+                                )}
+                                {copy.denyConfirmDescription}
+                            </DialogDescription>
+                        </DialogHeader>
+                        <DialogFooter>
+                            <Button variant="outline" disabled={denialTarget !== null && approvingIds.has(denialTarget.prescriptionId)}
+                                onClick={() => setDenialTarget(null)}>{copy.denyDismiss}</Button>
+                            <Button variant="destructive" disabled={denialTarget === null || approvingIds.has(denialTarget.prescriptionId)}
+                                onClick={handleDenyRefill}>{copy.denyConfirm}</Button>
+                        </DialogFooter>
+                    </DialogContent>
+                </Dialog>
+
                 {/* MODAL: NEW PRESCRIPTION */}
                 <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
                     <DialogContent className="sm:max-w-[500px]">
                         <DialogHeader>
-                            <DialogTitle>Prescribe to {selectedPatient?.name}</DialogTitle>
+                            <DialogTitle>Prescribe to {selectedPatient && patientLabel(selectedPatient)}</DialogTitle>
                             <DialogDescription>
                                 Securely sign and transmit an e-prescription.
                             </DialogDescription>
@@ -516,7 +603,7 @@ export default function Prescriptions() {
                         <div className="grid gap-4 py-2">
                             <div className="space-y-2">
                                 <label className="text-sm font-medium">Patient</label>
-                                <Input value={selectedPatient?.name} disabled className="bg-slate-50" />
+                                <Input value={selectedPatient ? patientLabel(selectedPatient) : ''} disabled className="bg-slate-50" />
                             </div>
 
                             <div className="grid grid-cols-2 gap-4">

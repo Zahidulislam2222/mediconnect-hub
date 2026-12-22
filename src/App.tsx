@@ -12,6 +12,7 @@ import { getGdprConsent, type GdprConsent } from "./lib/consent";
 import { PushInitializer } from './components/app/PushInitializer';
 import { signOut } from 'aws-amplify/auth';
 import { clearAllSensitive } from "./lib/secure-storage";
+import { forgetSignedInClient, noteSessionActivity } from "./lib/signed-in-client";
 
 // Page Imports
 import { isJourneyApplicationPath } from './config/journey-routing';
@@ -153,6 +154,7 @@ const HipaaGuard = ({ children }: { children: React.ReactNode }) => {
 
     const resetTimer = () => {
       clearTimeout(timeoutId);
+      noteSessionActivity();
       timeoutId = setTimeout(async () => { // 🟢 Make this async
         try {
           // 🟢 CRITICAL FIX: Tell AWS to end the session
@@ -165,6 +167,8 @@ const HipaaGuard = ({ children }: { children: React.ReactNode }) => {
         // ─── SECURE STORAGE FIX: Use centralized cleanup ───
         clearAllSensitive();
         localStorage.removeItem('userRegion');
+        // Also when the sign-out call failed: the next page load must not look for this session again (T8-90).
+        forgetSignedInClient();
         
         // Redirect
         navigate('/auth', { replace: true, state: { message: 'Session expired due to inactivity.' } });
@@ -230,7 +234,7 @@ const AppContent = () => {
         {/* Patient Features */}
         <Route path="/patient-dashboard" element={<RoleGuard allowedRoles={['patient']}><PatientDashboard /></RoleGuard>} />
         <Route path="/billing" element={<RoleGuard allowedRoles={['patient']}><Billing /></RoleGuard>} />
-        <Route path="/subscription" element={<Subscription />} />
+        <Route path="/subscription" element={<RoleGuard allowedRoles={['patient']}><Subscription /></RoleGuard>} />
         <Route path="/appointments" element={<Appointments />} />
         <Route path="/consultation" element={<ConsultationRoom />} />
         <Route path="/symptom-checker" element={<RoleGuard allowedRoles={['patient']}><SymptomChecker /></RoleGuard>} />

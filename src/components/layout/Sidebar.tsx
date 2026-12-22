@@ -26,10 +26,12 @@ import {
   Contact,
   Beaker,
   HeartPulse,
+  Crown,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import membershipCopy from "@/content/membership";
 
 interface SidebarProps {
   userRole: "patient" | "doctor" | "admin" | "staff";
@@ -43,6 +45,7 @@ const patientNavItems = [
   { icon: LayoutDashboard, label: "Dashboard", path: "/patient-dashboard" },
   { icon: Calendar, label: "Appointments", path: "/appointments" },
   { icon: CreditCard, label: "Billing", path: "/billing" },
+  { icon: Crown, label: membershipCopy.navLabel, path: "/subscription" },
   { icon: Video, label: "Consultation", path: "/consultation" },
   { icon: MessageSquare, label: "Messages", path: "/patient/messages" },
   { icon: Brain, label: "Symptom Checker", path: "/symptom-checker" },

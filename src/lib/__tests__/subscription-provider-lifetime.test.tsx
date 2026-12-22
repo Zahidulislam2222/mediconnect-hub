@@ -12,7 +12,9 @@ vi.mock('aws-amplify/utils', () => ({ Hub: { listen: (_: string, callback: (even
   mocks.listeners.add(callback); return () => mocks.listeners.delete(callback);
 } } }));
 vi.mock('@/context/VerifiedSession', () => ({ useVerifiedSession: () => mocks.identity }));
-vi.mock('@/lib/secure-storage', () => ({ isAuthenticated: () => true, SESSION_CLEARED_EVENT: 'test-session-cleared' }));
+// The page reads the stored display name for its layout (T3-9 navigation); no identity is taken from it.
+vi.mock('@/lib/secure-storage', () => ({ isAuthenticated: () => true, SESSION_CLEARED_EVENT: 'test-session-cleared',
+  getUser: () => null, clearAllSensitive: vi.fn() }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/lib/subscription', () => ({ PLAN_DISPLAY: [], subscriptionApi: { getStatus: mocks.status, cancel: mocks.cancel } }));
 vi.mock('@/lib/payment-client', () => ({ getPaymentClient: vi.fn() }));

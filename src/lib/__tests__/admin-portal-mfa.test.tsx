@@ -10,6 +10,7 @@ import { ConfirmSignup } from '@/components/auth/ConfirmSignup';
 import { VerifiedSession } from '@/context/VerifiedSession';
 import { hasMfaAuthentication, stopRememberingThisBrowser } from '@/lib/portal-mfa';
 import { signInContent } from '@/lib/sign-in-recovery';
+import { SIGNED_IN_CLIENT_KEY, getSignedInClient, rememberSignedInClient } from '@/lib/signed-in-client';
 
 const mocks = vi.hoisted(() => ({
   currentUser: vi.fn(), signIn: vi.fn(), fetchSession: vi.fn(), signOut: vi.fn(), confirmSignIn: vi.fn(),
@@ -66,6 +67,7 @@ async function enterCode() {
 }
 
 beforeEach(() => {
+  localStorage.removeItem(SIGNED_IN_CLIENT_KEY);
   mocks.currentUser.mockRejectedValue(noSession());
   // Signing out ends the session, as Amplify does: a later device update would have no access token.
   mocks.signOut.mockImplementation(async () => { mocks.fetchSession.mockResolvedValue({ tokens: undefined }); });
@@ -90,6 +92,36 @@ describe('admin portal sign-in', () => {
     expect(url).toBe('https://cognito-idp.test-us.example.com');
     expect(JSON.parse(init.body)).toEqual({ AccessToken: 'test-access-token', DeviceKey: 'test-device', DeviceRememberedStatus: 'not_remembered' });
     expect(mocks.signOut).not.toHaveBeenCalled();
+    // T8-90: a reload configures the admin client again, so the session is kept.
+    expect(getSignedInClient()).toEqual({ kind: 'admin', region: 'US' });
+  });
+
+  it('T8-90: a staff sign-in remembers the staff client of the chosen region, without the identity pool', async () => {
+    localStorage.setItem('userRegion', 'EU');
+    mocks.signIn.mockResolvedValueOnce(codeStep);
+    mocks.confirmSignIn.mockResolvedValueOnce({ isSignedIn: true });
+    render(<MemoryRouter><AdminStaffAuth /></MemoryRouter>);
+    const emailField = await screen.findByLabelText('Email Address');
+    fireEvent.click(screen.getByRole('button', { name: /^Staff$/ }));
+    fireEvent.change(emailField, { target: { value: 'a@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'test-only-value' } });
+    fireEvent.click(screen.getByRole('button', { name: /Authenticate/ }));
+    mocks.currentUser.mockResolvedValue({ userId: 'staff-1' });
+    mocks.fetchSession.mockResolvedValue(session({ amr: MFA, 'cognito:groups': ['staff'] }));
+    await enterCode();
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/staff/dashboard', { replace: true }));
+    expect(getSignedInClient()).toEqual({ kind: 'staff', region: 'EU' });
+    const lastConfig = mocks.configure.mock.calls.at(-1)![0];
+    expect(lastConfig.Auth.Cognito.userPoolClientId).toBe('id-VITE_COGNITO_CLIENT_STAFF_EU');
+    expect(lastConfig.Auth.Cognito).not.toHaveProperty('identityPoolId');
+    localStorage.removeItem('userRegion');
+  });
+
+  it('T8-90: a reload of the portal page looks for the session under the remembered staff client', async () => {
+    rememberSignedInClient({ kind: 'staff', region: 'US' });
+    render(<MemoryRouter><AdminStaffAuth /></MemoryRouter>);
+    await screen.findByLabelText('Email Address');
+    expect(mocks.configure.mock.calls[0][0].Auth.Cognito.userPoolClientId).toBe('id-VITE_COGNITO_CLIENT_STAFF_US');
   });
 
   it('A2/A3: a password-only sign-in is not let in; the browser is un-remembered and the code is asked', async () => {
@@ -104,6 +136,7 @@ describe('admin portal sign-in', () => {
     expect(mocks.signIn).toHaveBeenCalledTimes(2);
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(mocks.markAuthenticated).not.toHaveBeenCalled();
+    expect(getSignedInClient()).toBeNull();
   });
 
   it('A2: retries at most once when the code is still skipped', async () => {
@@ -173,6 +206,7 @@ describe('admin portal sign-in', () => {
     await waitFor(() => expect(mocks.signOut).toHaveBeenCalled());
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: signInContent.portalAccessDeniedTitle }));
+    expect(getSignedInClient()).toBeNull();
   });
 
   it('steps this page cannot finish (authenticator setup) get their own message', async () => {

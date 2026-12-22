@@ -29,6 +29,7 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
 import { getUser, setUser as setStoredUser, clearAllSensitive } from "@/lib/secure-storage";
+import { DoctorEarnings } from "@/components/subscription/DoctorEarnings";
 
 // Helper: Smart Initials
 const getInitials = (name: string) => {
@@ -385,6 +386,9 @@ export default function DoctorDashboard() {
               </CardContent>
               <div className="absolute -bottom-10 -right-10 w-32 h-32 bg-white/10 rounded-full blur-2xl"></div>
             </Card>
+
+            {/* Tier, rate and earnings (T3-11); honest empty and unavailable states. */}
+            <DoctorEarnings />
           </div>
         </div>
       </div>

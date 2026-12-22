@@ -3,7 +3,7 @@ import routing from '@/config/pharmacy-routing.json';
 import paymentCopy from '@/content/payment';
 
 const route = z.string().regex(/^\/[A-Za-z0-9/-]+$/);
-export const pharmacyRoutes = z.object({ profile: route, prescriptions: route, billing: route, pay: route, pickup: route, refill: route,
+export const pharmacyRoutes = z.object({ profile: route, prescriptions: route, billing: route, pay: route, pickup: route, refill: route, denyRefill: route,
   cancelPrescription: z.string().regex(/^\/[A-Za-z0-9/-]+\/\{prescriptionId\}\/[A-Za-z0-9/-]+$/),
 }).strict().parse(routing);
 
@@ -16,6 +16,15 @@ export function prescriptionCancellationFrom(value: unknown, prescriptionId: str
 }
 
 // The pharmacy service records a completed pickup as DISPENSED; PICKED_UP is the legacy name for the same state.
+// T3-12: the prescriber denies a refill that is still awaiting payment. The service closes the unpaid refill bill and
+// returns the prescription to its last dispensed state; only that confirmed answer may change the page.
+export function refillDenialFrom(value: unknown, prescriptionId: string) {
+  return z.object({ status: z.literal('DISPENSED'), prescriptionId: z.literal(prescriptionId) }).parse(value);
+}
+
+// A refill the patient requested that is billed but not yet paid; the prescriber may deny or cancel it, never approve it.
+export function isRefillAwaitingPayment(status: unknown) { return status === 'PENDING'; }
+
 export function isDispensed(status: string) { return status === 'DISPENSED' || status === 'PICKED_UP'; }
 
 // A first fill is paid while ISSUED. A refill is PENDING until its own bill is paid, even when it still carries the

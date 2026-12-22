@@ -20,6 +20,7 @@ import { setUser, getUser, markAuthenticated, clearAllSensitive } from "@/lib/se
 import { publicEnv, isStaticShowcaseBuild } from "@/config/env";
 import { signInContent } from "@/lib/sign-in-recovery";
 import { hasMfaAuthentication, stopRememberingThisBrowser } from "@/lib/portal-mfa";
+import { getSignedInClient, rememberSignedInClient } from "@/lib/signed-in-client";
 
 type Region = "US" | "EU";
 type PortalType = "admin" | "staff";
@@ -38,7 +39,11 @@ export default function AdminStaffAuth() {
   const navigate = useNavigate();
   const { toast } = useToast();
 
-  const [portalType, setPortalType] = useState<PortalType>("admin");
+  // A reload of this page looks for the session under the client it was signed in with (T8-90).
+  const [portalType, setPortalType] = useState<PortalType>(() => {
+    const remembered = getSignedInClient()?.kind;
+    return remembered === "staff" ? "staff" : "admin";
+  });
   const [authStep, setAuthStep] = useState<AuthStep>("login");
   const [loading, setLoading] = useState(false);
   const [isCheckingSession, setIsCheckingSession] = useState(!isStaticShowcaseBuild);
@@ -221,6 +226,8 @@ export default function AdminStaffAuth() {
         groups,
       });
       markAuthenticated();
+      // A reload configures this portal's app client again, so the session is kept (T8-90).
+      rememberSignedInClient({ kind: portalType, region: selectedRegion });
 
       toast({ title: signInContent.portalWelcomeTitle.replace('{name}', userName),
         description: signInContent.portalWelcomeDescription.replace('{role}', role === 'admin' ? signInContent.portalAdminRole : signInContent.portalStaffRole) });

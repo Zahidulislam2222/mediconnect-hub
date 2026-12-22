@@ -370,6 +370,7 @@ export default function Pharmacy() {
           </div>
 
           <p className="font-mono text-lg font-bold tracking-widest text-foreground">{generatedQR}</p>
+          <p className="text-xs text-muted-foreground">{copy.pickupDispenseNote}</p>
         </DialogContent>
       </Dialog>
 

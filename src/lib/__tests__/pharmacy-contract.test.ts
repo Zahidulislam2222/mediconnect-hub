@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { payableBillFrom, pickupFrom, prescriptionsFrom, refillAcknowledged } from '@/lib/pharmacy-contract';
+import { isRefillAwaitingPayment, payableBillFrom, pharmacyRoutes, pickupFrom, prescriptionsFrom, refillAcknowledged, refillDenialFrom } from '@/lib/pharmacy-contract';
 
 const bill = { billId: 'test-bill', referenceId: 'test-rx', patientId: 'test-patient', amount: 12.34, status: 'PENDING' };
 const response = (changes = {}, outer = {}) => ({ currency: 'USD', transactions: [{ ...bill, ...changes }], ...outer });
@@ -29,5 +29,15 @@ describe('Pharmacy boundary contracts', () => {
     const rx = { prescriptionId: 'test-rx', medication: 'Test medication', status: 'ISSUED' };
     expect(() => prescriptionsFrom({ prescriptions: [rx, rx] })).toThrow();
     expect(() => prescriptionsFrom({ prescriptions: [{ ...rx, medication: null }] })).toThrow();
+  });
+  it('accepts only the confirmed denial of the same prescription (T3-12)', () => {
+    expect(pharmacyRoutes.denyRefill).toBe('/pharmacy/deny-refill');
+    expect(refillDenialFrom({ status: 'DISPENSED', prescriptionId: 'test-rx', message: 'ok' }, 'test-rx').status).toBe('DISPENSED');
+    for (const value of [null, {}, { status: 'DISPENSED' }, { status: 'DISPENSED', prescriptionId: 'test-other' },
+      { status: 'PENDING', prescriptionId: 'test-rx' }, { status: 'CANCELLED', prescriptionId: 'test-rx' }]) {
+      expect(() => refillDenialFrom(value, 'test-rx')).toThrow();
+    }
+    expect(isRefillAwaitingPayment('PENDING')).toBe(true);
+    expect(['REFILL_REQUESTED', 'ISSUED', 'DISPENSED', undefined].some(isRefillAwaitingPayment)).toBe(false);
   });
 });

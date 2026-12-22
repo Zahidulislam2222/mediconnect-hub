@@ -1,24 +1,33 @@
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Clock, CheckCircle2, MoreVertical, Play, AlertCircle, Loader2, Video, XCircle, AlertTriangle, Stethoscope, FileText, CalendarDays } from "lucide-react";
+import { Clock, CheckCircle2, MoreVertical, Play, AlertCircle, Loader2, Video, XCircle, AlertTriangle, Stethoscope, FileText, CalendarDays, UserX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { canMarkNoShow, queueText } from "@/lib/appointment-policy";
 import { cn } from "@/lib/utils";
 import { getInitials, getAptTime } from "./utils";
 
 interface Props {
     patient: any;
     isUpcoming?: boolean;
+    /** Missed list: the visit time has passed, so only a no-show or a cancellation is offered. */
+    isMissed?: boolean;
     patientDirectory: any[];
     processingId: string | null;
     onUpdateStatus: (id: string, status: string, name: string) => void;
 }
 
-export function PatientCard({ patient, isUpcoming = false, patientDirectory, processingId, onUpdateStatus }: Props) {
+export function PatientCard({ patient, isUpcoming = false, isMissed = false, patientDirectory, processingId, onUpdateStatus }: Props) {
     const navigate = useNavigate();
+    const [confirmNoShow, setConfirmNoShow] = useState(false);
+    const menuTrigger = useRef<HTMLButtonElement>(null);
+    // Offered only while the booking service would accept it: CONFIRMED, not arrived, past the no-show window.
+    const noShowAllowed = canMarkNoShow(patient);
     
     const realProfile = patientDirectory.find(p => p.patientId === patient.patientId);
     const aptDate = new Date(getAptTime(patient));
@@ -110,7 +119,7 @@ export function PatientCard({ patient, isUpcoming = false, patientDirectory, pro
                         >
                             {processingId === patient.appointmentId ? <Loader2 className="h-4 w-4 animate-spin" /> : "Complete Visit"}
                         </Button>
-                    ) : (
+                    ) : isMissed ? null : (
                         <Button
                             onClick={() => onUpdateStatus(patient.appointmentId, 'IN_PROGRESS', patient.patientName)}
                             className={cn("min-w-[120px] text-white", patient.patientArrived ? "bg-green-600 hover:bg-green-700 animate-pulse" : "bg-blue-600 hover:bg-blue-700")}
@@ -124,22 +133,50 @@ export function PatientCard({ patient, isUpcoming = false, patientDirectory, pro
 
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon"><MoreVertical className="h-4 w-4 text-muted-foreground" /></Button>
+                            <Button ref={menuTrigger} variant="ghost" size="icon" aria-label={queueText('moreActions', { patient: patient.patientName })}>
+                                <MoreVertical aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
+                            </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                             <DropdownMenuItem onClick={() => navigate(`/patient-records`, { state: { patientId: patient.patientId } })}>
-                                View Full History
+                                {queueText('viewHistory')}
                             </DropdownMenuItem>
+                            {noShowAllowed && (
+                                <DropdownMenuItem
+                                    className="text-red-600 focus:text-red-600"
+                                    disabled={!!processingId}
+                                    onSelect={() => setConfirmNoShow(true)}
+                                >
+                                    <UserX className="h-4 w-4 mr-2" /> {queueText('markNoShow')}
+                                </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem
                                 className="text-red-600 focus:text-red-600"
+                                disabled={!!processingId}
                                 onClick={() => onUpdateStatus(patient.appointmentId, 'CANCELLED', patient.patientName)}
                             >
-                                <XCircle className="h-4 w-4 mr-2" /> Mark No-Show / Cancel
+                                <XCircle className="h-4 w-4 mr-2" /> {queueText('cancelAppointment')}
                             </DropdownMenuItem>
                         </DropdownMenuContent>
                     </DropdownMenu>
                 </div>
             </CardContent>
+
+            <Dialog open={confirmNoShow} onOpenChange={setConfirmNoShow}>
+                <DialogContent onCloseAutoFocus={event => { event.preventDefault(); menuTrigger.current?.focus(); }}>
+                    <DialogHeader>
+                        <DialogTitle>{queueText('noShowConfirmTitle')}</DialogTitle>
+                        <DialogDescription>{queueText('noShowConfirmDescription', { patient: patient.patientName })}</DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button variant="outline" onClick={() => setConfirmNoShow(false)}>{queueText('noShowDismiss')}</Button>
+                        <Button variant="destructive" disabled={!!processingId || !canMarkNoShow(patient)} onClick={() => {
+                            setConfirmNoShow(false);
+                            onUpdateStatus(patient.appointmentId, 'CANCELLED_NO_SHOW', patient.patientName);
+                        }}>{queueText('noShowConfirm')}</Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </Card>
     );
 }

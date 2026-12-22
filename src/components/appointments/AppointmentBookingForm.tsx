@@ -7,19 +7,32 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useCheckout } from "@/context/CheckoutContext";
+import { useSubscription } from "@/context/SubscriptionContext";
+import membershipCopy from "@/content/membership";
 import { usePaymentLifetime } from "@/hooks/use-payment-lifetime";
 import { api } from "@/lib/api";
 import { appointmentRouting } from "@/config/env";
 import { bookingContent as copy, bookingPolicy } from "@/lib/booking-content";
+import { isFreeVisitSpecialty } from "@/lib/appointment-policy";
 import { bookingDoctorSchema, loadBookingAvailability, parseBookingFee, type BookingAvailability } from "@/lib/booking-availability";
 
 interface Props { doctors: unknown[]; onCancel: () => void; onSuccess: () => void }
 const acknowledgement = z.object({ id: z.string().trim().min(1) });
 const paymentSelection = z.object({ id: z.string().trim().min(1) });
+/** The booking service's definite refusal when the free visit was used meanwhile: nothing was booked or charged. */
+const freeVisitRefusal = z.object({ status: z.literal(409), code: z.literal('FREE_GP_VISIT_UNAVAILABLE') });
 
 export function AppointmentBookingForm({ doctors, onCancel, onSuccess }: Props) {
     const { toast } = useToast();
     const { requestPayment } = useCheckout();
+    // The server applies membership benefits when it calculates the charge; this form never predicts the amount or
+    // promises a free visit the server may refuse (T3-9).
+    const { subscription, isSubscribed, planName, error: membershipError } = useSubscription();
+    const [specialty, setSpecialty] = useState("");
+    const membershipNotes = membershipError ? [membershipCopy.bookingStatusUnknown]
+        : isSubscribed ? [membershipCopy.bookingBenefitsTemplate.replace('{plan}', planName),
+            ...((subscription?.freeGpVisitsRemaining ?? 0) > 0 && isFreeVisitSpecialty(specialty) ? [membershipCopy.bookingFreeVisitNote] : [])]
+        : [];
     const lifetime = usePaymentLifetime();
     const id = useId();
     const mounted = useRef(false);
@@ -27,7 +40,6 @@ export function AppointmentBookingForm({ doctors, onCancel, onSuccess }: Props) 
     const posted = useRef(false);
     const [busy, setBusy] = useState(false);
     const [uncertain, setUncertain] = useState(false);
-    const [specialty, setSpecialty] = useState("");
     const [form, setForm] = useState({ doctorId: "", date: "", time: "" });
     const [availability, setAvailability] = useState<(BookingAvailability & { key: string }) | null>(null);
     const [loading, setLoading] = useState(false);
@@ -94,8 +106,13 @@ export function AppointmentBookingForm({ doctors, onCancel, onSuccess }: Props) 
             acknowledgement.parse(response);
             toast({ title: copy.successTitle, description: copy.successDescription });
             onSuccess();
-        } catch {
+        } catch (error) {
             if (!active()) return;
+            if (freeVisitRefusal.safeParse(error).success) {
+                posted.current = false;
+                toast({ variant: "destructive", title: copy.errorTitle, description: membershipCopy.bookingFreeVisitUnavailable });
+                return;
+            }
             if (posted.current) setUncertain(true);
             toast({ variant: "destructive", title: copy.errorTitle,
                 description: posted.current ? copy.unknownOutcome : copy.paymentUnavailable });
@@ -154,6 +171,7 @@ export function AppointmentBookingForm({ doctors, onCancel, onSuccess }: Props) 
                             {fee !== null && <span className="font-bold text-foreground">{formattedFee}</span>}
                         </div>
                         <p className="text-sm text-muted-foreground">{fee === null ? copy.feeUnavailable : copy.feeDisclosure}</p>
+                        {fee !== null && membershipNotes.map(note => <p key={note} className="text-sm text-foreground">{note}</p>)}
                     </div>}
                     {uncertain && <p role="alert" className="text-destructive">{copy.unknownOutcome}</p>}
                     <div className="flex gap-3 justify-end mt-4">

@@ -1,0 +1,7 @@
+{
+  "title": "Cancellation and missed appointment policy",
+  "patientCancellation": "You can cancel an appointment yourself up to {hours} hours before it starts.",
+  "missed": "If you have not joined within {minutes} minutes of the start time, the appointment counts as missed.",
+  "missedPayment": "Payment for a missed appointment is not refunded automatically. If you think this is a mistake, or your doctor did not join, contact support.",
+  "doctorFault": "If your doctor cancels a paid appointment, your payment is refunded."
+}

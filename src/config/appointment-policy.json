@@ -1,0 +1,5 @@
+{
+  "noShowAfterMinutes": 10,
+  "patientCancellationNoticeHours": 24,
+  "freeVisitSpecialties": ["general_practice", "family_medicine", "internal_medicine", "primary_care"]
+}

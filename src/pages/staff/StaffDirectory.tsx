@@ -11,11 +11,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import copy from "@/content/staff-directory.json";
 
 interface StaffMember {
     id: string;
-    name: string;
-    department: string;
+    name: string | null; // null when the staff service cannot read the stored (encrypted) name
+    department: string | null;
     status: string;
 }
 
@@ -58,8 +59,7 @@ export default function StaffDirectory() {
     };
 
     const filtered = staff.filter(s =>
-        s.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        s.department?.toLowerCase().includes(searchQuery.toLowerCase())
+        [s.name ?? copy.nameUnavailable, s.department ?? ""].some(text => text.toLowerCase().includes(searchQuery.toLowerCase()))
     );
 
     const SkeletonRow = () => (
@@ -119,7 +119,7 @@ export default function StaffDirectory() {
                                 ) : (
                                     filtered.map((member) => (
                                         <TableRow key={member.id}>
-                                            <TableCell className="font-medium">{member.name}</TableCell>
+                                            <TableCell className="font-medium">{member.name ?? copy.nameUnavailable}</TableCell>
                                             <TableCell>{member.department}</TableCell>
                                             <TableCell>
                                                 <Badge className={

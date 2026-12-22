@@ -21,6 +21,7 @@ import { publicEnv, isProductionBuild, isStaticShowcaseBuild } from "@/config/en
 import { ShowcaseSignInNotice } from "@/components/auth/ShowcaseSignInNotice";
 import { setUser, getUser, markAuthenticated, clearAllSensitive } from "@/lib/secure-storage";
 import { getRegionalResources } from "../aws-config";
+import { getSignedInClient, rememberSignedInClient } from "@/lib/signed-in-client";
 
 // 🟢 CHILD COMPONENTS
 import { LoginCard } from "@/components/auth/LoginCard";
@@ -64,7 +65,10 @@ export default function Auth() {
   const navigate = useNavigate();
   const { toast } = useToast();
 
-  const [userType, setUserType] = useState<"patient" | "provider">("patient");
+  // A reload of this page looks for the session under the client it was signed in with (T8-90).
+  const [userType, setUserType] = useState<"patient" | "provider">(
+    () => getSignedInClient()?.kind === 'doctor' ? 'provider' : 'patient'
+  );
   const [authStep, setAuthStep] = useState<AuthStep>("login");
   const [needsAcceptance, setNeedsAcceptance] = useState(false);
   const [acceptedCurrentTerms, setAcceptedCurrentTerms] = useState(false);
@@ -297,6 +301,8 @@ export default function Auth() {
         role: roleKey
       });
       markAuthenticated();
+      // The app client this session was signed in with, so a reload keeps it (T8-90).
+      rememberSignedInClient({ kind: userType === 'provider' ? 'doctor' : 'patient', region: selectedRegion });
 
       // NOW we check if they need Identity Verification
       if (roleKey === 'doctor') {

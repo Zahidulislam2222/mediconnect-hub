@@ -15,6 +15,7 @@ import { getUser, clearAllSensitive } from "@/lib/secure-storage";
 import { AppointmentBookingForm } from "@/components/appointments/AppointmentBookingForm";
 import { UpcomingAppointments } from "@/components/appointments/UpcomingAppointments";
 import { PastAppointments } from "@/components/appointments/PastAppointments";
+import { AppointmentPolicyNotice } from "@/components/appointments/AppointmentPolicyNotice";
 
 export default function Appointments() {
     const navigate = useNavigate();
@@ -237,6 +238,8 @@ export default function Appointments() {
                         />
                     </TabsContent>
                 </Tabs>
+
+                <AppointmentPolicyNotice />
             </div>
         </DashboardLayout>
     );

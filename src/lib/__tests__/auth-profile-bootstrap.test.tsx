@@ -4,6 +4,7 @@ import type * as RouterModule from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Auth from '@/pages/Auth';
 import { getPendingAcceptance, recordTermsAcceptance } from '@/lib/consent';
+import { getSignedInClient } from '@/lib/signed-in-client';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), currentUser: vi.fn(), signIn: vi.fn(), fetchSession: vi.fn(),
@@ -143,6 +144,8 @@ describe.each(['patient', 'doctor'] as const)('Profile bootstrap for %s', role =
       name: 'Test person', email: 'test-user@example.test', isIdentityVerified: true, verificationStatus: 'APPROVED' });
     await login(role); expect(mocks.post).not.toHaveBeenCalled();
     expect(mocks.navigate).toHaveBeenCalledWith(role === 'patient' ? '/patient-dashboard' : '/doctor-dashboard');
+    // T8-90: the marker names the app client used (the patient tab here), so a reload finds the session.
+    expect(getSignedInClient()).toEqual({ kind: 'patient', region: 'US' });
   });
   it('does not register a missing profile without current consent', async () => {
     localStorage.removeItem('pending_consent');
@@ -195,6 +198,7 @@ describe.each(['patient', 'doctor'] as const)('Profile bootstrap for %s', role =
     await waitFor(() => expect(mocks.signOut).toHaveBeenCalledTimes(1));
     expect(mocks.get).toHaveBeenCalledTimes(1);
     expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Sign-in not completed' }));
+    expect(getSignedInClient()).toBeNull();
   });
   // T8-32: no session is kept for the terms dialog; the acceptance is bound to the account that needed it.
   it('signs out and asks for terms when this account has none', async () => {
@@ -354,5 +358,38 @@ describe.each(['patient', 'doctor'] as const)('Profile bootstrap for %s', role =
     await waitFor(() => expect(mocks.signOut).toHaveBeenCalledTimes(1));
     expect(mocks.post).not.toHaveBeenCalled(); expect(screen.queryByRole('dialog')).toBeNull();
     expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Sign-in not completed' }));
+  });
+});
+
+describe('signed-in client marker (T8-90)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks(); mocks.get.mockReset(); mocks.currentUser.mockReset(); localStorage.clear();
+    mocks.signIn.mockResolvedValue({ isSignedIn: true, nextStep: { signInStep: 'DONE' } });
+    mocks.signOut.mockResolvedValue(undefined);
+  });
+  afterEach(() => { cleanup(); localStorage.clear(); });
+
+  it('a provider sign-in remembers the doctor client', async () => {
+    mocks.get.mockResolvedValue(OWN_PROFILE);
+    mocks.currentUser.mockRejectedValueOnce(noSession('TEST_NO_INITIAL_SESSION')).mockRejectedValueOnce(noSession())
+      .mockResolvedValue({ userId: 'test-user' });
+    signedInAs('doctor');
+    render(<MemoryRouter><Auth /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Test switch to provider' }));
+    fireEvent.submit(screen.getByRole('form', { name: 'Test sign-in' }));
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/doctor-dashboard'));
+    expect(getSignedInClient()).toEqual({ kind: 'doctor', region: 'US' });
+  });
+
+  it('a reload of the sign-in page starts on the remembered doctor client', async () => {
+    localStorage.setItem('mediconnect:signed-in-client', JSON.stringify({ kind: 'doctor', region: 'US' }));
+    mocks.currentUser.mockRejectedValue(noSession());
+    render(<MemoryRouter><Auth /></MemoryRouter>);
+    await screen.findByRole('form', { name: 'Test sign-in' });
+    // publicEnv is mocked to '', so the chosen client shows as the doctor branch through the configured tab.
+    expect(mocks.configure).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Test switch to provider' }));
+    // Already on the provider tab: switching to it again does not re-point Amplify.
+    expect(mocks.configure).toHaveBeenCalledTimes(1);
   });
 });

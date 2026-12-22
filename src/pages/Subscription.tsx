@@ -6,7 +6,8 @@
  */
 
 import React, { useState, useRef, useLayoutEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { signOut } from 'aws-amplify/auth';
 import { Elements } from '@stripe/react-stripe-js';
 import type { Stripe } from '@stripe/stripe-js';
 import { getPaymentClient } from '@/lib/payment-client';
@@ -21,11 +22,18 @@ import { useSubscription } from '@/context/SubscriptionContext';
 import { PlanCard } from '@/components/subscription/PlanCard';
 import { SubscriptionCheckout } from '@/components/subscription/SubscriptionCheckout';
 import { PLAN_DISPLAY, PlanId, subscriptionApi } from '@/lib/subscription';
+import { DashboardLayout } from '@/components/layout/DashboardLayout';
+import { getUser, clearAllSensitive } from '@/lib/secure-storage';
+import membershipCopy from '@/content/membership';
 
 
 export default function Subscription() {
     const [stripe, setStripe] = useState<Stripe | null>(null);
-    const { subscription, isLoading, refresh, isSubscribed, planName } = useSubscription();
+    const { subscription, isLoading, error, refresh, isSubscribed, planName } = useSubscription();
+    const navigate = useNavigate();
+    const user = getUser<{ name?: string; avatar?: string }>();
+    // Without a confirmed status a purchase could duplicate an existing subscription, so plan changes wait for it.
+    const statusUnknown = Boolean(error);
     const { toast } = useToast();
     const [selectedPlan, setSelectedPlan] = useState<PlanId | null>(null);
     const [cancelLoading, setCancelLoading] = useState(false);
@@ -52,7 +60,7 @@ export default function Subscription() {
 
     const handleSelectPlan = async (planId: string) => {
         const signal = lifetime.current.signal;
-        if (selecting.current || managing.current || selectedPlan || signal.aborted) return;
+        if (statusUnknown || selecting.current || managing.current || selectedPlan || signal.aborted) return;
         if (planId === 'free') { setSelectedPlan('free'); return; }
         selecting.current = signal;
         setSelectionLoading(true);
@@ -117,15 +125,27 @@ export default function Subscription() {
         }
     };
 
-    if (isLoading) {
-        return (
+    const handleLogout = async () => {
+        lifetime.current.abort();
+        clearAllSensitive();
+        await signOut().catch(() => undefined);
+        navigate('/auth');
+    };
+
+    return (
+        <DashboardLayout
+            title={membershipCopy.pageTitle}
+            subtitle={membershipCopy.pageSubtitle}
+            userRole="patient"
+            userName={user?.name || ''}
+            userAvatar={user?.avatar || ''}
+            onLogout={handleLogout}
+        >
+        {isLoading ? (
             <div className="flex items-center justify-center min-h-[60vh]">
                 <Loader2 className="h-8 w-8 animate-spin text-primary" />
             </div>
-        );
-    }
-
-    return (
+        ) : (
         <div className="max-w-5xl mx-auto px-4 py-8 space-y-8">
             {/* Header */}
             <div className="text-center space-y-2">
@@ -137,6 +157,23 @@ export default function Subscription() {
                     Cancel anytime. No hidden fees.
                 </p>
             </div>
+
+            {statusUnknown && (
+                <Card role="alert" className="rounded-2xl border-destructive/30 bg-destructive/5">
+                    <CardContent className="p-4 sm:p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                        <div className="flex items-start gap-3">
+                            <AlertTriangle aria-hidden="true" className="h-5 w-5 text-destructive mt-0.5" />
+                            <div>
+                                <p className="font-display font-semibold text-foreground">{membershipCopy.statusUnavailableTitle}</p>
+                                <p className="text-sm text-muted-foreground">{membershipCopy.statusUnavailableDescription}</p>
+                            </div>
+                        </div>
+                        <Button variant="outline" size="sm" className="rounded-xl" onClick={() => { void refresh(); }}>
+                            {membershipCopy.retry}
+                        </Button>
+                    </CardContent>
+                </Card>
+            )}
 
             {/* Current plan banner */}
             {isSubscribed && (
@@ -195,7 +232,7 @@ export default function Subscription() {
                         plan={plan}
                         currentPlanId={subscription?.planId}
                         onSelect={handleSelectPlan}
-                        isLoading={selectionLoading || cancelLoading || portalLoading || selectedPlan !== null}
+                        isLoading={statusUnknown || selectionLoading || cancelLoading || portalLoading || selectedPlan !== null}
                     />
                 ))}
             </div>
@@ -220,5 +257,7 @@ export default function Subscription() {
                 </Elements>
             )}
         </div>
+        )}
+        </DashboardLayout>
     );
 }
