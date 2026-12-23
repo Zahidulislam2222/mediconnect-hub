@@ -17,6 +17,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,6 +81,7 @@ fun BookingPanel(model: WorkspaceModel) {
                 if (!state.busy && state.error == null && state.doctors.isEmpty()) Text(content.common("empty"))
             }
             BookingStep.SLOTS -> {
+                if (state.taken) Status(content.section("booking", "slotTaken"), error = true)
                 Text(content.section("booking", "chooseSlot"))
                 // As on the web, times are labelled in the clinician's zone (the schedule's zone).
                 val zone = state.zone ?: ZoneId.systemDefault()
@@ -113,8 +115,7 @@ fun BookingPanel(model: WorkspaceModel) {
             BookingStep.WORKING -> Status(content.common("working"))
             BookingStep.BOOKED -> Status(content.section("booking", "booked"))
             BookingStep.UNCONFIRMED -> Status(content.section("booking", "unconfirmed"), error = true)
-            BookingStep.FAILED -> Status(content.section("booking", "failed"), error = true)
-            BookingStep.TAKEN -> Status(content.section("booking", "slotTaken"), error = true)
+            BookingStep.FAILED -> Status(state.answer?.let { content.section("answers", it) } ?: content.section("booking", "failed"), error = true)
             BookingStep.PAYMENT_UNAVAILABLE -> Status(content.section("booking", "paymentUnavailable"), error = true)
             BookingStep.CLOSED -> Unit
         }
@@ -128,7 +129,12 @@ fun MessagesPanel(model: WorkspaceModel) {
     val state by model.messaging.state.collectAsStateWithLifecycle()
     var draft by remember(state.selected) { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        state.error?.let { Status(if (it == "sendFailed" || it == "sendInterrupted") content.section("messaging", it) else content.common("failed"), error = true) }
+        LaunchedEffect(state.failedSends) { state.unsent?.let { if (draft.isEmpty()) draft = it } }
+        state.error?.let { Status(when (it) {
+            "sendFailed", "sendInterrupted", "sendUnconfirmed" -> content.section("messaging", it)
+            "suspended" -> content.section("answers", "accountSuspended")
+            else -> content.common("failed")
+        }, error = true) }
         val selected = state.selected
         if (selected == null) {
             Heading(content.section("messaging", "conversations"))
@@ -256,7 +262,7 @@ fun SettingsPanel(model: WorkspaceModel, activity: ComponentActivity) {
                     AvatarStep.UPLOADING -> Status(content.section("avatar", "uploading"))
                     AvatarStep.SAVED -> Status(content.section("avatar", "saved"))
                     AvatarStep.REJECTED -> Status(content.section("avatar", "rejected"), error = true)
-                    AvatarStep.FAILED -> Status(content.section("avatar", "failed"), error = true)
+                    AvatarStep.FAILED -> Status(if (avatar.suspended) content.section("answers", "accountSuspended") else content.section("avatar", "failed"), error = true)
                     else -> Unit
                 }
             }

@@ -10,7 +10,7 @@ import org.json.JSONObject
 import java.time.ZoneId
 
 data class ViewState(val rows: List<WorkspaceRow> = emptyList(), val cursor: String? = null, val busy: Boolean = false,
-                     val loaded: Boolean = false, val error: String? = null, val truncated: Boolean = false, val pages: Int = 0,
+                     val loaded: Boolean = false, val error: String? = null, val truncated: Boolean = false, val incomplete: Boolean = false, val pages: Int = 0,
                      val inputs: Map<String, String> = emptyMap(), val invalid: Set<String> = emptySet())
 
 data class Frame(val views: List<String>, val parent: WorkspaceRow? = null, val title: String? = null)
@@ -125,14 +125,19 @@ class WorkspaceNavigator(private val catalog: WorkspaceCatalog?, private val gat
                 // Paging stops at the declared row and page limits; the list then says it is truncated.
                 val limited = page.cursor != null && (rows.size >= catalog.maxRows || pages >= catalog.maxPages)
                 state.copy(rows = rows, cursor = page.cursor.takeUnless { limited }, busy = false, loaded = true, error = null, pages = pages,
-                    truncated = page.truncated || limited || (more && state.rows.size + page.rows.size > catalog.maxRows))
+                    truncated = page.truncated || limited || (more && state.rows.size + page.rows.size > catalog.maxRows),
+                    incomplete = page.incomplete || (more && state.incomplete))
             }
             return true
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (failure: Exception) {
             if (token != generation || mutable.value.frames.getOrNull(prepared.depth) !== prepared.frame) return false
             if (failure is ApiFailure && failure.status == 401) { endSession(); return false }
-            update(viewKey) { it.copy(rows = emptyList(), cursor = null, truncated = false, pages = 0, busy = false, loaded = false, error = errorKey(failure)) }
+            // The list changed under its cursor: the server asks for the first page again (a read, asked once).
+            if (more && failure is ApiFailure && failure.code == ServerCodes.INVALID_CURSOR) {
+                prepare(viewKey, false, identity)?.let { return fetch(viewKey, it, false, identity, token) }
+            }
+            update(viewKey) { it.copy(rows = emptyList(), cursor = null, truncated = false, incomplete = false, pages = 0, busy = false, loaded = false, error = errorKey(failure)) }
             return false
         }
     }
@@ -173,7 +178,7 @@ class WorkspaceNavigator(private val catalog: WorkspaceCatalog?, private val gat
         val action = catalog.actions[actionId] ?: return
         val view = catalog.views[viewKey.substringAfter(':')] ?: return
         if (actionId !in (if (row == null) view.viewActions else view.rowActions)) return
-        if (row != null && action.condition?.matches(row.data) == false) return
+        if (row != null && !action.appliesTo(row.data)) return
         if (mutable.value.action?.step == ActionStep.RUNNING) return
         if (identity.expired()) { endSession(); return }
         when (action.kind) {
@@ -199,6 +204,10 @@ class WorkspaceNavigator(private val catalog: WorkspaceCatalog?, private val gat
         mutable.value = mutable.value.copy(action = action.copy(inputs = action.inputs + (name to value), invalid = action.invalid - name))
     }
 
+    /** A bill payment is being sent: leaving now would hide whether money moved. */
+    val paymentInFlight get() = charging && mutable.value.action?.step == ActionStep.RUNNING
+    private var charging = false
+
     fun dismissAction() {
         val action = mutable.value.action ?: return
         if (action.step == ActionStep.RUNNING) return
@@ -219,18 +228,26 @@ class WorkspaceNavigator(private val catalog: WorkspaceCatalog?, private val gat
         if (invalid.isNotEmpty()) { mutable.value = mutable.value.copy(action = state.copy(invalid = invalid)); return }
         val token = generation
         mutable.value = mutable.value.copy(action = state.copy(step = ActionStep.RUNNING, invalid = emptySet()))
+        charging = false
         actionJob = scope.launch {
             try {
                 val payment = if (state.action.kind == ActionKind.PAYMENT) payments?.create() ?: throw PaymentUnavailable() else null
                 if (token != generation) return@launch
                 val context = BindingContext(identity, profileName, state.row?.data, frame.parent?.data, inputs, payment)
                 val request = WorkspaceBindings.action(state.action, context)
+                charging = payment != null
                 val response = gateway.perform(identity, request)
                 if (token != generation) return@launch
                 if (state.action.kind == ActionKind.OPEN_URL) {
                     val url = state.action.urlPath?.let { WorkspaceRows.text(response, it) }?.let(SafeLinks::https)
                         ?: throw ApiFailure()
                     mutable.value = mutable.value.copy(action = null, link = url)
+                    return@launch
+                }
+                // A payment the provider did not finish is not a success, whatever the HTTP status said.
+                if (payment != null && response.opt("success") != true) {
+                    fail(state, "answer.${catalog?.paymentStates?.get(response.opt("status") as? String) ?: BookingController.PAYMENT_UNKNOWN}")
+                    reloadOthers(depth, null)
                     return@launch
                 }
                 val result = state.action.result.mapNotNull { field ->
@@ -246,6 +263,7 @@ class WorkspaceNavigator(private val catalog: WorkspaceCatalog?, private val gat
                 val confirmed = if (view == null || view.manualOnly) state.action.result.isNotEmpty() && result.isNotEmpty()
                     else reload(confirmKey, identity, token)
                 if (confirmed && confirmKey != state.viewKey) load(state.viewKey)
+                if (charging) reloadOthers(depth, confirmKey)
                 if (token != generation) return@launch
                 mutable.value = mutable.value.copy(action = state.copy(step = if (confirmed) ActionStep.DONE else ActionStep.FAILED,
                     result = result, error = if (confirmed) null else "unconfirmed"))
@@ -253,18 +271,35 @@ class WorkspaceNavigator(private val catalog: WorkspaceCatalog?, private val gat
             } catch (failure: Exception) {
                 if (token != generation) return@launch
                 if (failure is ApiFailure && failure.status == 401) { endSession(); return@launch }
-                mutable.value = mutable.value.copy(action = state.copy(step = ActionStep.FAILED, error = when (failure) {
-                    is PaymentUnavailable -> "paymentUnavailable"
-                    is ApiFailure -> if (failure.status == 403) "accessDenied" else "actionFailed"
+                val answer = (failure as? ApiFailure)?.let { catalog?.answer(it, state.action) }
+                fail(state, when {
+                    failure is PaymentUnavailable -> "paymentUnavailable"
+                    answer != null -> "answer.$answer"
+                    // No definite refusal: the charge may have been made.
+                    charging && (failure as? ApiFailure)?.refused != true -> "answer.${BookingController.PAYMENT_UNKNOWN}"
+                    failure is ApiFailure && failure.status == 403 -> "accessDenied"
                     else -> "actionFailed"
-                }))
+                })
+                // After a conflict or a payment attempt the shown rows are out of date.
+                if (charging) reloadOthers(depth, null) else if ((failure as? ApiFailure)?.status == 409) load(state.viewKey)
             }
         }
     }
 
+    /** After a payment attempt the balance is as old as the bill list, so every view of the screen is read again. */
+    private fun reloadOthers(depth: Int, confirmed: String?) =
+        mutable.value.views.keys.filter { it.startsWith("$depth:") && it != confirmed }.forEach { load(it) }
+
+    private fun fail(state: ActionState, error: String) {
+        mutable.value = mutable.value.copy(action = state.copy(step = ActionStep.FAILED, error = error))
+    }
+
     private fun endSession() { close(); onSessionEnded() }
 
-    private fun errorKey(failure: Exception) = if (failure is ApiFailure && failure.status == 403) "accessDenied" else "failed"
+    private fun errorKey(failure: Exception): String {
+        val answer = (failure as? ApiFailure)?.let { catalog?.answer(it) }
+        return if (answer != null) "answer.$answer" else if (failure is ApiFailure && failure.status == 403) "accessDenied" else "failed"
+    }
 
     private fun update(viewKey: String, change: (ViewState) -> ViewState) {
         val current = mutable.value
@@ -274,6 +309,6 @@ class WorkspaceNavigator(private val catalog: WorkspaceCatalog?, private val gat
     class PaymentUnavailable : Exception()
 }
 
-/** Returns the row actions that apply to this row (their declared condition holds). */
+/** Returns the row actions that apply to this row (their declared conditions hold). */
 fun WorkspaceCatalog.rowActions(view: ViewSpec, row: JSONObject): List<ActionSpec> =
-    view.rowActions.mapNotNull { actions[it] }.filter { it.condition?.matches(row) != false }
+    view.rowActions.mapNotNull { actions[it] }.filter { it.appliesTo(row) }

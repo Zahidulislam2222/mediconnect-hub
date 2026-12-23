@@ -30,6 +30,7 @@ class WorkspaceTransportTest {
     private fun sampleInputs(specs: List<InputSpec>) = WorkspaceInputs.parse(specs, specs.associate { input ->
         input.name to when {
             input.kind == InputKind.CHOICE -> input.choices.first()
+            input.kind == InputKind.NUMBER -> "3"
             input.kind == InputKind.DATETIME -> "2026-12-24 09:30"
             input.name == "npi" -> "1234567890"
             input.name == "state" -> "NY"
@@ -79,6 +80,26 @@ class WorkspaceTransportTest {
                 }
             }
         }
+    }
+
+    @Test fun aRefusalKeepsItsCodeButNeverTheServersText() = runBlocking {
+        val patient = WorkspaceTestSupport.identity(Role.PATIENT)
+        val closed = mutableListOf<String>()
+        val api = WorkspaceTestSupport.api(server, patient, onAccountClosing = { closed += it })
+        for ((status, body, code) in listOf(
+            Triple(402, "{\"code\":\"CARD_DECLINED\",\"error\":\"Card refused\"}", "CARD_DECLINED"),
+            Triple(403, "{\"error\":\"ACCOUNT_SUSPENDED\",\"message\":\"Text\"}", "ACCOUNT_SUSPENDED"),
+            Triple(409, "{\"error\":\"Only a refill that is awaiting payment can be declined.\"}", null),
+            Triple(409, "{\"message\":\"SLOT_NOT_AVAILABLE\"}", null), Triple(500, "<html>", null), Triple(500, "[\"BILL_NOT_PAYABLE\"]", null),
+            Triple(400, "{\"code\":\"${"A_".repeat(40)}B\"}", null))) {
+            server.enqueue(MockResponse().setResponseCode(status).setBody(body))
+            val failure = runCatching { api.request(patient, "patient", "/me", emptyMap(), null) }.exceptionOrNull() as ApiFailure
+            assertEquals(status, failure.status); assertEquals(body, code, failure.code); assertEquals("REQUEST_UNAVAILABLE", failure.message)
+        }
+        assertTrue(closed.isEmpty())
+        server.enqueue(MockResponse().setResponseCode(403).setBody("{\"code\":\"ACCOUNT_CLOSING\",\"error\":\"Text\"}"))
+        assertThrows(ApiFailure::class.java) { runBlocking { api.request(patient, "patient", "/me", emptyMap(), null) } }
+        assertEquals(listOf(patient.subject), closed)
     }
 
     @Test fun specificRequestsMatchTheWebContract() {

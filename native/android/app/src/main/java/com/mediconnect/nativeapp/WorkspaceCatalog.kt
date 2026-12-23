@@ -63,8 +63,10 @@ data class FieldSpec(val path: FieldPath, val label: String, val format: FieldFo
 data class InputSpec(val name: String, val kind: InputKind, val required: Boolean, val minLength: Int, val maxLength: Int,
                      val pattern: Regex?, val choices: List<String>, val initial: String?)
 data class CursorSpec(val responseKey: String, val param: String)
-data class Condition(val path: FieldPath, val allowed: Set<String>?, val excluded: Set<String>?) {
+/** One rule about a row: the value is one of `in`, none of `notIn`, or the field is `absent`. */
+data class Condition(val path: FieldPath, val allowed: Set<String>?, val excluded: Set<String>?, val absent: Boolean = false) {
     fun matches(row: JSONObject): Boolean {
+        if (absent) return WorkspaceRows.value(row, path) == null
         val value = WorkspaceRows.text(row, path) ?: return allowed == null
         return (allowed == null || value in allowed) && (excluded == null || value !in excluded)
     }
@@ -95,15 +97,22 @@ data class ViewSpec(
     val title: FieldPath?, val fields: List<FieldSpec>, val cursor: CursorSpec?, val inputs: List<InputSpec>,
     val rowActions: List<String>, val viewActions: List<String>, val notFoundIsEmpty: Boolean, val distinct: Boolean,
     val manualOnly: Boolean,
+    /** Root field that is false when the server could not read everything this view asks for. */
+    val complete: FieldPath? = null,
 )
 
 data class ActionSpec(
     val id: String, val kind: ActionKind, val service: String?, val method: NativeHttpMethod?, val path: PathTemplate?,
     val body: Map<String, Binding>?, val inputs: List<InputSpec>, val confirm: Boolean, val destructive: Boolean,
-    val condition: Condition?, val result: List<FieldSpec>, val view: String?, val urlPath: FieldPath?,
+    val conditions: List<Condition>, val result: List<FieldSpec>, val view: String?, val urlPath: FieldPath?,
     /** View that lists the changed resource; reloaded to confirm the write (default: the view the action ran from). */
     val confirmView: String? = null,
-)
+    /** Copy keys for refusals this route sends without a code, by HTTP status. */
+    val answers: Map<Int, String> = emptyMap(),
+) {
+    /** True when every declared condition holds for the row. */
+    fun appliesTo(row: JSONObject) = conditions.all { it.matches(row) }
+}
 
 data class Destination(val id: String, val route: String, val roles: Set<Role>, val kind: DestinationKind, val views: List<String>)
 
@@ -112,7 +121,7 @@ data class BookingContract(val doctorsService: String, val doctorsPath: String, 
                            val availabilityListKeys: List<String>, val bookPath: String, val slotMinutes: Int,
                            val maxAvailabilityPages: Int, val horizonDays: Int, val inactiveStatuses: Set<String>, val limits: DisplayLimits)
 data class MessagingContract(val counterpartService: String, val counterpartPath: String, val counterpartListKeys: List<String>,
-                             val historyService: String, val historyPath: String, val sendPath: String, val sendRouteKey: String,
+                             val historyService: String, val historyPath: String, val sendPath: String, val sendType: String,
                              val maxMessageLength: Int, val refreshSeconds: Int, val limits: DisplayLimits)
 data class EndpointContract(val service: String, val path: String, val maxLength: Int, val limits: DisplayLimits)
 /** Display bounds for server text (contract `limits`); nothing longer is kept in memory or shown. */
@@ -137,6 +146,10 @@ class WorkspaceCatalog(source: JSONObject) {
     val symptomRisks: Set<String>
     val erasure: EndpointContract
     val avatar: AvatarContract
+    /** Copy key for each refusal code the services send. */
+    val answers: Map<String, String> = source.answers("answers") { it.also { code -> require(code.matches(CODE)) } }
+    /** Copy key for each payment state that is neither a success nor an unknown outcome. */
+    val paymentStates: Map<String, String> = source.answers("paymentStates") { it.also { state -> require(state.matches(Regex("[a-z_]{1,64}"))) } }
 
     init {
         require(source.getInt("schemaVersion") == 1)
@@ -164,7 +177,7 @@ class WorkspaceCatalog(source: JSONObject) {
         }
         messaging = source.getJSONObject("messaging").let { row ->
             MessagingContract(row.service("counterpartService"), row.path("counterpartPath"), row.getJSONArray("counterpartListKeys").strings(),
-                row.service("historyService"), row.path("historyPath"), row.path("sendPath"), row.id("sendRouteKey"),
+                row.service("historyService"), row.path("historyPath"), row.path("sendPath"), row.id("sendType"),
                 row.positive("maxMessageLength"), row.positive("refreshSeconds").also { require(it >= 5) }, limits)
         }
         assistant = source.getJSONObject("assistant").let { EndpointContract(it.service("service"), it.path("path"), it.positive("maxMessageLength"), limits) }
@@ -184,6 +197,9 @@ class WorkspaceCatalog(source: JSONObject) {
         listOf(booking.doctorsService, booking.availabilityService, messaging.counterpartService, messaging.historyService,
             assistant.service, symptoms.service, erasure.service)).toSet()
 
+    /** The copy key for a refused request: by its code, else by what [action] declares for the status. */
+    fun answer(failure: ApiFailure, action: ActionSpec? = null): String? = answers[failure.code] ?: action?.answers?.get(failure.status)
+
     fun destinationsFor(role: Role): List<Destination> = destinations.filter { role in it.roles }
 
     private fun view(id: String, row: JSONObject): ViewSpec {
@@ -198,7 +214,7 @@ class WorkspaceCatalog(source: JSONObject) {
             row.optPath("owner"), row.optPath("id"), row.optPath("title"), row.fields("fields"),
             row.optJSONObject("cursor")?.let { CursorSpec(it.id("response"), it.getString("param").also { p -> require(p.matches(PARAM)) }) },
             row.inputs(), row.optJSONArray("rowActions")?.strings() ?: emptyList(), row.optJSONArray("viewActions")?.strings() ?: emptyList(),
-            row.optBoolean("notFoundIsEmpty", false), row.optBoolean("distinct", false), row.optBoolean("manualOnly", false))
+            row.optBoolean("notFoundIsEmpty", false), row.optBoolean("distinct", false), row.optBoolean("manualOnly", false), row.optPath("complete"))
             .also { require(shape == ViewShape.LIST || it.cursor == null) }
     }
 
@@ -207,11 +223,12 @@ class WorkspaceCatalog(source: JSONObject) {
             "request" -> ActionKind.REQUEST; "open" -> ActionKind.OPEN; "openUrl" -> ActionKind.OPEN_URL
             "payment" -> ActionKind.PAYMENT; else -> throw IllegalArgumentException("Invalid action kind")
         }
-        val condition = row.optJSONObject("when")?.let { rule ->
+        val conditions = (if (row.has("when")) row.getJSONArray("when").objects() else emptyList()).map { rule ->
             Condition(FieldPath.parse(rule.getString("path")), rule.optJSONArray("in")?.strings()?.toSet(),
-                rule.optJSONArray("notIn")?.strings()?.toSet()).also { require((it.allowed == null) != (it.excluded == null)) }
+                rule.optJSONArray("notIn")?.strings()?.toSet(), rule.optBoolean("absent", false))
+                .also { require(listOf(it.allowed != null, it.excluded != null, it.absent).count { set -> set } == 1) }
         }
-        if (kind == ActionKind.OPEN) return ActionSpec(id, kind, null, null, null, null, emptyList(), false, false, condition,
+        if (kind == ActionKind.OPEN) return ActionSpec(id, kind, null, null, null, null, emptyList(), false, false, conditions,
             emptyList(), row.id("view"), null)
         val method = NativeHttpMethod.valueOf(row.getString("method"))
         val body = row.optJSONObject("body")?.bindings()
@@ -227,13 +244,15 @@ class WorkspaceCatalog(source: JSONObject) {
             .filterIsInstance<Binding.Input>().map { it.name }.toSet()
         require(bound == inputs.map { it.name }.toSet())
         return ActionSpec(id.also { require(it.matches(ID)) }, kind, row.service("service"), method, PathTemplate.parse(row.getString("path")),
-            body, inputs, row.getBoolean("confirm"), row.optBoolean("destructive", false), condition, row.fields("result"), null,
+            body, inputs, row.getBoolean("confirm"), row.optBoolean("destructive", false), conditions, row.fields("result"), null,
             row.optPath("urlPath").also { require((kind == ActionKind.OPEN_URL) == (it != null)) },
-            row.optString("confirmView").takeIf { it.isNotEmpty() })
+            row.optString("confirmView").takeIf { it.isNotEmpty() },
+            if (row.has("answers")) row.answers("answers") { it.toInt().also { status -> require(status in 400..599) } } else emptyMap())
     }
 
     private companion object {
         val ID = Regex("[A-Za-z][A-Za-z0-9]{0,63}")
+        val CODE = Regex("[A-Z][A-Z0-9]*(_[A-Z0-9]+)+")
         val PARAM = Regex("[A-Za-z][A-Za-z0-9_]{0,63}")
         val SERVICES = setOf("patient", "doctor", "booking", "communication", "staff", "admin")
         fun JSONArray.strings(): List<String> = (0 until length()).map { index -> (get(index) as? String) ?: throw IllegalArgumentException() }
@@ -248,6 +267,9 @@ class WorkspaceCatalog(source: JSONObject) {
         fun JSONObject.bindings(): Map<String, Binding> = keys().asSequence().associateWith { key ->
             require(key.matches(PARAM)); Binding.parse(getString(key))
         }
+        fun <K> JSONObject.answers(name: String, key: (String) -> K): Map<K, String> = getJSONObject(name).let { rows ->
+            rows.keys().asSequence().associate { key(it) to rows.id(it) }
+        }
         fun JSONObject.fields(key: String): List<FieldSpec> = optJSONArray(key)?.objects()?.map { field ->
             FieldSpec(FieldPath.parse(field.getString("path")), field.id("label"), FieldFormat.valueOf(field.getString("format").uppercase()))
         } ?: emptyList()
@@ -257,9 +279,12 @@ class WorkspaceCatalog(source: JSONObject) {
             require((kind == InputKind.CHOICE) == choices.isNotEmpty())
             val min = input.optInt("minLength", 0); val max = input.optInt("maxLength", 64)
             require(min in 0..max && max in 1..4000)
-            val initial = if (input.has("initial")) input.getString("initial").also { require(it in choices) } else null
-            InputSpec(input.id("name"), kind, input.getBoolean("required"), min, max,
-                if (input.has("pattern")) Regex(input.getString("pattern")) else null, choices, initial)
+            val pattern = if (input.has("pattern")) Regex(input.getString("pattern")) else null
+            // An initial value must itself be valid: one of the choices, or text that a declared pattern accepts.
+            val initial = if (input.has("initial")) input.getString("initial").also {
+                require(if (choices.isNotEmpty()) it in choices else pattern?.matches(it) == true)
+            } else null
+            InputSpec(input.id("name"), kind, input.getBoolean("required"), min, max, pattern, choices, initial)
         }?.also { list -> require(list.map { it.name }.toSet().size == list.size) } ?: emptyList()
     }
 }

@@ -46,6 +46,8 @@ class WorkspaceModelLifetimeTest {
         override val appointments: WorkspaceAppointments get() = this
         override val contract = MobileContract(read("mobile-contract.json"), read("session-policy.json"))
         override var requiresExplicitSignIn = true
+        val closing = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
+        override val accountClosing: kotlinx.coroutines.flow.Flow<String> get() = closing
         override val catalog = WorkspaceCatalog(read("mobile-workspace-android.json"))
         /** Feature calls wait on [featureCall] when it is set, so a request can be held in flight. */
         var featureCall: (suspend () -> NativeResponse)? = null
@@ -240,6 +242,37 @@ class WorkspaceModelLifetimeTest {
         assertEquals(SettingsState(), model.settings!!.state.value)
         assertNull(model.state.value.identity)
         assertEquals("sessionExpired", model.state.value.error)
+    }
+    @Test fun aBookingPaymentCannotBeLeftSilently() {
+        val held = pending<NativeResponse>()
+        val week = JSONObject().apply { for (day in listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")) put(day, "09:00-17:00") }
+        val replies = ArrayDeque(listOf(JSONObject().put("doctors", org.json.JSONArray().put(JSONObject().put("doctorId", "d1").put("name", "Test Doctor"))),
+            JSONObject().put("timezone", "UTC").put("schedule", week), JSONObject().put("existingBookings", org.json.JSONArray())))
+        val fake = Fake().apply { featureCall = { replies.removeFirstOrNull()?.let { NativeResponse(it.toString().toByteArray(), 200, null) } ?: held.await() } }
+        val model = settingsModel(fake)
+        model.navigator.payments = PaymentMethodSource { "pm_test_synthetic" }
+        model.openDestination("appointments"); model.booking.open(identity)
+        model.booking.choose(model.booking.state.value.doctors.single()); model.booking.pick(model.booking.state.value.slots.first())
+        model.booking.confirm()
+        assertTrue(model.booking.paymentInFlight); assertEquals(4, fake.featureCalls)
+        model.back()
+        assertTrue("Back does not cancel a payment that is being sent", model.booking.paymentInFlight)
+        model.hide()
+        assertEquals(BookingState(), model.booking.state.value)
+        model.resume()
+        assertEquals(identity.subject, model.state.value.identity?.subject)
+        assertEquals(model.workspaceContent.section("answers", BookingController.PAYMENT_UNKNOWN), model.state.value.notice)
+        assertEquals("never sent again", 4, fake.featureCalls)
+    }
+    @Test fun aClosingAccountIsToldAndSignedOutButAnotherSubjectIsNot() {
+        val fake = Fake(); val model = settingsModel(fake)
+        fake.closing.tryEmit("another-subject")
+        assertEquals(identity.subject, model.state.value.identity?.subject)
+        val before = fake.signOuts
+        fake.closing.tryEmit(identity.subject)
+        assertNull(model.state.value.identity); assertEquals(before + 1, fake.signOuts)
+        assertEquals(model.workspaceContent.section("answers", "accountClosing"), model.state.value.notice)
+        assertEquals(SettingsState(), model.settings!!.state.value); assertTrue(fake.requiresExplicitSignIn)
     }
     @Test fun lateSettingsLoadCannotRestorePrivateDataAfterBackground() {
         val fake = Fake(); val model = settingsModel(fake)

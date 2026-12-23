@@ -18,6 +18,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
+import java.util.UUID
 
 /** Raw JSON transport for the custom features; every call still goes through `NativeApi`. */
 interface FeatureTransport {
@@ -104,10 +105,24 @@ data class Counterpart(val id: String, val name: String)
 data class ChatMessage(val mine: Boolean, val text: String, val time: Instant?)
 data class MessagingState(val counterparts: List<Counterpart> = emptyList(), val selected: Counterpart? = null,
                           val messages: List<ChatMessage> = emptyList(), val busy: Boolean = false, val sending: Boolean = false,
-                          val error: String? = null, val loaded: Boolean = false)
+                          val error: String? = null, val loaded: Boolean = false,
+                          /** Text of a send that did not succeed, given back to the input so it is not lost. */
+                          val unsent: String? = null,
+                          /** Grows with every such send, so the input is refilled even when the same text fails twice. */
+                          val failedSends: Int = 0)
 
-class MessagingController(private val transport: FeatureTransport?, private val contract: MessagingContract?, scope: CoroutineScope)
+class MessagingController(private val transport: FeatureTransport?, private val contract: MessagingContract?, scope: CoroutineScope,
+                          private val newId: () -> String = { UUID.randomUUID().toString() })
     : FeatureController<MessagingState>(MessagingState(), scope) {
+    /** [shown]: how many own messages with this text the conversation already showed when it was sent. */
+    private data class Unconfirmed(val recipient: String, val text: String, val messageId: String, val shown: Int)
+    /** The last message without a success answer: sending the same text again repeats its id, so the server stores it once. */
+    private var unconfirmed: Unconfirmed? = null
+    private fun shown(text: String) = mutable.value.messages.count { it.mine && it.text == text }
+    /** The conversation now shows the message, so it was stored: the same text sent later is a new message. */
+    private fun forgetStored(recipient: String) {
+        unconfirmed?.let { if (it.recipient == recipient && shown(it.text) > it.shown) unconfirmed = null }
+    }
     private var poll: Job? = null
     private var history: Job? = null
     private var sending: Job? = null
@@ -119,7 +134,7 @@ class MessagingController(private val transport: FeatureTransport?, private val 
         selection++; poll?.cancel(); poll = null; history?.cancel(); history = null; sending?.cancel(); sending = null
         return interrupted
     }
-    override fun close() { stopConversation(); super.close() }
+    override fun close() { stopConversation(); unconfirmed = null; super.close() }
 
     fun open(identity: Identity) {
         close()
@@ -142,7 +157,7 @@ class MessagingController(private val transport: FeatureTransport?, private val 
     fun select(counterpart: Counterpart) {
         if (mutable.value.counterparts.none { it == counterpart }) return
         val interrupted = stopConversation()
-        mutable.value = mutable.value.copy(selected = counterpart, messages = emptyList(), error = if (interrupted) "sendInterrupted" else null, sending = false)
+        mutable.value = mutable.value.copy(selected = counterpart, messages = emptyList(), error = if (interrupted) "sendInterrupted" else null, sending = false, unsent = null)
         refresh()
         val interval = (contract ?: return).refreshSeconds * 1000L
         val mine = selection
@@ -153,7 +168,7 @@ class MessagingController(private val transport: FeatureTransport?, private val 
 
     fun back() {
         val interrupted = stopConversation()
-        mutable.value = mutable.value.copy(selected = null, messages = emptyList(), sending = false, error = if (interrupted) "sendInterrupted" else null)
+        mutable.value = mutable.value.copy(selected = null, messages = emptyList(), sending = false, error = if (interrupted) "sendInterrupted" else null, unsent = null)
     }
 
     fun refresh(quiet: Boolean = false) {
@@ -170,6 +185,7 @@ class MessagingController(private val transport: FeatureTransport?, private val 
                 val response = transport.call(identity, contract.historyService, contract.historyPath, mapOf("recipientId" to selected.id))
                 if (token != generation || mutable.value.selected != selected) return@launch
                 mutable.value = mutable.value.copy(messages = history(response.body, identity, contract), busy = false, error = null)
+                forgetStored(selected.id)
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (_: Exception) {
                 // A requested refresh that fails clears the thread (no stale data next to the error); a failed background
@@ -187,21 +203,34 @@ class MessagingController(private val transport: FeatureTransport?, private val 
         val trimmed = text.trim()
         if (trimmed.isEmpty() || trimmed.length > contract.maxMessageLength || mutable.value.sending) return
         if (identity.expired()) { close(); return }
-        mutable.value = mutable.value.copy(sending = true, error = null)
+        mutable.value = mutable.value.copy(sending = true, error = null, unsent = null)
         val token = generation
+        val message = unconfirmed?.takeIf { it.recipient == selected.id && it.text == trimmed } ?: Unconfirmed(selected.id, trimmed, newId(), shown(trimmed))
+        unconfirmed = message
         sending = scope.launch {
             try {
                 transport.call(identity, contract.historyService, contract.sendPath, body = JSONObject()
-                    .put("routeKey", contract.sendRouteKey).put("body", JSONObject().put("recipientId", selected.id).put("text", trimmed)))
+                    .put("type", contract.sendType).put("recipientId", selected.id).put("content", trimmed).put("messageId", message.messageId))
                 if (token != generation) return@launch
+                unconfirmed = null
                 mutable.value = mutable.value.copy(sending = false)
                 refresh(quiet = true)
             } catch (cancelled: CancellationException) { throw cancelled
-            } catch (_: Exception) { if (token == generation) mutable.value = mutable.value.copy(sending = false, error = "sendFailed") }
+            } catch (failure: Exception) {
+                if (token == generation) mutable.value = mutable.value.copy(sending = false, error = sendError(failure),
+                    unsent = trimmed, failedSends = mutable.value.failedSends + 1)
+            }
         }
     }
 
     companion object {
+        /** Only a 4xx proves that the message was refused; anything else may have been stored. */
+        private fun sendError(failure: Exception): String = when {
+            failure is ApiFailure && failure.code == ServerCodes.ACCOUNT_SUSPENDED -> "suspended"
+            failure is ApiFailure && failure.refused -> "sendFailed"
+            else -> "sendUnconfirmed"
+        }
+
         fun counterparts(body: String, identity: Identity, contract: MessagingContract): List<Counterpart> {
             val source = JSONTokener(body).nextValue()
             val rows = when (source) {
@@ -309,14 +338,19 @@ class SymptomController(private val transport: FeatureTransport?, private val co
 // ---------------------------------------------------------------- Booking
 
 data class Doctor(val id: String, val name: String, val specialization: String?, val fee: String?)
-enum class BookingStep { CLOSED, DOCTORS, SLOTS, CONFIRM, WORKING, BOOKED, UNCONFIRMED, FAILED, TAKEN, PAYMENT_UNAVAILABLE }
+enum class BookingStep { CLOSED, DOCTORS, SLOTS, CONFIRM, WORKING, BOOKED, UNCONFIRMED, FAILED, PAYMENT_UNAVAILABLE }
 data class BookingState(val step: BookingStep = BookingStep.CLOSED, val doctors: List<Doctor> = emptyList(),
                         val doctor: Doctor? = null, val slots: List<Instant> = emptyList(), val slot: Instant? = null, val zone: ZoneId? = null,
-                        val busy: Boolean = false, val error: String? = null)
+                        val busy: Boolean = false, val error: String? = null,
+                        /** The chosen time was refused; the free times below were read again. */
+                        val taken: Boolean = false,
+                        /** Copy key (contract `answers`) that says why the booking failed and whether money may have moved. */
+                        val answer: String? = null)
 
 class BookingController(private val transport: FeatureTransport?, private val contract: BookingContract?, scope: CoroutineScope,
                         private val payments: () -> PaymentMethodSource?, private val booked: suspend () -> Boolean,
-                        private val clock: () -> Instant = { Instant.now() }) : FeatureController<BookingState>(BookingState(), scope) {
+                        private val clock: () -> Instant = { Instant.now() },
+                        private val answers: (ApiFailure) -> String? = { null }) : FeatureController<BookingState>(BookingState(), scope) {
     fun open(identity: Identity) {
         val transport = transport ?: return; val contract = contract ?: return
         close(); if (identity.role != Role.PATIENT) return
@@ -329,43 +363,50 @@ class BookingController(private val transport: FeatureTransport?, private val co
         }) { mutable.value = mutable.value.copy(busy = false, error = "failed") }
     }
 
-    fun choose(doctor: Doctor) {
+    fun choose(doctor: Doctor) = readSlots(doctor, taken = false)
+
+    private fun readSlots(doctor: Doctor, taken: Boolean) {
         val transport = transport ?: return; val contract = contract ?: return
         if (mutable.value.doctors.none { it == doctor }) return
-        mutable.value = mutable.value.copy(step = BookingStep.SLOTS, doctor = doctor, slots = emptyList(), zone = null, busy = true, error = null)
+        mutable.value = mutable.value.copy(step = BookingStep.SLOTS, doctor = doctor, slots = emptyList(), slot = null, zone = null, busy = true,
+            error = null, taken = taken)
         launch({ token, identity ->
             val schedulePath = WorkspaceBindings.path(contract.schedulePath,
                 BindingContext(identity, null, JSONObject().put("doctorId", doctor.id), null, emptyMap()))
             val schedule = JSONTokener(transport.call(identity, contract.doctorsService, schedulePath).body).nextValue() as? JSONObject
                 ?: throw ApiFailure()
-            val taken = mutableListOf<Instant>()
+            val occupied = mutableListOf<Instant>()
             var cursor: String? = null
             val seen = mutableSetOf<String>()
             for (page in 0 until contract.maxAvailabilityPages) {
                 val query = mutableMapOf("doctorId" to doctor.id); cursor?.let { query["startKey"] = it }
                 val body = JSONTokener(transport.call(identity, contract.availabilityService, contract.availabilityPath, query).body).nextValue()
-                taken += takenSlots(body, contract)
+                occupied += takenSlots(body, contract)
                 cursor = (body as? JSONObject)?.optJSONObject("lastEvaluatedKey")?.takeIf { it.length() > 0 }?.toString() ?: break
                 if (!seen.add(cursor)) throw ApiFailure()
                 if (page == contract.maxAvailabilityPages - 1) throw ApiFailure()
             }
             if (!current(token)) return@launch
-            mutable.value = mutable.value.copy(slots = slots(schedule, taken, contract, clock()), zone = zone(schedule), busy = false)
+            mutable.value = mutable.value.copy(slots = slots(schedule, occupied, contract, clock()), zone = zone(schedule), busy = false)
         }) { mutable.value = mutable.value.copy(busy = false, error = "failed") }
     }
 
     fun pick(slot: Instant) {
         if (mutable.value.step != BookingStep.SLOTS || slot !in mutable.value.slots) return
-        mutable.value = mutable.value.copy(step = BookingStep.CONFIRM, slot = slot)
+        mutable.value = mutable.value.copy(step = BookingStep.CONFIRM, slot = slot, taken = false)
     }
 
     fun back() {
         when (mutable.value.step) {
             BookingStep.CONFIRM -> mutable.value = mutable.value.copy(step = BookingStep.SLOTS, slot = null)
-            BookingStep.SLOTS, BookingStep.TAKEN -> mutable.value = mutable.value.copy(step = BookingStep.DOCTORS, doctor = null, slots = emptyList(), zone = null, error = null)
+            BookingStep.SLOTS -> mutable.value = mutable.value.copy(step = BookingStep.DOCTORS, doctor = null, slots = emptyList(), zone = null, error = null, taken = false)
             else -> close()
         }
     }
+
+    /** A booking payment is being sent: leaving now would hide whether money moved. */
+    val paymentInFlight get() = sent && mutable.value.step == BookingStep.WORKING
+    private var sent = false
 
     fun confirm() {
         val transport = transport ?: return; val contract = contract ?: return
@@ -375,9 +416,11 @@ class BookingController(private val transport: FeatureTransport?, private val co
         val source = payments()
         if (source == null) { mutable.value = state.copy(step = BookingStep.PAYMENT_UNAVAILABLE); return }
         mutable.value = state.copy(step = BookingStep.WORKING)
+        sent = false
         launch({ token, identity ->
             val paymentToken = source.create() ?: throw NoPayment()
             if (!current(token)) return@launch
+            sent = true
             transport.call(identity, contract.availabilityService, contract.bookPath, body = JSONObject()
                 .put("doctorId", doctor.id).put("doctorName", doctor.name).put("timeSlot", slot.toString()).put("paymentToken", paymentToken))
             if (!current(token)) return@launch
@@ -386,17 +429,25 @@ class BookingController(private val transport: FeatureTransport?, private val co
             if (!current(token)) return@launch
             mutable.value = mutable.value.copy(step = if (confirmed) BookingStep.BOOKED else BookingStep.UNCONFIRMED)
         }) { failure ->
-            mutable.value = mutable.value.copy(step = when {
-                failure is NoPayment -> BookingStep.CONFIRM
-                failure is ApiFailure && failure.status == 409 -> BookingStep.TAKEN
-                else -> BookingStep.FAILED
-            })
+            when {
+                failure is NoPayment -> mutable.value = mutable.value.copy(step = BookingStep.CONFIRM)
+                // Nothing was charged: only the free times are read again, the booking is never sent again.
+                failure is ApiFailure && failure.status == 409 -> readSlots(doctor, taken = true)
+                else -> mutable.value = mutable.value.copy(step = BookingStep.FAILED, answer = bookingAnswer(failure, sent))
+            }
         }
+    }
+
+    /** A coded answer says what happened to the money; without a definite one the visit may have been paid. */
+    private fun bookingAnswer(failure: Exception, sent: Boolean): String? {
+        val api = failure as? ApiFailure
+        return api?.let(answers) ?: PAYMENT_UNKNOWN.takeIf { sent && api?.refused != true }
     }
 
     private class NoPayment : Exception()
 
     companion object {
+        const val PAYMENT_UNKNOWN = "paymentUnknown"
         private val idPattern = Regex("[A-Za-z0-9._-]{1,128}")
 
         fun doctors(body: String, contract: BookingContract): List<Doctor> {

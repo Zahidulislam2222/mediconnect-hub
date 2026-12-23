@@ -101,9 +101,45 @@ class WorkspaceFeaturesTest {
         controller.close()
         val send = transport.calls[2]
         assertEquals("/chat/ws-event", send.path)
-        assertEquals("sendMessage", send.body!!.getString("routeKey"))
-        assertEquals("Synthetic question", send.body.getJSONObject("body").getString("text"))
+        // The body the HTTP route validates; the WebSocket shape (routeKey, body.text) is refused there with 400.
+        assertEquals(setOf("type", "recipientId", "content", "messageId"), send.body!!.keys().asSequence().toSet())
+        assertEquals("message", send.body.getString("type")); assertEquals("d1", send.body.getString("recipientId"))
+        assertEquals("Synthetic question", send.body.getString("content"))
+        assertTrue(send.body.getString("messageId").matches(Regex("[A-Za-z0-9_-]{8,64}")))
         assertEquals(3, transport.calls.size)
+    }
+
+    @Test fun sendingTheSameTextAgainRepeatsItsIdUntilItIsConfirmed() {
+        val ids = ArrayDeque(listOf("message-1", "message-2", "message-3"))
+        val transport = FakeTransport(ok("{\"existingBookings\":[{\"patientId\":\"${patient.subject}\",\"doctorId\":\"d1\",\"doctorName\":\"Dr\"}]}"),
+            ok("[]"), fail(500), ok("{}"), ok("[]"), ok("{}"), ok("[]"), { throw ApiFailure(403, code = ServerCodes.ACCOUNT_SUSPENDED) }, fail(400))
+        val controller = MessagingController(transport, catalog.messaging, scope) { ids.removeFirst() }
+        controller.open(patient); controller.select(controller.state.value.counterparts.single())
+        fun sentId() = transport.calls.last { it.path == "/chat/ws-event" }.body!!.getString("messageId")
+        controller.send("Same text")
+        assertEquals("sendUnconfirmed", controller.state.value.error); assertEquals("Same text", controller.state.value.unsent); assertEquals(1, controller.state.value.failedSends); assertEquals("message-1", sentId())
+        controller.send("Same text")
+        assertNull(controller.state.value.error); assertNull(controller.state.value.unsent); assertEquals("message-1", sentId())
+        controller.send("Same text"); assertEquals("message-2", sentId())
+        controller.send("Next"); assertEquals("message-3", sentId()); assertEquals("suspended", controller.state.value.error)
+        controller.send("Next"); assertEquals("message-3", sentId()); assertEquals("sendFailed", controller.state.value.error)
+        assertEquals("Next", controller.state.value.unsent); assertEquals(3, controller.state.value.failedSends)
+        controller.close()
+    }
+
+    @Test fun aRepeatedAnswerIsANewMessageOnceTheFirstOneIsShown() {
+        val ids = ArrayDeque(listOf("message-1", "message-2"))
+        val stored = "[{\"senderId\":\"${patient.subject}\",\"recipientId\":\"d1\",\"text\":\"Yes\",\"timestamp\":\"2026-12-24T09:00:00Z\"}]"
+        val transport = FakeTransport(ok("{\"existingBookings\":[{\"patientId\":\"${patient.subject}\",\"doctorId\":\"d1\",\"doctorName\":\"Dr\"}]}"),
+            ok("[]"), fail(500), ok("[]"), ok(stored), ok("{}"), ok(stored))
+        val controller = MessagingController(transport, catalog.messaging, scope) { ids.removeFirst() }
+        controller.open(patient); controller.select(controller.state.value.counterparts.single())
+        fun sentId() = transport.calls.last { it.path == "/chat/ws-event" }.body!!.getString("messageId")
+        controller.send("Yes"); assertEquals("message-1", sentId())
+        controller.refresh(); controller.refresh()
+        assertEquals(listOf("Yes"), controller.state.value.messages.map { it.text })
+        controller.send("Yes"); assertEquals("message-2", sentId())
+        controller.close()
     }
 
     // ---- assistant
@@ -239,7 +275,7 @@ class WorkspaceFeaturesTest {
 
     @Test fun bookingIsShownOnlyAfterTheAppointmentListReloads() {
         for ((case, step) in listOf(Pair(ok("{\"id\":\"a1\"}"), true) to BookingStep.BOOKED, Pair(ok("{\"id\":\"a1\"}"), false) to BookingStep.UNCONFIRMED,
-            Pair(fail(409), true) to BookingStep.TAKEN, Pair(fail(500), true) to BookingStep.FAILED)) {
+            Pair(fail(500), true) to BookingStep.FAILED)) {
             val (reply, reloads) = case
             val transport = FakeTransport(ok("{\"doctors\":[{\"doctorId\":\"d1\",\"name\":\"Test Doctor\"}]}"),
                 ok(schedule.toString()), ok("{\"existingBookings\":[]}"), reply)
@@ -256,6 +292,38 @@ class WorkspaceFeaturesTest {
             assertEquals(4, transport.calls.size) // never retried
             assertEquals(if (step == BookingStep.BOOKED || step == BookingStep.UNCONFIRMED) 1 else 0, reloaded)
         }
+    }
+
+    private fun confirming(vararg replies: () -> NativeResponse, payment: PaymentMethodSource = PaymentMethodSource { "pm_test_synthetic" }): Pair<FakeTransport, BookingController> {
+        val transport = FakeTransport(ok("{\"doctors\":[{\"doctorId\":\"d1\",\"name\":\"Test Doctor\"}]}"), ok(schedule.toString()), ok("{\"existingBookings\":[]}"), *replies)
+        val controller = BookingController(transport, catalog.booking, scope, { payment }, { true }, { Instant.parse("2026-12-24T14:10:00Z") }, { catalog.answer(it) })
+        controller.open(patient); controller.choose(controller.state.value.doctors.single())
+        controller.pick(controller.state.value.slots.first()); controller.confirm()
+        return transport to controller
+    }
+
+    @Test fun bookingFailuresSayWhetherMoneyMayHaveMoved() {
+        for ((status, code, answer) in listOf(Triple(402, "CARD_DECLINED", "cardDeclined"), Triple(402, "PAYMENT_NOT_TAKEN", "paymentNotTaken"),
+            Triple(503, "PAYMENT_UNAVAILABLE", "paymentUnavailable"), Triple(502, "PAYMENT_OUTCOME_UNKNOWN", "paymentUnknown"),
+            Triple(500, null, "paymentUnknown"), Triple(null, null, "paymentUnknown"), Triple(403, "ACCOUNT_SUSPENDED", "accountSuspended"),
+            Triple(403, null, null))) {
+            val (transport, controller) = confirming({ throw ApiFailure(status, code = code) })
+            assertEquals(BookingStep.FAILED, controller.state.value.step); assertEquals("$status $code", answer, controller.state.value.answer)
+            assertEquals(4, transport.calls.size)
+        }
+        val (transport, controller) = confirming(payment = { throw IllegalStateException("SYNTHETIC") })
+        assertEquals(BookingStep.FAILED, controller.state.value.step); assertNull("no request, so no charge", controller.state.value.answer)
+        assertEquals(3, transport.calls.size)
+    }
+
+    @Test fun aTakenTimeReadsTheFreeTimesAgainWithoutBookingAgain() {
+        val first = "{\"existingBookings\":[{\"status\":\"CONFIRMED\",\"timeSlot\":\"2026-12-24T14:30:00Z\"}]}"
+        val (transport, controller) = confirming({ throw ApiFailure(409, code = "SLOT_NOT_AVAILABLE") }, ok(schedule.toString()), ok(first))
+        val state = controller.state.value
+        assertEquals(BookingStep.SLOTS, state.step); assertTrue(state.taken); assertNull(state.slot); assertNull(state.error)
+        assertTrue(state.slots.isNotEmpty()); assertFalse(Instant.parse("2026-12-24T14:30:00Z") in state.slots)
+        assertEquals(1, transport.calls.count { it.body != null }); assertEquals(6, transport.calls.size)
+        controller.pick(state.slots.first()); assertFalse(controller.state.value.taken)
     }
 
     @Test fun availabilityWithARepeatedCursorOffersNoSlots() {

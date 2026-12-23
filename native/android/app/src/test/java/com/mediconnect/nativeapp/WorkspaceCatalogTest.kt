@@ -61,6 +61,14 @@ class WorkspaceCatalogTest {
         }
     }
 
+    @Test fun everyAnswerHasCopyAndEveryCopyIsUsed() {
+        val used = catalog.answers.values + catalog.paymentStates.values + catalog.actions.values.flatMap { it.answers.values } + BookingController.PAYMENT_UNKNOWN
+        val content = WorkspaceTestSupport.content()
+        used.forEach { assertTrue(it, content.section("answers", it).isNotBlank()) }
+        val copy = JSONObject(WorkspaceTestSupport.resource("mobile-workspace-android-content.json")).getJSONObject("answers")
+        assertEquals(emptySet<String>(), copy.keys().asSequence().toSet() - used.toSet())
+    }
+
     @Test fun destinationsAreFilteredByRole() {
         val patient = catalog.destinationsFor(Role.PATIENT).map { it.id }
         assertTrue("patientSettings" in patient && "adminUsers" !in patient && "patientQueue" !in patient)
@@ -105,6 +113,13 @@ class WorkspaceCatalogTest {
             { it.getJSONObject("actions").getJSONObject("issuePrescription").put("confirmView", "pickupFulfilment") },
             { it.getJSONObject("limits").put("text", 0) },
             { it.remove("limits") },
+            { it.remove("answers") },
+            { it.getJSONObject("actions").getJSONObject("issuePrescription").getJSONArray("inputs").getJSONObject(3).put("initial", "99") },
+            { it.getJSONObject("actions").getJSONObject("issuePrescription").getJSONArray("inputs").getJSONObject(0).put("initial", "x") },
+            { it.getJSONObject("answers").put("not a code", "accountClosing") },
+            { it.getJSONObject("actions").getJSONObject("payBill").put("when", JSONObject().put("path", "status")) },
+            { it.getJSONObject("actions").getJSONObject("payBill").getJSONArray("when").put(JSONObject().put("path", "status")) },
+            { it.getJSONObject("actions").getJSONObject("cancelAppointment").getJSONObject("answers").put("200", "visitChanged") },
         )
         for (case in cases) assertThrows(Exception::class.java) { WorkspaceCatalog(mutated(case)) }
     }

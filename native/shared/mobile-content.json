@@ -133,6 +133,7 @@
     "LOAD_FAILED": "Your saved settings could not be loaded. Retry when ready.",
     "SAVE_UNCERTAIN": "The save could not be confirmed. Reload your saved settings before trying again.",
     "DENIED": "Access was denied. Your session or identity verification may need attention.",
+    "SUSPENDED": "Your account is suspended, so your changes were not saved. You can still read and export your records. Contact support for help.",
     "MISSING": "Your profile could not be found."
   }
 }

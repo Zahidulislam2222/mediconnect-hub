@@ -60,7 +60,7 @@ class WorkspaceModel @JvmOverloads constructor(
     val booking = BookingController(runtime?.features, catalog?.booking, scope, { navigator.payments }, booked = {
         val view = catalog?.destinations?.firstOrNull { it.kind == DestinationKind.BOOKING }?.views?.firstOrNull()
         view != null && navigator.confirmReload("0:$view")
-    })
+    }, answers = { catalog?.answer(it) })
     val avatar = AvatarController(runtime?.avatarStorage, runtime?.features, catalog?.avatar,
         runtime?.contract?.profiles?.get(Role.PATIENT), runtime?.contract?.patientSettings?.updatePath, scope)
     /** True while a system picker (photo) is in front; the workspace is hidden but not cleared. */
@@ -81,12 +81,17 @@ class WorkspaceModel @JvmOverloads constructor(
                 if (value.step == ProfileStep.READY && identity != null && value.profile?.subject == identity.subject) refresh()
             }
         }
+        runtime?.let { services -> scope.launch { services.accountClosing.collect(::closeAccount) } }
     }
+
+    /** Subject whose payment was cut off by leaving the app; told once that its outcome is unknown. Memory only. */
+    private var paymentInterruptedFor: String? = null
 
     private fun reset(visible: Boolean = true) {
         // An erasure whose DELETE may already have reached the server has an unknown outcome once cancelled:
         // the account may be gone, so the session is ended instead of being restored on return.
         val erasureInterrupted = erasure.inFlight
+        if (booking.paymentInFlight || navigator.paymentInFlight) paymentInterruptedFor = mutable.value.identity?.subject
         cancellation.close(clearSession = true)
         profile.close()
         settings?.close()
@@ -187,7 +192,9 @@ class WorkspaceModel @JvmOverloads constructor(
         export?.close()
         currentCoroutineContext().ensureActive()
         val runtime = runtime ?: return
-        mutable.value = WorkspaceState(identity = identity, busy = true)
+        mutable.value = WorkspaceState(identity = identity, busy = true,
+            notice = if (paymentInterruptedFor == identity.subject) workspaceContent.section("answers", BookingController.PAYMENT_UNKNOWN) else null)
+        if (paymentInterruptedFor == identity.subject) paymentInterruptedFor = null
         expiry?.cancel()
         expiry = scope.launch {
             delay(Duration.between(Instant.now(), identity.expiresAt).toMillis().coerceAtLeast(0))
@@ -322,6 +329,7 @@ class WorkspaceModel @JvmOverloads constructor(
     /** Back from a destination: closes the feature controllers when the destination itself closes. */
     fun back() {
         if (erasure.inFlight) return // Back cannot cancel an account deletion that is being sent.
+        if (booking.paymentInFlight || navigator.paymentInFlight) return // Nor a payment: its outcome would stay unknown.
         navigator.back()
         if (navigator.state.value.destination == null) closeFeatures()
     }
@@ -333,6 +341,14 @@ class WorkspaceModel @JvmOverloads constructor(
 
     private fun completeErasure() {
         val notice = workspaceContent.section("erasure", "erased")
+        signOut()
+        mutable.value = mutable.value.copy(notice = notice)
+    }
+
+    /** The server refuses changes because the account is being erased or is erased: say so and end that account's session. */
+    private fun closeAccount(subject: String) {
+        if (mutable.value.identity?.subject != subject) return
+        val notice = workspaceContent.section("answers", "accountClosing")
         signOut()
         mutable.value = mutable.value.copy(notice = notice)
     }

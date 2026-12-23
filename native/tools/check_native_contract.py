@@ -13,23 +13,27 @@ def read(name):
 
 def main():
     config = read("mobile-config.example.json")
-    assert set(config) == {"requestTimeoutSeconds", "maxResponseBytes", "regions"}
+    # Card payments and photo storage are optional: the example names them and leaves every value blank.
+    assert set(config) - {"payments"} == {"requestTimeoutSeconds", "maxResponseBytes", "regions"}
+    assert set(config.get("payments", {})) <= {"publishableKey"} and not any(config.get("payments", {}).values())
     assert config["requestTimeoutSeconds"] > 0 and config["maxResponseBytes"] > 0
     assert set(config["regions"]) == {"US", "EU"}
     for region in config["regions"].values():
-        assert set(region) == {"awsRegion", "userPoolId", "clientId", "issuer", "services"}
+        optional = {"identityPoolId", "patientStorage"}
+        assert set(region) - optional == {"awsRegion", "userPoolId", "clientId", "issuer", "services"}
+        assert region.get("identityPoolId", "") == "" and not any(region.get("patientStorage", {}).values())
         assert all(region[key] == "" for key in ("awsRegion", "userPoolId", "clientId", "issuer"))
         assert set(region["services"]) == {"patient", "doctor", "booking", "communication", "staff", "admin"}
         assert all(value == "" for value in region["services"].values())
     content = read("mobile-content.json")
-    settings_groups = {"settings", "settingsPreferences", "settingsStatus"}
+    settings_groups = {"settings", "settingsPreferences", "settingsStatus"} | ({"export", "exportStatus"} & set(content))
     assert all(isinstance(value, str) and value for key, value in content.items() if key not in {"residency", "roles", "theme"} | settings_groups)
     for group in settings_groups:
         assert isinstance(content[group], dict) and content[group]
         assert all(isinstance(value, str) and value for value in content[group].values())
     assert set(content["settings"]) == {"title", "open", "phone", "address", "save", "discard", "close", "reload", "invalid", "unset", "emailReadOnly", "enabled", "disabled"}
     assert set(content["settingsPreferences"]) == {"email", "sms", "promotional"}
-    assert set(content["settingsStatus"]) == {"CLOSED", "LOADING", "EDITING", "SAVING", "SAVED", "LOAD_FAILED", "SAVE_UNCERTAIN", "DENIED", "MISSING"}
+    assert set(content["settingsStatus"]) == {"CLOSED", "LOADING", "EDITING", "SAVING", "SAVED", "LOAD_FAILED", "SAVE_UNCERTAIN", "DENIED", "MISSING", "SUSPENDED"}
     assert set(content["residency"]) == {"US", "EU"}
     assert set(content["roles"]) == {"patient", "doctor", "staff", "admin"}
     assert all(re.fullmatch(r"#[0-9A-Fa-f]{6}", value) for value in content["theme"].values())

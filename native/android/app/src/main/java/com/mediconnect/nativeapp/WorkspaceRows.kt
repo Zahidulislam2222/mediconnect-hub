@@ -16,7 +16,8 @@ import java.util.Locale
 
 /** One decoded server row. `key` is stable for list rendering; `data` is never shown except through declared fields. */
 class WorkspaceRow(val key: String, val data: JSONObject)
-data class WorkspacePage(val rows: List<WorkspaceRow>, val cursor: String?, val truncated: Boolean)
+/** [incomplete]: the server itself says it could not read everything. */
+data class WorkspacePage(val rows: List<WorkspaceRow>, val cursor: String?, val truncated: Boolean, val incomplete: Boolean = false)
 
 object WorkspaceRows {
     /** Reads the first present alternative of a dotted path; arrays and objects are not text. */
@@ -68,7 +69,8 @@ object WorkspaceRows {
         val keyed = rows.mapIndexed { index, row -> WorkspaceRow(view.idPath?.let { text(row, it) } ?: "row-${offset + index}", row) }
         val unique = if (view.distinct) keyed.distinctBy { it.key } else keyed
         if (!view.distinct && view.idPath != null) require(unique.map { it.key }.toSet().size == unique.size)
-        return WorkspacePage(unique.take(maxRows), cursor, unique.size > maxRows)
+        val incomplete = view.complete?.let { path -> (source as? JSONObject)?.let { value(it, path) } } == false
+        return WorkspacePage(unique.take(maxRows), cursor, unique.size > maxRows, incomplete)
     }
 }
 

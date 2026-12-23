@@ -40,8 +40,9 @@ class WorkspaceContent(private val source: JSONObject) {
     fun input(name: String): String = source.getJSONObject("inputs").getString(name)
     fun error(key: String): String = when (key) {
         "paymentUnavailable" -> section("payment", "unavailable")
-        else -> common(key)
+        else -> if (key.startsWith(ANSWER)) section("answers", key.removePrefix(ANSWER)) else common(key)
     }
+    private companion object { const val ANSWER = "answer." }
 }
 
 @Composable
@@ -131,6 +132,7 @@ private fun ViewSection(key: String, spec: ViewSpec, state: ViewState, catalog: 
             }
         }
         if (state.truncated) Text(content.common("truncated"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (state.incomplete) Text(content.common("incomplete"), color = MaterialTheme.colorScheme.error)
         if (state.busy) Loading(content.common("loading"))
         if (state.cursor != null && !state.busy) Button(onClick = { navigator.load(key, more = true) }) { Text(content.common("loadMore")) }
     }

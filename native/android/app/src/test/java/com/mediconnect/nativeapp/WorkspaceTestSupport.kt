@@ -31,13 +31,13 @@ object WorkspaceTestSupport {
         return MobileConfiguration(source, residency)
     }
 
-    fun api(server: MockWebServer, identity: Identity, residency: String = "US"): NativeApi {
+    fun api(server: MockWebServer, identity: Identity, residency: String = "US", onAccountClosing: (String) -> Unit = {}): NativeApi {
         val config = config(server, residency)
         val client = NativeHttp.client(config).newBuilder()
             .sslSocketFactory(clientCertificates.sslSocketFactory(), clientCertificates.trustManager).build()
         return NativeApi(config, object : SessionProvider {
             override suspend fun fetch() = SessionAccess(identity, "test-token")
-        }, client)
+        }, client, onAccountClosing)
     }
 
     fun startHttps(server: MockWebServer) { server.useHttps(serverCertificates.sslSocketFactory(), false); server.start() }

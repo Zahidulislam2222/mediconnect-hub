@@ -98,7 +98,7 @@ class S3AvatarStorage(private val storage: StorageConfiguration, private val cre
 }
 
 enum class AvatarStep { IDLE, UPLOADING, SAVED, REJECTED, FAILED, UNAVAILABLE }
-data class AvatarState(val step: AvatarStep = AvatarStep.IDLE)
+data class AvatarState(val step: AvatarStep = AvatarStep.IDLE, val suspended: Boolean = false)
 
 /** Validates the picked image, uploads it, writes the key to the profile and confirms it by readback. */
 class AvatarController(private val storage: AvatarStorage?, private val transport: FeatureTransport?, private val contract: AvatarContract?,
@@ -135,7 +135,7 @@ class AvatarController(private val storage: AvatarStorage?, private val transpor
                 val stored = row.opt(contract.profileField) as? String
                 mutable.value = AvatarState(if (stored != null && stored.contains(key)) AvatarStep.SAVED else AvatarStep.FAILED)
             } finally { bytes.fill(0) }
-        }) { mutable.value = AvatarState(AvatarStep.FAILED) }
+        }) { failure -> mutable.value = AvatarState(AvatarStep.FAILED, (failure as? ApiFailure)?.code == ServerCodes.ACCOUNT_SUSPENDED) }
     }
 
     companion object {

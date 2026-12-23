@@ -22,11 +22,12 @@ class WorkspaceNavigatorTest {
         val performs = mutableListOf<ResolvedRequest>()
         val responses = ArrayDeque<() -> String>()
         var hold: CompletableDeferred<Unit>? = null
+        var performHold: CompletableDeferred<Unit>? = null
         override suspend fun load(identity: Identity, request: ResolvedRequest): String {
             loads += request; hold?.await(); return responses.removeFirstOrNull()?.invoke() ?: "{}"
         }
         override suspend fun perform(identity: Identity, request: ResolvedRequest): JSONObject {
-            performs += request; return JSONObject(responses.removeFirstOrNull()?.invoke() ?: "{}")
+            performs += request; performHold?.await(); return JSONObject(responses.removeFirstOrNull()?.invoke() ?: "{}")
         }
     }
 
@@ -255,9 +256,172 @@ class WorkspaceNavigatorTest {
         assertTrue(gateway.performs.isEmpty())
         nav.payments = PaymentMethodSource { "pm_test_synthetic" }
         nav.dismissAction(); nav.startAction("0:billingTransactions", "payBill", row)
-        gateway.responses += { "{\"status\":\"succeeded\"}" }
+        gateway.responses += { "{\"success\":true,\"status\":\"succeeded\"}" }
+        gateway.responses += { "{\"transactions\":[{\"billId\":\"b1\",\"status\":\"PAID\",\"amount\":10}]}" }
         nav.submitAction()
+        assertEquals(ActionStep.DONE, nav.state.value.action!!.step)
         assertEquals("pm_test_synthetic", gateway.performs.single().body!!.getString("paymentMethodId"))
+    }
+
+    private val bill = "{\"transactions\":[{\"billId\":\"b1\",\"status\":\"UNPAID\",\"amount\":10}]}"
+
+    @Test fun everyBillPaymentOutcomeSaysWhatHappenedToTheMoneyAndReloadsBilling() {
+        val cases = listOf<Pair<() -> String, String>>(
+            { throw ApiFailure(409, code = "BILL_ALREADY_PAID") } to "answer.billAlreadyPaid",
+            { throw ApiFailure(409, code = "BILL_NOT_PAYABLE") } to "answer.billNotPayable",
+            { throw ApiFailure(409, code = "PAYMENT_RECONCILIATION_REQUIRED") } to "answer.paymentReconciliation",
+            { throw ApiFailure(402, code = "CARD_DECLINED") } to "answer.cardDeclined",
+            { throw ApiFailure(503, code = "OUTCOME_UNKNOWN") } to "answer.paymentUnknown",
+            { throw ApiFailure(503) } to "answer.paymentUnknown",
+            { throw ApiFailure() } to "answer.paymentUnknown",
+            { "not json" } to "answer.paymentUnknown",
+            { "{\"success\":false,\"status\":\"processing\"}" } to "answer.paymentPending",
+            { "{\"success\":false,\"status\":\"requires_action\"}" } to "answer.paymentActionRequired",
+            { "{\"success\":false,\"status\":\"new_state\"}" } to "answer.paymentUnknown",
+            { "{}" } to "answer.paymentUnknown",
+            { throw ApiFailure(400) } to "actionFailed",
+        )
+        val content = WorkspaceTestSupport.content()
+        for ((reply, error) in cases) {
+            val gateway = FakeGateway()
+            gateway.responses += { "{\"outstandingBalance\":10}" }
+            gateway.responses += { bill }
+            val nav = navigator(gateway)
+            nav.payments = PaymentMethodSource { "pm_test_synthetic" }
+            nav.open(patient, null, "billing")
+            val row = nav.state.value.views.getValue("0:billingTransactions").rows.single()
+            nav.startAction("0:billingTransactions", "payBill", row)
+            gateway.responses += reply
+            gateway.responses += { "{\"outstandingBalance\":0}" }
+            gateway.responses += { bill }
+            nav.submitAction()
+            assertEquals(ActionStep.FAILED, nav.state.value.action!!.step); assertEquals(error, nav.state.value.action!!.error)
+            assertTrue(content.error(error).isNotBlank())
+            assertEquals("never charged twice", 1, gateway.performs.size)
+            assertEquals("the balance and the bills were read again", 4, gateway.loads.size)
+            assertEquals(0, nav.state.value.views.getValue("0:billingSummary").rows.single().data.getInt("outstandingBalance"))
+        }
+    }
+
+    @Test fun aPaymentBeingSentIsReportedAsInFlight() {
+        val gateway = FakeGateway()
+        gateway.responses += { "{\"outstandingBalance\":10}" }
+        gateway.responses += { bill }
+        val nav = navigator(gateway)
+        val card = CompletableDeferred<String>()
+        gateway.performHold = CompletableDeferred()
+        nav.payments = PaymentMethodSource { card.await() }
+        nav.open(patient, null, "billing")
+        nav.startAction("0:billingTransactions", "payBill", nav.state.value.views.getValue("0:billingTransactions").rows.single())
+        assertFalse(nav.paymentInFlight)
+        nav.submitAction(); assertFalse("the card is still being read, nothing was sent", nav.paymentInFlight)
+        gateway.responses += { "{\"success\":true,\"status\":\"succeeded\"}" }
+        card.complete("pm_test_synthetic"); assertTrue(nav.paymentInFlight)
+        gateway.performHold!!.complete(Unit)
+        assertFalse(nav.paymentInFlight); assertEquals(1, gateway.performs.size)
+    }
+
+    @Test fun aCardThatCouldNotBeReadIsNotAnUnknownPayment() {
+        val gateway = FakeGateway()
+        gateway.responses += { "{\"outstandingBalance\":10}" }
+        gateway.responses += { bill }
+        val nav = navigator(gateway)
+        nav.payments = PaymentMethodSource { throw IllegalStateException("SYNTHETIC") }
+        nav.open(patient, null, "billing")
+        nav.startAction("0:billingTransactions", "payBill", nav.state.value.views.getValue("0:billingTransactions").rows.single())
+        nav.submitAction()
+        assertEquals("actionFailed", nav.state.value.action!!.error); assertTrue(gateway.performs.isEmpty())
+    }
+
+    @Test fun onlyBillsThatTheServerAcceptsOfferPayment() {
+        val rows = listOf("PENDING" to true, "DUE" to true, "UNPAID" to true, "FAILED" to true, "PROCESSING" to false, "PAID" to false,
+            "REFUNDED" to false, "CANCELLED" to false)
+        val pay = catalog.actions.getValue("payBill")
+        for ((status, payable) in rows) assertEquals(status, payable, pay.appliesTo(JSONObject().put("status", status)))
+        assertFalse(pay.appliesTo(JSONObject().put("status", "UNPAID").put("reviewReason", "SYNTHETIC")))
+        assertFalse(pay.appliesTo(JSONObject()))
+    }
+
+    @Test fun anInvalidBillingCursorReadsTheFirstPageOnce() {
+        val gateway = FakeGateway()
+        val page = "{\"transactions\":[{\"billId\":\"b1\",\"status\":\"PAID\"}],\"lastEvaluatedKey\":{\"billId\":\"b1\"}}"
+        gateway.responses += { "{}" }
+        gateway.responses += { page }
+        val nav = navigator(gateway)
+        nav.open(patient, null, "billing")
+        gateway.responses += { throw ApiFailure(400, code = ServerCodes.INVALID_CURSOR) }
+        gateway.responses += { "{\"transactions\":[{\"billId\":\"b2\",\"status\":\"PAID\"}]}" }
+        nav.load("0:billingTransactions", more = true)
+        assertEquals("{\"billId\":\"b1\"}", gateway.loads[2].query["startKey"])
+        assertNull(gateway.loads[3].query["startKey"]); assertEquals(4, gateway.loads.size)
+        val view = nav.state.value.views.getValue("0:billingTransactions")
+        assertEquals(listOf("b2"), view.rows.map { it.key }); assertNull(view.error); assertNull(view.cursor)
+        // The first page itself is never asked for again after a refusal.
+        gateway.responses += { throw ApiFailure(400, code = ServerCodes.INVALID_CURSOR) }
+        nav.load("0:billingTransactions")
+        assertEquals(5, gateway.loads.size); assertEquals("failed", nav.state.value.views.getValue("0:billingTransactions").error)
+    }
+
+    @Test fun visitAndCheckInRefusalsAreExplainedAndTheListIsReadAgain() {
+        val doctor = WorkspaceTestSupport.identity(Role.DOCTOR)
+        fun visit(status: String) = "{\"existingBookings\":[{\"appointmentId\":\"a1\",\"doctorId\":\"${doctor.subject}\",\"patientName\":\"Test\",\"status\":\"$status\"}]}"
+        for ((action, status, code, answer) in listOf(
+            listOf("completeVisit", "IN_PROGRESS", "VISIT_NOT_STARTED", "answer.visitNotStarted"),
+            listOf("startVisit", "CONFIRMED", "STATUS_NOT_ALLOWED", "answer.visitStatusNotAllowed"))) {
+            val gateway = FakeGateway()
+            gateway.responses += { visit(status) }
+            val nav = navigator(gateway)
+            nav.open(doctor, "Test Doctor", "patientQueue")
+            gateway.responses += { throw ApiFailure(409, code = code) }
+            gateway.responses += { visit(status) }
+            nav.startAction("0:doctorQueue", action, nav.state.value.views.getValue("0:doctorQueue").rows.single())
+            if (nav.state.value.action!!.step == ActionStep.EDIT) nav.submitAction()
+            assertEquals(answer, nav.state.value.action!!.error)
+            assertEquals(1, gateway.performs.size); assertEquals(2, gateway.loads.size)
+        }
+        for ((code, answer) in listOf("NO_SHOW_TOO_EARLY" to "noShowTooEarly", "NO_SHOW_PATIENT_ARRIVED" to "noShowPatientArrived",
+            "NO_SHOW_NOT_ELIGIBLE" to "noShowNotEligible", "NO_SHOW_CONFLICT" to "visitChanged", "CHECK_IN_TOO_EARLY" to "checkInTooEarly", "CHECK_IN_CLOSED" to "checkInClosed", "CHECK_IN_NOT_ELIGIBLE" to "checkInNotEligible"))
+            assertEquals(answer, catalog.answer(ApiFailure(409, code = code)))
+    }
+
+    @Test fun actionsAreOfferedOnlyInTheStatesTheServerAccepts() {
+        fun offered(action: String, vararg fields: Pair<String, Any>) =
+            catalog.actions.getValue(action).appliesTo(JSONObject().apply { fields.forEach { (key, value) -> put(key, value) } })
+        assertTrue(offered("startVisit", "status" to "CONFIRMED")); assertFalse(offered("startVisit", "status" to "WAITING"))
+        assertTrue(offered("completeVisit", "status" to "IN_PROGRESS")); assertFalse(offered("completeVisit", "status" to "COMPLETED"))
+        assertTrue(offered("markNoShow", "status" to "CONFIRMED", "patientArrived" to false)); assertFalse(offered("markNoShow", "status" to "IN_PROGRESS"))
+        assertFalse(offered("markNoShow", "status" to "CONFIRMED", "patientArrived" to true))
+        assertTrue(offered("checkIn", "status" to "CONFIRMED")); assertTrue(offered("checkIn", "status" to "IN_PROGRESS", "patientArrived" to false))
+        assertFalse(offered("checkIn", "status" to "CONFIRMED", "patientArrived" to true))
+        assertTrue(offered("requestRefill", "status" to "DISPENSED", "refillsRemaining" to 2))
+        assertFalse(offered("requestRefill", "status" to "DISPENSED", "refillsRemaining" to 0))
+        assertFalse(offered("requestRefill", "status" to "DISPENSED")); assertFalse(offered("requestRefill", "status" to "PENDING", "refillsRemaining" to 2))
+        assertTrue(offered("pickupCode", "status" to "ISSUED", "paymentStatus" to "PAID"))
+        assertFalse(offered("pickupCode", "status" to "ISSUED", "paymentStatus" to "UNPAID"))
+        assertFalse("a refill waiting for its bill", offered("pickupCode", "status" to "PENDING", "paymentStatus" to "PAID"))
+        assertTrue(offered("denyRefill", "status" to "PENDING")); assertFalse(offered("denyRefill", "status" to "DISPENSED"))
+        assertTrue(offered("doctorRefill", "status" to "REFILL_REQUESTED")); assertFalse(offered("doctorRefill", "status" to "ISSUED"))
+        assertTrue(offered("cancelPrescription", "status" to "REFILL_REQUESTED")); assertFalse(offered("cancelPrescription", "status" to "CANCELLED"))
+    }
+
+    @Test fun refusalsWithoutACodeUseTheCopyOfTheirAction() {
+        fun answer(action: String, status: Int, code: String? = null) = catalog.answer(ApiFailure(status, code = code), catalog.actions.getValue(action))
+        assertEquals("cancelNotAllowed", answer("cancelAppointment", 400)); assertEquals("visitChanged", answer("cancelAppointment", 409))
+        assertEquals("refillNotPossible", answer("requestRefill", 409)); assertEquals("pickupUnpaid", answer("pickupCode", 402))
+        assertEquals("prescriptionBlocked", answer("issuePrescription", 409)); assertEquals("prescriptionUnchecked", answer("issuePrescription", 503))
+        assertEquals("accountSuspended", answer("cancelAppointment", 403, ServerCodes.ACCOUNT_SUSPENDED))
+        assertNull(answer("cancelAppointment", 500)); assertNull(answer("cancelAppointment", 403, "SOMETHING_NEW"))
+    }
+
+    @Test fun anIncompleteAuditLogSaysSo() {
+        for ((flag, expected) in listOf(",\"complete\":false" to true, ",\"complete\":true" to false, "" to false)) {
+            val gateway = FakeGateway()
+            gateway.responses += { "{\"logs\":[{\"logId\":\"l1\",\"action\":\"A\"}]$flag}" }
+            val nav = navigator(gateway)
+            nav.open(WorkspaceTestSupport.identity(Role.ADMIN), null, "adminAuditLogs")
+            assertEquals(expected, nav.state.value.views.getValue("0:adminAuditLogList").incomplete)
+            assertFalse("the server derives the region from the sign-in", gateway.loads.single().query.keys.any { it.contains("region") })
+        }
     }
 
     @Test fun externalLinksMustBeHttps() {
