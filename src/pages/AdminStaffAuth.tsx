@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { signIn, getCurrentUser, fetchAuthSession, signOut, confirmSignIn } from 'aws-amplify/auth';
+import { signIn, getCurrentUser, fetchAuthSession, confirmSignIn } from 'aws-amplify/auth';
 import {
   ShieldCheck,
   Loader2,
@@ -22,6 +22,7 @@ import { signInContent } from "@/lib/sign-in-recovery";
 import { hasMfaAuthentication, stopRememberingThisBrowser } from "@/lib/portal-mfa";
 import { getSignedInClient, rememberSignedInClient } from "@/lib/signed-in-client";
 import { configureSignIn } from "@/lib/configure-sign-in";
+import { endIdentitySession } from "@/lib/end-identity-session";
 import { getAwsConfig } from "@/aws-config";
 
 type Region = "US" | "EU";
@@ -106,7 +107,8 @@ export default function AdminStaffAuth() {
 
   /** Ends a session and forgets the person, so nothing of a patient who used this browser stays for the staff member. */
   const endSession = async () => {
-    try { await signOut(); } finally { clearAllSensitive(); }
+    await endIdentitySession();
+    clearAllSensitive();
   };
 
   async function checkSession() {

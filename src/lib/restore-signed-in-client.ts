@@ -1,8 +1,8 @@
 import { Amplify } from 'aws-amplify';
-import { signOut } from 'aws-amplify/auth';
 import { Hub } from 'aws-amplify/utils';
 import { getAwsConfig } from '@/aws-config';
 import { configureSignIn } from './configure-sign-in';
+import { endIdentitySession, refuseLateRefresh } from './end-identity-session';
 import { clearAllSensitive } from './secure-storage';
 import { idleSignOutMs } from './session-policy';
 import { clientIdFor, forgetSignedInClient, getSignedInClient, isRememberedSessionIdle } from './signed-in-client';
@@ -15,6 +15,7 @@ import { removeStoredTokens } from './stored-sign-in-tokens';
  * page can use, refresh or sign out those. Returns the listener's unsubscribe.
  */
 export function restoreSignedInClient(): () => void {
+  refuseLateRefresh();
   const marker = getSignedInClient();
   if (marker) {
     try { localStorage.setItem('userRegion', marker.region); } catch { /* Storage may be disabled. */ }
@@ -44,7 +45,7 @@ export function restoreSignedInClient(): () => void {
  */
 export async function endIdleSession(): Promise<void> {
   if (!isRememberedSessionIdle(idleSignOutMs())) return;
-  try { await signOut(); } catch { /* The marker and local data are removed below in any case. */ }
+  await endIdentitySession();
   clearAllSensitive();
   forgetSignedInClient();
   removeStoredTokens();

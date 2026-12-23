@@ -1,10 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
-import { fetchAuthSession, signOut } from 'aws-amplify/auth';
+import { fetchAuthSession } from 'aws-amplify/auth';
 import { Hub } from 'aws-amplify/utils';
 import { Button } from '@/components/ui/button';
 import { useSignOut } from '@/hooks/use-sign-out';
 import { HttpResponseError, isTransientFailure } from '@/lib/api';
+import { endIdentitySession, endsSession, isRefusedLateRefresh } from '@/lib/end-identity-session';
 import { confirmOwnProfile, isOwnProfileConfirmed, readOwnProfile } from '@/lib/own-profile';
 import { isProfileMissing, verifyOwnProfile } from '@/lib/profile-bootstrap';
 import { clearAllSensitive, getUser, SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
@@ -42,7 +43,7 @@ export function VerifiedSession({ children }: { children: ReactNode }) {
       setRefused(reason);
       setIdentity(null);
       setView('checking');
-      await signOut().catch(() => undefined);
+      await endIdentitySession();
       invalidate(); clearAllSensitive();
     };
     const refresh = async () => {
@@ -88,8 +89,8 @@ export function VerifiedSession({ children }: { children: ReactNode }) {
     check.current = () => { setView('checking'); void refresh(); };
     window.addEventListener(SESSION_CLEARED_EVENT, invalidate);
     const unsubscribe = Hub.listen('auth', ({ payload }) => {
-      if (payload.event === 'signedOut' || payload.event === 'tokenRefresh_failure') { invalidate(); clearAllSensitive(); }
-      if (payload.event === 'signedIn' || payload.event === 'tokenRefresh') void refresh();
+      if (endsSession(payload)) { invalidate(); clearAllSensitive(); }
+      if (payload.event === 'signedIn' || payload.event === 'tokenRefresh' || isRefusedLateRefresh(payload)) void refresh();
     });
     void refresh();
     return () => {

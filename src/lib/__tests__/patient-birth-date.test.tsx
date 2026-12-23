@@ -56,7 +56,10 @@ describe('sign-up', () => {
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/register-patient', expect.anything()));
     return mocks.post.mock.calls[0][1];
   }
-  it('sends the date with the new patient profile', async () => { expect(await signUpAndIn('new@example.test')).toMatchObject({ dob: '1990-05-06' }); });
+  it('sends the date with the new patient profile', async () => { expect(await signUpAndIn('new@example.test')).toMatchObject({ dob: '1990-05-06' });
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/patient-dashboard'));
+    expect(mocks.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: copy.notKeptTitle }));
+  });
   it('never sends it with another person\'s profile', async () => { expect(await signUpAndIn('other@example.test')).not.toHaveProperty('dob'); });
   it('does not ask a doctor', async () => {
     render(<MemoryRouter><Auth /></MemoryRouter>);

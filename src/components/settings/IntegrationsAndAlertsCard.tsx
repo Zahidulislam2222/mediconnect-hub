@@ -29,6 +29,7 @@ interface IntegrationsAndAlertsCardProps {
     calendarConnected: boolean;
     handleConnectCalendar: () => Promise<void>;
     handleDisconnectCalendar: () => Promise<void>;
+    disconnecting: boolean;
     userRole: "patient" | "doctor";
 }
 
@@ -38,6 +39,7 @@ export const IntegrationsAndAlertsCard: React.FC<IntegrationsAndAlertsCardProps>
     calendarConnected,
     handleConnectCalendar,
     handleDisconnectCalendar,
+    disconnecting,
     userRole
 }) => {
     return (
@@ -131,6 +133,7 @@ export const IntegrationsAndAlertsCard: React.FC<IntegrationsAndAlertsCardProps>
                                 <Button 
                                     variant="outline" 
                                     onClick={handleDisconnectCalendar} 
+                                    disabled={disconnecting}
                                     className="w-full md:w-auto border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 shadow-sm"
                                 >
                                     Disconnect Sync

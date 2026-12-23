@@ -59,6 +59,7 @@ export default function AdminUsers() {
     const [suspendTarget, setSuspendTarget] = useState<{ id: string; type: "patients" | "doctors"; name: string } | null>(null);
     const [suspendReason, setSuspendReason] = useState("");
     const [suspending, setSuspending] = useState(false);
+    const [reactivating, setReactivating] = useState<string | null>(null);
 
     // --- Detail dialog state ---
     const [detailDialogOpen, setDetailDialogOpen] = useState(false);
@@ -224,6 +225,7 @@ export default function AdminUsers() {
 
     // --- Reactivate user ---
     const handleReactivate = async (id: string, type: "patients" | "doctors", name: string) => {
+        setReactivating(id);
         try {
             await api.post(`/api/v1/admin/users/${type}/${id}/reactivate`, { reason: "Reactivated by admin" });
 
@@ -235,6 +237,8 @@ export default function AdminUsers() {
             if (!handleAuthError(error)) {
                 toast({ variant: "destructive", title: "Reactivate Failed", description: error?.message || "Failed to reactivate user" });
             }
+        } finally {
+            setReactivating(null);
         }
     };
 
@@ -382,6 +386,7 @@ export default function AdminUsers() {
                                                                 <Button
                                                                     size="sm"
                                                                     variant="outline"
+                                                                    disabled={reactivating !== null}
                                                                     onClick={() =>
                                                                         handleReactivate(
                                                                             patient.id || patient.patientId,
@@ -490,6 +495,7 @@ export default function AdminUsers() {
                                                                 <Button
                                                                     size="sm"
                                                                     variant="outline"
+                                                                    disabled={reactivating !== null}
                                                                     onClick={() =>
                                                                         handleReactivate(
                                                                             doctor.id || doctor.doctorId,
@@ -543,7 +549,7 @@ export default function AdminUsers() {
             </div>
 
             {/* Suspend Dialog */}
-            <Dialog open={suspendDialogOpen} onOpenChange={setSuspendDialogOpen}>
+            <Dialog open={suspendDialogOpen} onOpenChange={open => { if (!suspending) setSuspendDialogOpen(open); }}>
                 <DialogContent>
                     <DialogHeader>
                         <DialogTitle>Suspend User</DialogTitle>

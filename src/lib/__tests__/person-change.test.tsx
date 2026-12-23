@@ -103,16 +103,15 @@ const root = path.resolve('src');
 const sources = (readdirSync(root, { recursive: true }) as string[]).filter(file => /\.tsx?$/.test(file) && !/\.test\./.test(file))
   .map(file => ({ file, text: readFileSync(path.join(root, file), 'utf8') }));
 it('every file that signs somebody out also clears their data', () => {
-  expect(sources.filter(({ text }) => /\bsignOut\(\)/.test(text) && !/clearAllSensitive\(/.test(text)).map(({ file }) => file)).toEqual([]);
+  expect(sources.filter(({ text }) => /\bawait endIdentitySession\(\)|= endIdentitySession\(\)/.test(text) && !/clearAllSensitive\(/.test(text)).map(({ file }) => file)).toEqual([]);
 });
-it('no sign-out skips the clean-up when the identity service cannot be reached', () => {
-  const unguarded = /(?<!try \{\s*(?:\/\/[^\n]*\n\s*)*)await signOut\(\)(?!\.catch)/;
-  expect(sources.filter(({ text }) => unguarded.test(text)).map(({ file }) => file)).toEqual([]);
-});
-it('pages sign out only through the shared hook, which ends the session in one place', () => {
-  const own = ['context/VerifiedSession.tsx', 'lib/end-session.ts', 'lib/restore-signed-in-client.ts', 'pages/AdminStaffAuth.tsx', 'pages/Auth.tsx'];
+it('only one file asks the sign-in library to sign out, because the library hides a failure (D-55)', () => {
+  const users = (pattern: RegExp) => sources.filter(({ text }) => pattern.test(text)).map(({ file }) => file.replace(/\\/g, '/')).sort();
   expect(sources.filter(({ text }) => /\bsignOut\b/.test(text.match(/import \{[^}]*\} from ['"]aws-amplify\/auth['"]/g)?.join() ?? ''))
-    .map(({ file }) => file.replace(/\\/g, '/')).sort()).toEqual(own);
+    .map(({ file }) => file.replace(/\\/g, '/'))).toEqual(['lib/end-identity-session.ts']);
+  // Pages end a session through the shared hook; these handle a session that was refused, left over or idle at the start.
+  expect(users(/import \{[^}]*\bendIdentitySession\b/)).toEqual(['context/VerifiedSession.tsx', 'lib/end-session.ts',
+    'lib/restore-signed-in-client.ts', 'pages/AdminStaffAuth.tsx', 'pages/Auth.tsx']);
 });
 it('no page writes a raw error into the console, where it can hold personal data', () => {
   // Every use must be a direct call with fixed texts and errorName(...) only: no value, no template with values, no `.catch(console.error)`.

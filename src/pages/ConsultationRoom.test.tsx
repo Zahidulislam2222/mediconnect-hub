@@ -6,21 +6,25 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ConsultationRoom from '@/pages/ConsultationRoom';
 import copy from '@/content/consultation.json';
 import { HttpResponseError } from '@/lib/api';
+import { setUser } from '@/lib/secure-storage';
 
-const mocks = vi.hoisted(() => ({ role: 'doctor', post: vi.fn(), toast: vi.fn(), navigate: vi.fn(), clear: vi.fn(), transcript: (_event: unknown) => {} }));
+const mocks = vi.hoisted(() => ({ role: 'doctor', post: vi.fn(), toast: vi.fn(), navigate: vi.fn(), clear: vi.fn(), transcript: (_event: unknown) => {},
+  remove: vi.fn(), ended: [] as string[], microphone: async () => {}, camera: async () => {} }));
 vi.mock('amazon-chime-sdk-js', () => ({ ConsoleLogger: class {}, DefaultDeviceController: class {}, MeetingSessionConfiguration: class {}, LogLevel: { WARN: 1 },
-  DefaultMeetingSession: class { audioVideo = { listAudioInputDevices: async () => [], listVideoInputDevices: async () => [], listAudioOutputDevices: async () => [], addObserver() {},
-    realtimeSubscribeToAttendeeIdPresence() {}, start() {}, startLocalVideoTile() {}, stop() {}, stopLocalVideoTile() {},
+  DefaultMeetingSession: class { audioVideo = { listAudioInputDevices: async () => [{ deviceId: 'mic', label: 'mic' }], listVideoInputDevices: async () => [{ deviceId: 'cam', label: 'cam' }],
+    startAudioInput: () => mocks.microphone(), startVideoInput: async () => { mocks.ended.push('camera started'); await mocks.camera(); }, stopAudioInput: async () => { mocks.ended.push('microphone'); }, stopVideoInput: async () => { mocks.ended.push('camera'); }, listAudioOutputDevices: async () => [], addObserver() {},
+    realtimeSubscribeToAttendeeIdPresence() {}, start() {}, startLocalVideoTile() {}, stop() { mocks.ended.push('meeting'); }, stopLocalVideoTile() {},
     transcriptionController: { subscribeToTranscriptEvent: (listener: (event: unknown) => void) => { mocks.transcript = listener; } } }; } }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: async () => ({ userId: 'user-1' }) }));
 vi.mock('@/lib/socket-ticket', () => ({ authorizedSocketUrl: async () => { throw new Error('TEST_NO_SOCKET'); } }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { post: mocks.post, delete: vi.fn() } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { post: mocks.post, delete: mocks.remove } }));
 vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(), clearAllSensitive: mocks.clear }));
 vi.mock('@/context/VerifiedSession', () => ({ useVerifiedSession: () => ({ id: 'user-1', role: mocks.role }) }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof import('react-router-dom')>(), useNavigate: () => mocks.navigate }));
 let note: () => Promise<unknown>;
-beforeEach(() => { mocks.role = 'doctor'; vi.spyOn(console, 'error').mockImplementation(() => undefined);
+const everything = ['camera', 'meeting', 'microphone'];
+beforeEach(() => { mocks.role = 'doctor'; mocks.ended = []; mocks.microphone = async () => {}; mocks.camera = async () => {}; vi.spyOn(console, 'error').mockImplementation(() => undefined);
   mocks.post.mockImplementation((path: string) => path === '/ai/summarize' ? note() : Promise.resolve({ Meeting: {}, Attendee: {} })); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
@@ -79,4 +83,37 @@ it('ends the session only for a real sign-in failure', async () => {
   await save();
   await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/auth'));
   expect(mocks.clear).toHaveBeenCalled();
+});
+const hangUp = () => fireEvent.click(document.querySelector('.lucide-phone-off')!.closest('button')!);
+it.each([['doctor', '/patient-queue', 1], ['patient', '/appointments', 0]] as const)('hanging up as a %s switches everything off and leaves, also when the service does not answer', async (role, next, asked) => {
+  setUser({ id: 'user-1', role });
+  mocks.remove.mockReturnValue(new Promise(() => {})); mocks.role = role; await join(); mocks.ended = [];
+  hangUp();
+  expect(mocks.ended.sort()).toEqual(everything);
+  expect(mocks.navigate).toHaveBeenCalledWith(next);
+  // Only the doctor may close the visit; the service records a patient's request as an incident.
+  expect(mocks.remove.mock.calls).toEqual(Array(asked).fill(['/video/session?appointmentId=apt-1']));
+});
+it('tells the doctor when the visit could not be closed', async () => {
+  mocks.remove.mockRejectedValue(new Error('TEST_DOWN')); await join(); hangUp();
+  await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: copy.visitNotEndedTitle })));
+});
+it('switches everything off when joining fails halfway, for example with a blocked camera', async () => {
+  mocks.camera = async () => { throw new Error('TEST_BLOCKED'); };
+  render(<MemoryRouter initialEntries={['/consultation?appointmentId=apt-1']}><ConsultationRoom /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Join Consultation' }));
+  await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Connection Failed' })));
+  expect(mocks.ended.filter(item => item !== 'camera started').sort()).toEqual(everything);
+});
+it('leaving the page another way also ends the call', async () => {
+  await join(); expect(mocks.ended).toEqual(['camera started']); mocks.ended = []; cleanup();
+  expect(mocks.ended.sort()).toEqual(everything);
+});
+it('leaving while the microphone is starting does not enter the call afterwards', async () => {
+  let started!: () => void; mocks.microphone = () => new Promise<void>(resolve => { started = resolve; });
+  render(<MemoryRouter initialEntries={['/consultation?appointmentId=apt-1']}><ConsultationRoom /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Join Consultation' }));
+  await waitFor(() => expect(started).toBeDefined()); cleanup(); mocks.ended = [];
+  await act(async () => { started(); });
+  expect(mocks.ended.sort()).toEqual(everything); expect(mocks.toast).not.toHaveBeenCalled();
 });

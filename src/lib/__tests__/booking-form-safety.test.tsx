@@ -181,6 +181,15 @@ describe('booking form payment and lifecycle safety', () => {
     await act(async () => { resolve({ id: 'test-appointment' }); });
     expect(mocks.success).not.toHaveBeenCalled(); expect(mocks.toast).not.toHaveBeenCalled();
   });
+  it('shows the time in the person\'s own zone when the doctor\'s calendar uses another one', async () => {
+    const zone = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions');
+    const answer = (timeZone: string) => zone.mockReturnValue({ timeZone } as Intl.ResolvedDateTimeFormatOptions);
+    answer('Test/Elsewhere'); const view = await open(); choose();
+    expect(await screen.findByText(/^In your time zone \(Test\/Elsewhere\): .*2026/)).toBeInTheDocument();
+    view.unmount(); answer('UTC'); await open(); choose();
+    expect(screen.queryByText(/^In your time zone/)).toBeNull();
+    zone.mockRestore();
+  });
   it('rejects a selected time that is no longer available after date change', async () => {
     await open(); choose();
     fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-09-21' } }); submit();

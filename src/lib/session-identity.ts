@@ -52,3 +52,6 @@ export function sessionRefusalNotice(state: unknown): z.infer<typeof notice> | n
   return typeof reason === 'string' && Object.prototype.hasOwnProperty.call(sessionAccess.refusals, reason)
     ? sessionAccess.refusals[reason as SessionRefusal] : null;
 }
+
+/** The advice is too long for a passing notice, and the sign-in page clears once more when it opens. */
+export const unconfirmedSignOutNotice = { title: sessionAccess.signOutUnconfirmed, variant: 'destructive' as const, keepAfterSignOut: true, duration: Infinity };

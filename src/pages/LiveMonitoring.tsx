@@ -256,7 +256,7 @@ useEffect(() => {
     }
 }, [patientId]);
 
-    const handleLogout = useSignOut("/");
+    const handleLogout = useSignOut();
 
     // --- 3. DATA FETCHING ---
     const fetchInitialData = async () => {

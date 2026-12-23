@@ -219,7 +219,7 @@ export default function AdminClosures() {
             </div>
 
             {/* Decision Dialog */}
-            <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+            <Dialog open={dialogOpen} onOpenChange={open => { if (!submitting) setDialogOpen(open); }}>
                 <DialogContent>
                     <DialogHeader>
                         <DialogTitle>

@@ -115,7 +115,11 @@ function getServiceConfig(endpoint: string) {
     return { primary, backup };
 }
 
-export interface ApiRequestOptions { signal?: AbortSignal }
+export interface ApiRequestOptions {
+    signal?: AbortSignal;
+    /** A question sent as POST: nothing is stored, so it keeps the short limit of a read. */
+    reads?: boolean;
+}
 export const api = {
     get: (endpoint: string, options?: ApiRequestOptions) => request(endpoint, 'GET', undefined, options),
     post: (endpoint: string, body: any, options?: ApiRequestOptions) => request(endpoint, 'POST', body, options),
@@ -238,14 +242,19 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: nu
     }
 }
 
-/** Work that goes on in the service after the page gave up needs a limit longer than the service's own (D-51). */
-function timeoutSetting(endpoint: string, method: string) {
+/**
+ * Work goes on in the service after the page gave up, so a write needs a limit longer than the service's own (D-51), also
+ * when the service is only starting (D-56). An emergency alert keeps the short limit: the person has to be told soon that it
+ * is not confirmed and whom to call.
+ */
+function timeoutSetting(endpoint: string, method: string, reads = false) {
     if (endpoint.startsWith('/upload-scan')) return 'VITE_API_UPLOAD_TIMEOUT_MS';
     if (method === 'DELETE' && endpoint === '/me') return 'VITE_API_ERASURE_TIMEOUT_MS';
     if (method !== 'GET' && ['/appointments', '/billing', '/subscriptions'].some(prefix => endpoint.startsWith(prefix))) return 'VITE_API_PAYMENT_TIMEOUT_MS';
     const usesModel = ['/ai', '/chatbot'].some(prefix => endpoint.startsWith(prefix))
         || ['/verify-identity', '/verify-diploma'].some(suffix => endpoint.endsWith(suffix));
-    return usesModel ? 'VITE_API_AI_TIMEOUT_MS' : 'VITE_API_PRIMARY_TIMEOUT_MS';
+    if (usesModel) return 'VITE_API_AI_TIMEOUT_MS';
+    return method === 'GET' || reads || endpoint === '/emergency' ? 'VITE_API_PRIMARY_TIMEOUT_MS' : 'VITE_API_WRITE_TIMEOUT_MS';
 }
 
 async function request(endpoint: string, method: string, body?: any, options?: ApiRequestOptions) {
@@ -274,7 +283,7 @@ async function request(endpoint: string, method: string, body?: any, options?: A
     const cleanEndpoint = endpoint.replace(/^\//, '');
     const primaryUrl = `${primary.replace(/\/$/, '')}/${cleanEndpoint}`;
     
-    const primaryTimeout = requestTimeout(timeoutSetting(endpoint, method));
+    const primaryTimeout = requestTimeout(timeoutSetting(endpoint, method, options?.reads));
 
     const fetchOptions = {
         method,

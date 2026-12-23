@@ -105,6 +105,8 @@ export function DoctorEarnings() {
             toast(isRejection(error)
                 ? { title: copy.rateRejectedTitle, description: rejectionReason(error) ?? copy.rateRejectedDescription, variant: 'destructive' }
                 : { title: copy.rateUnconfirmedTitle, description: copy.rateUnconfirmedDescription, variant: 'destructive' });
+            // The change may have been saved all the same, so the card shows what is stored.
+            if (!isRejection(error)) await loadData();
         } finally {
             if (mounted.current) setRateLoading(false);
         }

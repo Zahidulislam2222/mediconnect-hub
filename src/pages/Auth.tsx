@@ -9,7 +9,7 @@ import { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 // AWS Imports
 import { Amplify } from 'aws-amplify';
-import { signIn, signUp, confirmSignUp, confirmSignIn, getCurrentUser, fetchAuthSession, signOut, resetPassword, confirmResetPassword } from 'aws-amplify/auth';
+import { signIn, signUp, confirmSignUp, confirmSignIn, getCurrentUser, fetchAuthSession, resetPassword, confirmResetPassword } from 'aws-amplify/auth';
 // AWS SDK Imports
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 
@@ -19,9 +19,10 @@ import { PublicHeader } from "@/components/PublicHeader";
 import { api, HttpResponseError, isTransientFailure, MutationOutcomeUnknownError, rejectionReason } from "@/lib/api";
 import { accountClosingState, isAccountClosing } from "@/lib/account-state";
 import { configureSignIn } from "@/lib/configure-sign-in";
+import { endIdentitySession } from "@/lib/end-identity-session";
 import { refusalReason, wantsCredentialUpload } from "@/lib/credential-status";
 import { missingPasswordRules, signUpContent } from "@/lib/sign-up-policy";
-import { isBirthDate } from "@/lib/birth-date";
+import { birthDateContent, isBirthDate } from "@/lib/birth-date";
 import { signInContent } from "@/lib/sign-in-recovery";
 import { confirmOwnProfile, ownProfilePath, readOwnProfile } from "@/lib/own-profile";
 import { identityFromToken, isUnusableSession, sessionAccess, sessionRefusalNotice, sessionRoles } from "@/lib/session-identity";
@@ -173,7 +174,7 @@ export default function Auth() {
       // A session that may not be used here (no second factor, two roles) must not stay behind. When the identity service
       // only could not be reached, the session is kept, as Amplify does, and the next visit of this page looks again.
       if (isUnusableSession(error)) {
-        await signOut().catch(() => undefined);
+        await endIdentitySession();
         clearAuthData();
         forgetSignedInClient();
       }
@@ -211,23 +212,20 @@ export default function Auth() {
   const chooseRegion = (value: Region) => { if (!loading) setSelectedRegion(value); };
 
   /**
-   * Ends the Cognito session and local data. Amplify clears the stored tokens locally whatever the revoke call does;
+   * Ends the Cognito session and local data. The stored tokens are cleared whatever the revoke call does;
    * the revoke itself uses the configured pool, app client and region, so it runs under the configuration the sign-in
    * used, even if the page re-pointed Amplify since (region or role switch). The page's choice is put back only if
    * nothing else configured Amplify while the revoke was pending (another login page may have mounted) (T8-32
-   * reviews 4-5). signOut throws only for a missing Cognito configuration (no OAuth is configured).
+   * reviews 4-5).
    */
   const endSession = async () => {
     const owner = sessionClient.current;
     const before = Amplify.getConfig();
     if (owner) configureSignIn(owner);
     const ours = Amplify.getConfig();
-    try {
-      await signOut().catch(() => undefined);
-    } finally {
-      if (owner && Amplify.getConfig() === ours) configureSignIn(before);
-      sessionClient.current = null;
-    }
+    await endIdentitySession();
+    if (owner && Amplify.getConfig() === ours) configureSignIn(before);
+    sessionClient.current = null;
     clearAuthData();
   };
 
@@ -305,6 +303,7 @@ export default function Auth() {
 
       const role = isDoctor ? 'doctor' : 'patient';
       let data;
+      let birthDateLost = false;
       try {
         data = await readOwnProfile(role, userId);
       } catch (error) {
@@ -317,12 +316,14 @@ export default function Auth() {
           return 'needs-terms';
         }
         // Only the person who gave it at sign-up: this page may be signed in to another account by now.
-        const dob = !isDoctor && signedUp.current?.email === tokenEmail.toLowerCase() ? signedUp.current.birthDate : "";
+        const sameVisit = signedUp.current?.email === tokenEmail.toLowerCase();
+        const dob = !isDoctor && sameVisit ? signedUp.current?.birthDate : "";
         try {
           const response = await api.post(isDoctor ? '/register-doctor' : '/register-patient', {
             name: userName, email: userEmail, role, consentDetails, ...(dob ? { dob } : {}),
           });
           data = response.profile;
+          birthDateLost = !isDoctor && !sameVisit;
         } catch (registrationError) {
           // A concurrent registration is successful only after an actual own-profile read.
           if (!(registrationError instanceof HttpResponseError) || registrationError.status !== 409) {
@@ -335,6 +336,8 @@ export default function Auth() {
       verifyOwnProfile(data, userId, role);
       // Before the profile is confirmed, because clearing forgets that too. A fresh sign-in also ends a finished sign-up.
       forgetOtherPerson(userId, { always: isFreshLogin });
+      // The date typed at sign-up is not stored in the browser, so a reload before the first sign-in loses it.
+      if (birthDateLost) toast({ title: birthDateContent.notKeptTitle, description: birthDateContent.notKeptDescription, duration: Infinity });
       confirmOwnProfile(role, userId); // The page guard need not read it again.
       profile = data;
       roleKey = role;

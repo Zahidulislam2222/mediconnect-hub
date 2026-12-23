@@ -8,6 +8,8 @@ import policy from '@/config/session-policy.json';
 export const sessionPolicySchema = z.object({
   idleSignOutMinutes: z.number().int().min(5).max(24 * 60),
   signOutWaitSeconds: z.number().int().min(1).max(30),
+  signOutAttempts: z.number().int().min(1).max(5),
+  signOutRetryPauseMs: z.number().int().min(50).max(2000),
 }).strict();
 
 export const sessionPolicy = sessionPolicySchema.parse(policy);

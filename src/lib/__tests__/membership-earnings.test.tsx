@@ -225,5 +225,7 @@ describe('doctor earnings', () => {
     fireEvent.change(await screen.findByLabelText(copy.rateLabel), { target: { value: '65' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: copy.rateSubmit })); });
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: copy.rateUnconfirmedTitle })));
+    // It may be saved all the same: the card reads the stored rate again.
+    await waitFor(() => expect(mocks.get.mock.calls.filter(([path]) => path === '/doctors/me/tier')).toHaveLength(2));
   });
 });

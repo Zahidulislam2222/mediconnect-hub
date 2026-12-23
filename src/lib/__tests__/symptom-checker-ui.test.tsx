@@ -8,7 +8,9 @@ import { sessionAccess } from '../session-identity';
 
 const mocks = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), currentUser: vi.fn(), store: vi.fn(), signOut: vi.fn(), clear: vi.fn(), navigate: vi.fn(), toast: vi.fn() }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }));
-vi.mock('aws-amplify/auth', () => ({ getCurrentUser: mocks.currentUser, signOut: mocks.signOut }));
+vi.mock('aws-amplify/auth', () => ({ getCurrentUser: mocks.currentUser }));
+// The sign-out itself is tested in sign-out.test.tsx with the real library.
+vi.mock('@/lib/end-identity-session', () => ({ endIdentitySession: mocks.signOut }));
 vi.mock('../api', async importOriginal => ({ ...await importOriginal<typeof import('../api')>(), api: { post: mocks.post, get: mocks.get } }));
 vi.mock('../secure-storage', () => ({ getUser: () => ({ name: 'Synthetic Patient', role: 'patient' }), setUser: mocks.store, clearAllSensitive: mocks.clear }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
@@ -64,7 +66,7 @@ describe('Real symptom-checker component with isolated test dependencies', () =>
   });
 
   it('clears the local session and confirms provider sign-out before navigating', async () => {
-    mocks.signOut.mockResolvedValue(undefined);
+    mocks.signOut.mockResolvedValue('confirmed');
     render(<SymptomChecker />);
     fireEvent.click(screen.getByRole('button', { name: 'Test sign out' }));
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/auth', { replace: true }));
@@ -73,7 +75,7 @@ describe('Real symptom-checker component with isolated test dependencies', () =>
   });
 
   it('does not claim sign-out succeeded when provider sign-out fails', async () => {
-    mocks.signOut.mockRejectedValue(new Error('test logout failure'));
+    mocks.signOut.mockResolvedValue('refused');
     render(<SymptomChecker />);
     fireEvent.click(screen.getByRole('button', { name: 'Test sign out' }));
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: sessionAccess.signOutUnconfirmed })));
@@ -90,7 +92,7 @@ describe('Real symptom-checker component with isolated test dependencies', () =>
     mocks.currentUser.mockResolvedValue({ userId: 'test-patient' });
     mocks.get.mockReturnValue(new Promise(resolve => { finishProfile = resolve; }));
     mocks.post.mockReturnValue(new Promise(resolve => { finishAssessment = resolve; }));
-    mocks.signOut.mockRejectedValue(new Error('test sign-out failure'));
+    mocks.signOut.mockResolvedValue('refused');
     render(<SymptomChecker />);
     await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(1));
     fireEvent.change(screen.getByRole('textbox', { name: safety.inputLabel }), { target: { value: 'Synthetic question' } });

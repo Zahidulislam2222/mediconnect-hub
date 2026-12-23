@@ -7,7 +7,7 @@ const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const policy = z.object({ earliest: isoDate, settingsPath: text.startsWith('/'), fieldId: text }).strict().parse(policySource);
 export const birthDateContent = z.object({
   label: text, optionalLabel: text, whyAtSignUp: text, whyInSettings: text,
-  invalidTitle: text, invalidDescription: text.includes('{earliest}'), addLink: text,
+  invalidTitle: text, invalidDescription: text.includes('{earliest}'), addLink: text, notKeptTitle: text, notKeptDescription: text,
 }).strict().parse(contentSource);
 
 export const earliestBirthDate = policy.earliest;

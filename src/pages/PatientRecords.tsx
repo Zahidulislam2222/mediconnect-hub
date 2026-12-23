@@ -156,7 +156,7 @@ export default function PatientRecords() {
         const current = () => version === detailsVersion.current && selectedIdRef.current === pid;
         const [profile, documents, measurements] = await Promise.allSettled([
             api.get(`/patients/${encodeURIComponent(pid)}`),
-            api.post('/ehr', { action: 'list_records', patientId: pid }),
+            api.post('/ehr', { action: 'list_records', patientId: pid }, { reads: true }),
             api.get(`/vitals?patientId=${encodeURIComponent(pid)}`),
         ]);
         if (!current()) return;
@@ -196,7 +196,7 @@ export default function PatientRecords() {
         if (requestedPatientId !== selectedPatientId) navigate('/patient-records', { replace: true, state: selectedPatientId ? { patientId: selectedPatientId } : null });
     }, [selectedPatientId, requestedPatientId, navigate]);
 
-    const handleLogout = useSignOut("/");
+    const handleLogout = useSignOut();
 
     // --- 3. FILTER LISTS ---
     const filteredPatients = patientList.filter(p =>
@@ -230,6 +230,8 @@ export default function PatientRecords() {
 
             toast({ title: "Securely Saved", description: "Note encrypted and added to history." });
 
+            // The doctor may be writing about another patient by now.
+            if (selectedIdRef.current !== selectedPatientId) return;
             // 🟢 Reset UI
             setNoteText("");
             setNoteTitle("");
@@ -372,7 +374,7 @@ export default function PatientRecords() {
                 action: "get_view_url",
                 s3Key: s3Key,
                 doctorId: doctorProfile.doctorId // 🟢 SEND DOCTOR ID
-            });
+            }, { reads: true });
 
             // const data = await res.json();
 

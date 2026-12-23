@@ -15,6 +15,7 @@ import { api, isRejection } from "@/lib/api";
 import { appointmentRouting } from "@/config/env";
 import { bookingContent as copy, bookingPolicy } from "@/lib/booking-content";
 import { isFreeVisitSpecialty } from "@/lib/appointment-policy";
+import { browserTimeZone } from "@/lib/time-zone";
 import { BOOKING_NOT_COMPLETED, bookingRefusal, withoutChargeClaim } from "@/lib/booking-refusal";
 import { noteUnconfirmedBooking, unconfirmedBooking } from "@/lib/unconfirmed-booking";
 import { bookingDoctorSchema, loadBookingAvailability, parseBookingFee, type BookingAvailability } from "@/lib/booking-availability";
@@ -67,6 +68,10 @@ export function AppointmentBookingForm({ doctors, patientId, onCancel, onSuccess
     const selectionKey = JSON.stringify([form.doctorId, form.date]);
     const currentAvailability = availability?.key === selectionKey ? availability : null;
     const selectedSlot = currentAvailability?.slots.find(slot => slot.start === form.time);
+    // The list of visits shows this browser's time, so a person elsewhere sees it before booking too.
+    const ownZone = browserTimeZone();
+    const ownTime = selectedSlot && ownZone && ownZone !== currentAvailability?.timezone ? copy.ownTime.replace('{zone}', ownZone).replace('{time}',
+        new Date(selectedSlot.start).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })) : null;
     const currentSelection = useRef({ selectionKey, time: form.time, fee, doctorId: selectedDoctor?.doctorId });
     currentSelection.current = { selectionKey, time: form.time, fee, doctorId: selectedDoctor?.doctorId };
     const canSubmit = !busy && !locked && !loading && fee !== null && selectedDoctor && selectedSlot && Date.parse(selectedSlot.start) > Date.now();
@@ -185,6 +190,7 @@ export function AppointmentBookingForm({ doctors, patientId, onCancel, onSuccess
                                 <option value="">{loading ? copy.loading : currentAvailability?.slots.length ? copy.chooseTime : copy.noSlots}</option>
                                 {currentAvailability?.slots.map(slot => <option key={slot.start} value={slot.start}>{slot.label}</option>)}
                             </select>
+                            {ownTime && <p role="status" className="text-sm text-foreground">{ownTime}</p>}
                         </div>
                     </fieldset>
                     {scheduleError && <p role="alert" className="text-destructive">{copy.scheduleError}</p>}

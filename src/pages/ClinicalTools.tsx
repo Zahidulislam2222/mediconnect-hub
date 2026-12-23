@@ -143,7 +143,7 @@ function InteractionChecker() {
         try {
             const data: any = await api.post("/prescriptions/check-interactions", {
                 medications: selectedDrugs.map(d => ({ rxcui: d.rxcui, name: d.name }))
-            });
+            }, { reads: true });
             setInteractions(data);
         } catch {
             toast({ variant: "destructive", title: "Check failed" });

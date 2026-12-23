@@ -384,7 +384,7 @@ export default function StaffSchedule() {
             </div>
 
             {/* Create Shift Dialog */}
-            <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
+            <Dialog open={showCreateDialog} onOpenChange={open => { if (!isCreating) setShowCreateDialog(open); }}>
                 <DialogContent className="sm:max-w-[500px]">
                     <DialogHeader>
                         <DialogTitle>Create New Shift</DialogTitle>
@@ -456,7 +456,7 @@ export default function StaffSchedule() {
             </Dialog>
 
             {/* Edit Shift Dialog */}
-            <Dialog open={showEditDialog} onOpenChange={setShowEditDialog}>
+            <Dialog open={showEditDialog} onOpenChange={open => { if (!isUpdating) setShowEditDialog(open); }}>
                 <DialogContent className="sm:max-w-[500px]">
                     <DialogHeader>
                         <DialogTitle>Update Shift</DialogTitle>
@@ -519,7 +519,7 @@ export default function StaffSchedule() {
             </Dialog>
 
             {/* Delete Confirmation Dialog */}
-            <Dialog open={!!deleteTarget} onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}>
+            <Dialog open={!!deleteTarget} onOpenChange={(open) => { if (!open && !isDeleting) setDeleteTarget(null); }}>
                 <DialogContent className="sm:max-w-[400px]">
                     <DialogHeader>
                         <DialogTitle>Delete Shift</DialogTitle>

@@ -1,4 +1,6 @@
 {
+  "visitNotEndedTitle": "Closing the visit is not confirmed",
+  "visitNotEndedDescription": "You have left the call. If the visit is still in your patient queue, join it again and hang up there.",
   "title": "Consultation Ready",
   "noAppointmentTitle": "No appointment selected",
   "noAppointmentDescription": "A video visit starts from its appointment. Choose the appointment first, then join from there.",

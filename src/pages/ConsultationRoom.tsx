@@ -158,27 +158,32 @@ export default function ConsultationRoom() {
     }
   };
 
-  const leaveMeeting = () => {
-    if (meetingSessionRef.current) {
-      // 1. Stop AV hardware (GDPR/Privacy - ensure light goes off)
-      meetingSessionRef.current.audioVideo.stop();
-      meetingSessionRef.current.audioVideo.stopLocalVideoTile();
-
-      // 2. Clear References
-      meetingSessionRef.current = null;
-    }
+  /** Ends the call in this browser: the meeting, and the camera and microphone, whose light would stay on otherwise. */
+  const endCall = ({ audioVideo }: DefaultMeetingSession) => {
+    audioVideo.stopLocalVideoTile();
+    audioVideo.stop();
+    void Promise.allSettled([audioVideo.stopVideoInput(), audioVideo.stopAudioInput()]);
   };
+  const leaveMeeting = () => {
+    const session = meetingSessionRef.current;
+    meetingSessionRef.current = null;
+    if (session) endCall(session);
+  };
+  // Any way out of this page ends the call: the browser's back button, a menu link or a sign-out.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => { left.current = true; leaveMeeting(); };
+  }, []);
 
-  const handleExit = async () => {
-    // 1. Backend cleanup (Stop billing/recording)
-    try {
-      await api.delete(`/video/session?appointmentId=${appointmentId}`);
-    } catch (e) {
-      console.warn("Session cleanup warning (non-blocking)");
-    }
-
-    // 2. Hardware cleanup
+  const handleExit = () => {
+    // First of all, nobody is seen or heard any more. The service may take long to answer, and leaving does not wait for it.
     leaveMeeting();
+    // Only the doctor closes the visit; the service refuses it to a patient, who just leaves.
+    if (isDoctor) void (async () => {
+      try { await api.delete(`/video/session?appointmentId=${appointmentId}`); }
+      catch { toast({ variant: "destructive", title: copy.visitNotEndedTitle, description: copy.visitNotEndedDescription, duration: Infinity }); }
+    })();
 
     // 3. Navigate immediately (Prevent lobby flash)
     // ─── SECURE STORAGE FIX ───
@@ -216,6 +221,9 @@ export default function ConsultationRoom() {
       const deviceController = new DefaultDeviceController(logger);
       const configuration = new MeetingSessionConfiguration(Meeting, Attendee);
       const meetingSession = new DefaultMeetingSession(configuration, logger, deviceController);
+      // The person may leave the page while the devices are still starting.
+      const gone = () => { if (left.current) endCall(meetingSession); return left.current; };
+      if (gone()) return;
       meetingSessionRef.current = meetingSession;
 
       // D. Audio Input Selection
@@ -226,12 +234,14 @@ export default function ConsultationRoom() {
 
       if (bestMic) {
         await meetingSession.audioVideo.startAudioInput(bestMic.deviceId);
+        if (gone()) return;
       }
 
       // E. Video Input Selection
       const videoInputs = await meetingSession.audioVideo.listVideoInputDevices();
       if (videoInputs.length > 0) {
         await meetingSession.audioVideo.startVideoInput(videoInputs[0].deviceId);
+        if (gone()) return;
       }
 
       // F. Audio Output Selection
@@ -302,6 +312,7 @@ export default function ConsultationRoom() {
       );
 
       // H. Start Session
+      if (gone()) return;
       meetingSession.audioVideo.start();
       meetingSession.audioVideo.startLocalVideoTile();
       setHasJoined(true);
@@ -334,6 +345,8 @@ export default function ConsultationRoom() {
       });
 
     } catch (error: any) {
+      // The microphone may already be on, for example when the camera is blocked.
+      leaveMeeting();
       console.error("Join Error:", errorName(error));
       const msg = error?.message || String(error);
       

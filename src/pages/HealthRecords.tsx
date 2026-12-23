@@ -3,6 +3,7 @@ import privacyNotices from '@/content/privacy-notices.json';
 import imagingSafety from '@/content/imaging-safety';
 import { parseImagingResponse } from '@/lib/imaging-response';
 import { Hub } from 'aws-amplify/utils';
+import { endsSession } from '@/lib/end-identity-session';
 import { useState, useEffect, useRef } from "react";
 import { getCurrentUser } from 'aws-amplify/auth';
 import {
@@ -98,7 +99,7 @@ export default function HealthRecords() {
       setImagingError("");
     };
     const unsubscribe = Hub.listen('auth', ({ payload }) => {
-      if (['signedOut', 'signedIn', 'tokenRefresh_failure'].includes(payload.event)) invalidate();
+      if (endsSession(payload) || payload.event === 'signedIn') invalidate();
     });
     window.addEventListener(SESSION_CLEARED_EVENT, invalidate);
     return () => {
@@ -136,7 +137,7 @@ export default function HealthRecords() {
         const data: any = await api.post('/ehr', {
           action: "list_records",
           patientId: userId
-        });
+        }, { reads: true });
         // Sort by newest first
         if (!Array.isArray(data)) throw new Error('INVALID_RECORD_LIST');
         setRecords(data.sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));

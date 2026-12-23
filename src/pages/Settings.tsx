@@ -40,6 +40,8 @@ const generateTimeOptions = () => {
     return times;
 };
 const TIME_OPTIONS = generateTimeOptions();
+const patientErased = { title: privacyNotices.patientErasedTitle, description: privacyNotices.retainedRecords };
+const doctorErased = { title: privacyNotices.doctorErasedTitle, description: privacyNotices.doctorErased };
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 /** What is shown until a person chooses: reminders are sent unless they are switched off. */
@@ -99,6 +101,7 @@ export default function Settings() {
     const [stored, setStored] = useState<Record<string, any>>({});
     const [erasure, setErasure] = useState<ErasureNotice | null>(null);
     const [isErasing, setIsErasing] = useState(false);
+    const [isDisconnecting, setIsDisconnecting] = useState(false);
     const [changedPreferences, setChangedPreferences] = useState<Partial<typeof DEFAULT_PREFERENCES>>({});
     const preferences = { ...DEFAULT_PREFERENCES, ...stored.preferences, ...changedPreferences };
     const setPreferences = (next: typeof DEFAULT_PREFERENCES) => setChangedPreferences(before => ({ ...before,
@@ -334,6 +337,8 @@ export default function Settings() {
     };
 
     const handleLogout = useSignOut();
+    const leaveErased = useSignOut('/auth', undefined, patientErased);
+    const leaveDeleted = useSignOut('/auth', undefined, doctorErased);
     const leaveClosingAccount = useSignOut('/auth', accountClosingState);
 
     const reload = () => { setIsLoading(true); return loadProfile(); };
@@ -349,11 +354,13 @@ export default function Settings() {
     };
 
     const handleDisconnectCalendar = async () => {
+        setIsDisconnecting(true);
         try {
             await api.delete(`/doctors/${userId}/calendar`);
             setCalendarConnected(false);
             toast({ title: "Disconnected", description: "Google Calendar sync stopped." });
         } catch (e) { toast({ variant: "destructive", title: "Error" }); }
+        finally { setIsDisconnecting(false); }
     };
 
     const handleExportData = async () => {
@@ -384,8 +391,8 @@ export default function Settings() {
             try {
                 const result = await api.delete('/me');
                 if (result?.status === 'ERASED_WITH_RETENTION') {
-                    toast({ title: "Erasure stages completed", description: privacyNotices.retainedRecords, keepAfterSignOut: true });
-                    handleLogout();
+                    toast({ ...patientErased, keepAfterSignOut: true });
+                    leaveErased();
                 } else {
                     setErasure(erasureAnswer(result));
                 }
@@ -400,22 +407,28 @@ export default function Settings() {
                 privacyNotices.doctorErasureConfirmation
             );
             if (!confirm) return;
+            setIsErasing(true);
             try {
                 await api.delete(`/doctors/${userId}`);
-                toast({ title: "Account Deleted", description: "Your identity has been permanently erased.", keepAfterSignOut: true });
-                handleLogout();
+                toast({ ...doctorErased, keepAfterSignOut: true });
+                leaveDeleted();
             } catch (e: any) {
                 toast({ variant: "destructive", title: "Error", description: e?.message || "Could not complete deletion." });
+            } finally {
+                setIsErasing(false);
             }
         } else {
             const confirm = window.confirm("Request account closure? An admin will review before deletion is allowed.");
             if (!confirm) return;
+            setIsErasing(true);
             try {
                 await api.post(`/doctors/${userId}/request-closure`, {});
                 setClosureStatus("PENDING_CLOSURE");
                 toast({ title: "Request Sent", description: "Admin will review your closure request." });
             } catch (e) {
                 toast({ variant: "destructive", title: "Error", description: "Could not submit closure request." });
+            } finally {
+                setIsErasing(false);
             }
         }
     };
@@ -467,6 +480,7 @@ export default function Settings() {
                         calendarConnected={calendarConnected} 
                         handleConnectCalendar={handleConnectCalendar} 
                         handleDisconnectCalendar={handleDisconnectCalendar} 
+                        disconnecting={isDisconnecting}
                         userRole={userRole} 
                     /></>}
 

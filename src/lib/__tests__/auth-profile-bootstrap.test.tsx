@@ -7,6 +7,7 @@ import Auth from '@/pages/Auth';
 import { getPendingAcceptance, recordTermsAcceptance } from '@/lib/consent';
 import { getSignedInClient, rememberSignedInClient } from '@/lib/signed-in-client';
 import { sessionAccess } from '@/lib/session-identity';
+import { birthDateContent } from '@/lib/birth-date';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), currentUser: vi.fn(), signIn: vi.fn(), fetchSession: vi.fn(),
@@ -121,6 +122,17 @@ describe.each(['patient', 'doctor'] as const)('Profile bootstrap for %s', role =
     await login(role);
     expect(mocks.post).not.toHaveBeenCalled(); expect(mocks.setUser).not.toHaveBeenCalled();
     expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+  it('says at the first sign-in after a reload that a date of birth typed at sign-up is not saved', async () => {
+    mocks.get.mockRejectedValue(new mocks.HttpResponseError('TEST_NOT_FOUND', 404));
+    const cleared = vi.fn(); window.addEventListener(SESSION_CLEARED_EVENT, cleared);
+    await login(role); await waitFor(() => expect(mocks.setUser).toHaveBeenCalled());
+    window.removeEventListener(SESSION_CLEARED_EVENT, cleared);
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    // Clearing takes every notice off the screen, so this one has to come after it.
+    if (role === 'patient') expect(mocks.toast.mock.invocationCallOrder.at(-1)).toBeGreaterThan(cleared.mock.invocationCallOrder.at(-1)!);
+    const said = mocks.toast.mock.calls.filter(([message]) => message.title === birthDateContent.notKeptTitle);
+    expect(said).toHaveLength(role === 'patient' ? 1 : 0);
   });
   it('a fresh sign-in ends a finished sign-up and what was left of it', async () => {
     mocks.get.mockResolvedValue(OWN_PROFILE);

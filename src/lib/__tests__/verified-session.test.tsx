@@ -8,7 +8,7 @@ import { HttpResponseError, MutationOutcomeUnknownError } from '@/lib/api';
 import { noteUnconfirmedBooking, unconfirmedBooking } from '@/lib/unconfirmed-booking';
 import policy from '@/content/session-policy.json';
 
-const mocks = vi.hoisted(() => ({ session: vi.fn(), signOut: vi.fn(), get: vi.fn(), auth: null as null | ((event: { payload: { event: string } }) => void) }));
+const mocks = vi.hoisted(() => ({ session: vi.fn(), signOut: vi.fn(), get: vi.fn(), auth: null as null | ((event: { payload: { event: string; data?: { error: Error } } }) => void) }));
 vi.mock('aws-amplify/auth', () => ({ fetchAuthSession: mocks.session, signOut: mocks.signOut }));
 vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get } }));
 vi.mock('@/lib/sign-in-recovery', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/sign-in-recovery')>(),
@@ -60,6 +60,17 @@ describe('Identity-provider session boundary', () => {
     await screen.findByText('Private administration');
     expect(unconfirmedBooking()).toBeNull();
     expect(getUser().id).toBe('test-user');
+  });
+  it('a late answer refused for an earlier session does not interrupt the person who is signed in now', async () => {
+    mocks.session.mockResolvedValue(session(['admin'])); view(); await screen.findByText('Private administration');
+    noteUnconfirmedBooking({ patientId: 'test-user', doctorId: 'doctor-1', doctorName: 'Dr. Test', start: '2027-01-04T09:00:00Z' });
+    const failure = (error: Error) => act(async () => { mocks.auth?.({ payload: { event: 'tokenRefresh_failure', data: { error } } }); });
+    await failure(Object.assign(new Error('SESSION_ENDED'), { name: 'SessionEndedException' }));
+    expect(screen.getByText('Private administration')).toBeInTheDocument(); expect(unconfirmedBooking()).not.toBeNull();
+    // Signed out in another tab: the same answer finds no session any more.
+    mocks.session.mockResolvedValue({});
+    await failure(Object.assign(new Error('SESSION_ENDED'), { name: 'SessionEndedException' }));
+    await screen.findByText('Authentication required'); expect(unconfirmedBooking()).toBeNull();
   });
   it('takes the page of the person before away while the profile of the new person is read', async () => {
     mocks.session.mockResolvedValue(session(['patient']));

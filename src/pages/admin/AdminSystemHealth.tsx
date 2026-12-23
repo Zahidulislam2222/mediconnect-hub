@@ -82,7 +82,7 @@ export default function AdminSystemHealth() {
         } catch (e) { return null; }
     });
 
-    const handleLogout = useSignOut("/");
+    const handleLogout = useSignOut();
     const endSession = useSignOut();
 
     // --- State ---

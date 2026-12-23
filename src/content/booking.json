@@ -7,6 +7,7 @@
   "date": "Date",
   "time": "Time Slot",
   "chooseTime": "Choose a time",
+  "ownTime": "In your time zone ({zone}): {time}",
   "noSlots": "No slots available",
   "loading": "Loading availability…",
   "fee": "Listed consultation fee",

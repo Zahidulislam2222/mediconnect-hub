@@ -90,6 +90,17 @@ test('a sign-out that gets no answer empties the screen at once, ends after the 
   await page.goto('/doctor-dashboard');
   await expect.poll(() => pathOf(page.url())).toBe('/auth');
 });
+test('a sign-out that the service refuses ends in this browser and says so', async ({ page }) => {
+  let revokes = 0;
+  await openSignedIn(page, { role: 'patient', cognito: target => target === 'RevokeToken' ? (revokes++, { status: 500, body: { __type: 'InternalErrorException' } }) : undefined });
+  await page.goto('/patient-dashboard');
+  await expect(page.getByRole('main')).toBeVisible();
+  await page.locator('button').filter({ has: page.locator('svg.lucide-log-out') }).first().click();
+  await expect.poll(() => pathOf(page.url())).toBe('/auth');
+  await expect(page.getByText(policy.signOutUnconfirmed).first()).toBeVisible();
+  expect(revokes).toBe(sessionLimits.signOutAttempts);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.endsWith('Token')))).toEqual([]);
+});
 test('"Sign out" on the screen of an unavailable account ends the session', async ({ page }) => {
   await openSignedIn(page, { role: 'patient', reply: ({ path }) => path.startsWith('/patients/') ? { status: 503, body: { error: 'down' } } : undefined });
   await page.goto('/patient-dashboard');

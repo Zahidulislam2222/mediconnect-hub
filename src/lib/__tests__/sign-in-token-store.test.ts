@@ -86,6 +86,17 @@ describe.each(ACCOUNTS)('%s signed in in %s', (kind, region) => {
   });
 });
 
+it('a page load installs the refusal of a late token refresh', async () => {
+  await signInAs('patient', 'US'); await loadPage();
+  let answer!: () => void; const real = cognito;
+  vi.stubGlobal('fetch', (input: RequestInfo, init?: RequestInit) => new Promise(resolve => { answer = () => resolve(real(input, init)); }));
+  const refresh = fetchAuthSession({ forceRefresh: true }).catch(() => undefined);
+  await vi.waitFor(() => expect(answer).toBeDefined());
+  for (const key of tokenKeys()) localStorage.removeItem(key); // Signed out, here or in another tab.
+  answer(); await refresh;
+  expect(tokenKeys()).toEqual([]);
+});
+
 describe('tokens left by earlier releases', () => {
   /** What the released version stored: the tokens of `kind` under the patient client. */
   async function misplacedSession(kind: Kind) {

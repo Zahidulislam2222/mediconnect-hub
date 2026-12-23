@@ -369,7 +369,7 @@ export default function StaffTasks() {
             </div>
 
             {/* --- CREATE TASK DIALOG --- */}
-            <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
+            <Dialog open={showCreateDialog} onOpenChange={open => { if (!isCreating) setShowCreateDialog(open); }}>
                 <DialogContent className="sm:max-w-[500px]">
                     <DialogHeader>
                         <DialogTitle>Create New Task</DialogTitle>
@@ -450,7 +450,7 @@ export default function StaffTasks() {
             </Dialog>
 
             {/* --- UPDATE TASK DIALOG --- */}
-            <Dialog open={showUpdateDialog} onOpenChange={setShowUpdateDialog}>
+            <Dialog open={showUpdateDialog} onOpenChange={open => { if (!isUpdating) setShowUpdateDialog(open); }}>
                 <DialogContent className="sm:max-w-[500px]">
                     <DialogHeader>
                         <DialogTitle>Update Task</DialogTitle>

@@ -4,6 +4,21 @@
  */
 const TOKEN_KEY = /^CognitoIdentityServiceProvider\.([^.]+)\.(?:.+\.)?(accessToken|idToken|refreshToken|clockDrift|signInDetails|oauthMetadata|LastAuthUser)$/;
 
+export function storedRefreshToken(clientId: string): string | null {
+  try {
+    const prefix = `CognitoIdentityServiceProvider.${clientId}`;
+    return localStorage.getItem(`${prefix}.${localStorage.getItem(`${prefix}.LastAuthUser`)}.refreshToken`);
+  } catch { return null; }
+}
+/** Takes the stored session of this app client out of the browser and returns its refresh token. */
+export function takeStoredSession(clientId: string): string | null {
+  const refreshToken = storedRefreshToken(clientId);
+  try {
+    for (const key of Object.keys(localStorage)) if (TOKEN_KEY.exec(key)?.[1] === clientId) localStorage.removeItem(key);
+  } catch { /* Storage may be disabled. */ }
+  return refreshToken;
+}
+
 /** The app client an access token was issued to, or undefined when it cannot be read. */
 function issuedTo(token: string | null): string | undefined {
   try {

@@ -27,6 +27,7 @@ const SERVICE_URLS = {
   VITE_API_AI_TIMEOUT_MS: '500',
   VITE_API_UPLOAD_TIMEOUT_MS: '900',
   VITE_API_PAYMENT_TIMEOUT_MS: '700',
+  VITE_API_WRITE_TIMEOUT_MS: '600',
   VITE_API_ERASURE_TIMEOUT_MS: '800',
   VITE_PATIENT_SERVICE_URL_US: 'https://patient.us.example.com',
   VITE_PATIENT_SERVICE_URL_EU: 'https://patient.eu.example.com',
@@ -438,6 +439,7 @@ describe('Full response deadlines and uncertain writes', () => {
   it.each([
     ['/patients/test-user/verify-identity', 500], ['/doctors/test-user/verify-identity', 500], ['/doctors/test-user/verify-diploma', 500], ['/upload-scan', 900],
     ['/appointments', 700], ['/billing/pay', 700], ['/subscriptions/create', 700], ['/subscriptions/upgrade', 700], ['/subscriptions/cancel', 700],
+    ['/patients/test-user', 600], ['/doctors/me/rate', 600], ['/prescription', 600], ['/ehr', 600],
   ])('waits for a slow answer of %s, gives up after its own limit and never sends it twice', async (path, limit) => {
     mockFetch.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve({ ok: true, status: 200, json: async () => ({ verified: true }) }), limit - 50)));
     let result: unknown;
@@ -466,10 +468,10 @@ describe('Full response deadlines and uncertain writes', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['/patients/test-user', '/doctors/test-user', '/prescription'])('still gives up on the ordinary route %s at the short limit', async path => {
+  it.each([['an emergency alert, so the person soon learns whom to call,', '/emergency', undefined], ['a question sent as POST', '/ehr', { reads: true }]] as const)('%s keeps the short limit', async (_name, path, options) => {
     mockFetch.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve({ ok: true, status: 200, json: async () => ({}) }), 200)));
     let failure: unknown;
-    const request = api.post(path, {}).catch(error => { failure = error; });
+    const request = api.post(path, {}, options).catch(error => { failure = error; });
     await vi.advanceTimersByTimeAsync(300);
     await request;
     expect(failure).toMatchObject({ code: 'OUTCOME_UNKNOWN' });
