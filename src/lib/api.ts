@@ -124,6 +124,15 @@ export const api = {
 };
 
 class RetryableReadError extends Error {}
+/** What a service said in its own error reply: a machine-readable code and a text written for the person who acted. */
+export interface ServiceReply { status: number; code?: string; message?: string; error?: string }
+/** A write answered with a 5xx by the service itself. */
+class UnavailableWriteError extends RetryableReadError {
+    constructor(readonly reply: ServiceReply) { super(`API Error: ${reply.status}`); }
+}
+const textOf = (value: unknown): string | undefined => typeof value === 'string' && value.trim() !== '' ? value : undefined;
+/** Services name their refusals in `code`, or in `error` when there is no `code`. */
+const replyOf = (status: number, body: any): ServiceReply => ({ status, code: textOf(body?.code) ?? textOf(body?.error), message: textOf(body?.message), error: textOf(body?.error) });
 /**
  * The service did not answer definitely: a read timed out, failed in transport or got a 5xx, or a write's outcome is
  * unknown. A scale-to-zero service that is still starting looks like this, so the caller may keep state and retry.
@@ -135,24 +144,48 @@ export class HttpResponseError extends Error {
     /**
      * serverReason is the text the reply body carried; it is absent when the client had to describe the failure.
      * code is the service's machine-readable refusal code, when its reply carried one as text.
+     * explanation is the reply's `message` field, which the services write for the user.
      */
-    constructor(message: string, readonly status: number, readonly serverReason?: string, readonly code?: string) { super(message); }
+    constructor(message: string, readonly status: number, readonly serverReason?: string, readonly code?: string, readonly explanation?: string) { super(message); }
 }
 
 // Only these refusals carry a reason written for the person who acted; other 4xx replies are transport codes.
 const REASONED_REJECTION_STATUSES = [400, 403, 409];
+/** A time-out answered by a gateway: the service may still have finished the request. */
+const REQUEST_TIMEOUT = 408;
 /** The service definitely refused the request (4xx), so nothing was applied. */
 export function isRejection(error: unknown): error is HttpResponseError {
-    return error instanceof HttpResponseError && error.status >= 400 && error.status < 500;
+    return error instanceof HttpResponseError && error.status >= 400 && error.status < 500 && error.status !== REQUEST_TIMEOUT;
 }
-/** The service's own reason for a refusal, when it gave one meant for the user. */
+const CODE = /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/;
+/** The service's own reason for a refusal, when it gave one meant for the user: its `message` when `error` is only a code. */
 export function rejectionReason(error: unknown): string | undefined {
-    return isRejection(error) && REASONED_REJECTION_STATUSES.includes(error.status) ? error.serverReason : undefined;
+    if (!isRejection(error) || !REASONED_REJECTION_STATUSES.includes(error.status)) return undefined;
+    return error.serverReason && CODE.test(error.serverReason) ? error.explanation : error.serverReason;
 }
+/** A reply's `error` when it is a sentence for the user; services also use that field for bare codes. */
+export const sentenceOf = (text: string | undefined): string | undefined => text !== undefined && !CODE.test(text) ? text : undefined;
+
+/** The next page of a list can no longer be continued; the list has to be read again from the start. */
+export const isExpiredCursor = (error: unknown): boolean => isRejection(error) && error.code === 'INVALID_CURSOR';
 
 export class MutationOutcomeUnknownError extends Error {
     readonly code = 'OUTCOME_UNKNOWN';
-    constructor() { super(apiErrors.outcomeUnknown); }
+    /** The service's own 5xx reply, if there was one. Only a code that promises it makes the outcome certain. */
+    constructor(readonly reply?: ServiceReply) { super(apiErrors.outcomeUnknown); }
+}
+/**
+ * The text a service wrote for the user about a failed request. A 5xx text counts only with the service's own code:
+ * a gateway's "Service Unavailable" explains nothing.
+ */
+export function serviceMessage(error: unknown): string | undefined {
+    if (error instanceof HttpResponseError) return error.explanation;
+    return error instanceof MutationOutcomeUnknownError && error.reply?.code ? error.reply.message : undefined;
+}
+
+/** Why a request was refused, for the person who acted: some services put it in `message`, others only in `error`. */
+export function refusalSentence(error: unknown): string | undefined {
+    return serviceMessage(error) ?? (isRejection(error) ? sentenceOf(error.serverReason) : undefined);
 }
 
 async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number, consume?: (response: Response) => Promise<unknown>) {
@@ -189,6 +222,8 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: nu
         caller?.throwIfAborted();
         status = response.status;
         if (status >= 500 && status < 600) {
+            // A failed write is never repeated, so its reply is read; a failed read moves on to the backup at once.
+            if (options.method !== 'GET' && !consume) throw new UnavailableWriteError(replyOf(status, await response.json().catch(() => undefined)));
             controller.abort();
             throw new RetryableReadError(`API Error: ${status}`);
         }
@@ -201,6 +236,16 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: nu
         clearTimeout(timer);
         if (onAbort) caller?.removeEventListener('abort', onAbort);
     }
+}
+
+/** Work that goes on in the service after the page gave up needs a limit longer than the service's own (D-51). */
+function timeoutSetting(endpoint: string, method: string) {
+    if (endpoint.startsWith('/upload-scan')) return 'VITE_API_UPLOAD_TIMEOUT_MS';
+    if (method === 'DELETE' && endpoint === '/me') return 'VITE_API_ERASURE_TIMEOUT_MS';
+    if (method !== 'GET' && ['/appointments', '/billing', '/subscriptions'].some(prefix => endpoint.startsWith(prefix))) return 'VITE_API_PAYMENT_TIMEOUT_MS';
+    const usesModel = ['/ai', '/chatbot'].some(prefix => endpoint.startsWith(prefix))
+        || ['/verify-identity', '/verify-diploma'].some(suffix => endpoint.endsWith(suffix));
+    return usesModel ? 'VITE_API_AI_TIMEOUT_MS' : 'VITE_API_PRIMARY_TIMEOUT_MS';
 }
 
 async function request(endpoint: string, method: string, body?: any, options?: ApiRequestOptions) {
@@ -229,8 +274,7 @@ async function request(endpoint: string, method: string, body?: any, options?: A
     const cleanEndpoint = endpoint.replace(/^\//, '');
     const primaryUrl = `${primary.replace(/\/$/, '')}/${cleanEndpoint}`;
     
-    const isAiRoute = endpoint.startsWith('/ai') || endpoint.startsWith('/upload-scan');
-    const primaryTimeout = requestTimeout(isAiRoute ? 'VITE_API_AI_TIMEOUT_MS' : 'VITE_API_PRIMARY_TIMEOUT_MS');
+    const primaryTimeout = requestTimeout(timeoutSetting(endpoint, method));
 
     const fetchOptions = {
         method,
@@ -245,7 +289,7 @@ async function request(endpoint: string, method: string, body?: any, options?: A
         if (method !== 'GET') {
             if (error instanceof HttpResponseError) throw error;
             // A timeout, malformed acknowledgement, or 5xx can follow a committed write.
-            throw new MutationOutcomeUnknownError();
+            throw new MutationOutcomeUnknownError(error instanceof UnavailableWriteError ? error.reply : undefined);
         }
         options?.signal?.throwIfAborted();
         if (backup && error instanceof RetryableReadError) {
@@ -260,15 +304,18 @@ async function handleResponse(response: Response) {
     if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         const reason = [errorData?.error, errorData?.message].find((value): value is string => typeof value === 'string' && value.trim() !== '');
-        const code = typeof errorData?.code === 'string' ? errorData.code : undefined;
+        // The imaging service (FastAPI) names its refusals in `detail`.
+        const detail = typeof errorData?.detail === 'string' && CODE.test(errorData.detail) ? errorData.detail : undefined;
+        const code = typeof errorData?.code === 'string' ? errorData.code : detail;
+        const explanation = textOf(errorData?.message);
 
-        if (response.status === 404) throw new HttpResponseError("404_NOT_FOUND", response.status);
+        if (response.status === 404) throw new HttpResponseError("404_NOT_FOUND", response.status, undefined, undefined, explanation);
         
-        if (response.status === 401) throw new HttpResponseError("401 Unauthorized", response.status);
+        if (response.status === 401) throw new HttpResponseError("401 Unauthorized", response.status, undefined, undefined, explanation);
 
-        if (response.status === 403) throw new HttpResponseError(reason ?? "403 Forbidden", response.status, reason, code);
+        if (response.status === 403) throw new HttpResponseError(reason ?? "403 Forbidden", response.status, reason, code, explanation);
 
-        throw new HttpResponseError(reason ?? `API Error: ${response.status}`, response.status, reason, code);
+        throw new HttpResponseError(reason ?? `API Error: ${response.status}`, response.status, reason, code, explanation);
     }
     return await response.json();
 }

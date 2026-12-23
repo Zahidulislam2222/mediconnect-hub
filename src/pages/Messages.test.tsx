@@ -1,5 +1,6 @@
 // T7-22, T7-23, T8-56: the Messages page sends what the chat API validates, never shows an unconfirmed message as sent,
 // never moves a message into another conversation, loses no text, and never shows the encrypted FHIR copy.
+import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -134,6 +135,12 @@ describe('sending', () => {
     await waitFor(() => expect(within(log()).getByText(copy.sent)).toBeInTheDocument());
     expect(mocks.toast).not.toHaveBeenCalled();
   });
+  it('shows why a suspended account cannot send', async () => {
+    mocks.post.mockRejectedValue(new HttpResponseError('ACCOUNT_SUSPENDED', 403, 'ACCOUNT_SUSPENDED', undefined, 'Service text: suspended.'));
+    send(await openAlpha(), 'Hello');
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ description: 'Service text: suspended.' })));
+    expect(within(log()).getByText(copy.notSent)).toBeVisible();
+  });
   it('does not loop when the service keeps refusing the id', async () => {
     mocks.post.mockRejectedValue(new HttpResponseError('used', 409, 'used', 'MESSAGE_ID_REUSED'));
     send(await openAlpha(), 'Hello');
@@ -187,17 +194,16 @@ describe('switching conversations', () => {
   it('clears the draft, history and name at once when another conversation opens', async () => {
     const beta = deferred<unknown[]>();
     answers(recipient => recipient === 'doctor-a' ? alphaHistory : beta.promise);
-    render(<MemoryRouter initialEntries={['/messages?appointmentId=apt-a']}><Messages /></MemoryRouter>);
+    // The page is read at every commit, so one render with the old name would be seen.
+    let headings: (string | null)[] = [];
+    render(<Profiler id="page" onRender={() => headings.push(document.querySelector('h2')?.textContent ?? null)}>
+      <MemoryRouter initialEntries={['/messages?appointmentId=apt-a']}><Messages /></MemoryRouter></Profiler>);
     const input = await box('Doctor Alpha');
     await screen.findByText('Alpha history');
     fireEvent.change(input, { target: { value: 'Draft for Alpha' } });
-    // Every state of the page after the click is checked, so one render with the old name would be seen.
-    const headings: (string | null)[] = [];
-    const observer = new MutationObserver(() => headings.push(screen.getByRole('heading', { level: 2 }).textContent));
-    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    headings = [];
     fireEvent.click(screen.getByRole('button', { name: /Doctor Beta/ }));
     expect((await box('Doctor Beta')).value).toBe('');
-    observer.disconnect();
     expect(new Set(headings)).toEqual(new Set(['Doctor Beta']));
     expect(screen.queryByText('Alpha history')).toBeNull();
     await act(async () => beta.resolve([]));
@@ -269,16 +275,22 @@ describe('history and live updates', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(copy.historyFailed);
     expect(screen.queryByText(withContactName(copy.emptyConversation, 'Doctor Alpha'))).toBeNull();
   });
-  it('claims live updates only while the connection is open, and offers a manual check when it is not', async () => {
-    const sockets: { onopen?: () => void; onclose?: () => void; readyState: number; close(): void }[] = [];
-    class FakeSocket { static OPEN = 1; readyState = 0; onopen?: () => void; onclose?: () => void; constructor() { sockets.push(this); } close() { this.readyState = 3; } }
+  it('claims live updates only once something was pushed over an open connection, and offers a manual check when it is not', async () => {
+    const sockets: { onopen?: () => void; onclose?: () => void; onmessage?: (event: { data: string }) => void; readyState: number; close(): void }[] = [];
+    class FakeSocket { static OPEN = 1; readyState = 0; onopen?: () => void; onclose?: () => void; onmessage?: (event: { data: string }) => void; constructor() { sockets.push(this); } close() { this.readyState = 3; } }
     vi.stubGlobal('WebSocket', FakeSocket);
     mocks.socketUrl.mockResolvedValue('wss://socket.example.invalid');
     await openAlpha();
     await waitFor(() => expect(sockets).toHaveLength(1));
     expect(screen.queryByText(copy.connectionLive)).toBeNull();
     act(() => { sockets[0].readyState = 1; sockets[0].onopen?.(); });
+    // D-31: an open connection alone proves nothing; the service may have no push address.
+    expect(screen.queryByText(copy.connectionLive)).toBeNull();
+    expect(screen.getByText(copy.connectionOpen)).toBeVisible();
+    expect(screen.getByRole('button', { name: copy.refresh })).toBeEnabled();
+    act(() => { sockets[0].onmessage?.({ data: JSON.stringify({ type: 'message', senderId: 'doctor-b', text: 'Other conversation', timestamp: '2026-12-23T09:00:00Z' }) }); });
     expect(screen.getByText(copy.connectionLive)).toBeVisible();
+    expect(screen.queryByText('Other conversation')).toBeNull();
     act(() => { sockets[0].onclose?.(); });
     expect(screen.queryByText(copy.connectionLive)).toBeNull();
     expect(screen.getByText(copy.connectionOffline)).toBeVisible();

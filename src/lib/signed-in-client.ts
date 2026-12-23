@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { publicEnv } from '@/config/env';
+import { removeStoredTokens } from './stored-sign-in-tokens';
 
 /**
  * Which Cognito app client the current browser session was signed in with (T8-90, 2026-12-12).
@@ -24,6 +25,7 @@ export type SignedInClientKind = SignedInClient['kind'];
 /**
  * Written only after a sign-in fully succeeded (the portal or profile checks passed). The region comes from storage, so
  * anything but EU means US, as in getAwsConfig: an odd stored value must not turn a good sign-in into a failure.
+ * One browser holds one session, so the tokens of an earlier sign-in with another app client are removed.
  */
 export function rememberSignedInClient(client: { kind: SignedInClientKind; region: string }): void {
   const parsed = markerSchema.parse({ kind: client.kind, region: client.region === 'EU' ? 'EU' : 'US' });
@@ -31,6 +33,9 @@ export function rememberSignedInClient(client: { kind: SignedInClientKind; regio
     localStorage.setItem(SIGNED_IN_CLIENT_KEY, JSON.stringify(parsed));
     localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
   } catch { /* Storage may be disabled. */ }
+  let clientId: string;
+  try { clientId = clientIdFor(parsed); } catch { return; } // A missing setting is reported where the client is used.
+  removeStoredTokens(clientId);
 }
 
 /** Notes activity of the remembered session, at most once a minute, so the idle limit also holds across a reload. */

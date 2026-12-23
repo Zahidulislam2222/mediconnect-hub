@@ -8,7 +8,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { canMarkNoShow, queueText } from "@/lib/appointment-policy";
+import { canCompleteVisit, canMarkNoShow, queueText } from "@/lib/appointment-policy";
 import { cn } from "@/lib/utils";
 import { getInitials, getAptTime } from "./utils";
 
@@ -111,7 +111,9 @@ export function PatientCard({ patient, isUpcoming = false, isMissed = false, pat
                 </div>
 
                 <div className="flex items-center gap-2 self-end md:self-center mt-2 md:mt-0">
-                    {patient.status === 'IN_PROGRESS' ? (
+                    {patient.status === 'IN_PROGRESS' && !canCompleteVisit(patient) ? (
+                        <p className="text-sm text-muted-foreground">{queueText('completeFromStart', { time: aptDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })}</p>
+                    ) : patient.status === 'IN_PROGRESS' ? (
                         <Button
                             onClick={() => onUpdateStatus(patient.appointmentId, 'COMPLETED', patient.patientName)}
                             className="bg-emerald-700 hover:bg-emerald-800 text-white min-w-[120px]"
@@ -138,7 +140,7 @@ export function PatientCard({ patient, isUpcoming = false, isMissed = false, pat
                             </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => navigate(`/patient-records?patientId=${encodeURIComponent(patient.patientId)}`)}>
+                            <DropdownMenuItem onClick={() => navigate('/patient-records', { state: { patientId: patient.patientId } })}>
                                 {queueText('viewHistory')}
                             </DropdownMenuItem>
                             {noShowAllowed && (

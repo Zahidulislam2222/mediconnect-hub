@@ -36,7 +36,7 @@ vi.mock('@/lib/secure-storage', () => ({
   SESSION_CLEARED_EVENT: 'test-session-cleared',
 }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
-vi.mock('@/config/env', () => ({
+vi.mock('@/config/env', () => ({ optionalCmsUrl: () => undefined,
   publicEnv: (name: string) => `id-${name}`, isStaticShowcaseBuild: false,
   configuredCognitoIssuer: (region: string) => `https://cognito-idp.test-${region.toLowerCase()}.example.com/pool`,
   requestTimeout: () => 5000,
@@ -98,12 +98,13 @@ describe('admin portal sign-in', () => {
   });
 
   it('T8-90: a staff sign-in remembers the staff client of the chosen region, without the identity pool', async () => {
-    localStorage.setItem('userRegion', 'EU');
+    localStorage.setItem('userRegion', 'US');
     mocks.signIn.mockResolvedValueOnce(codeStep);
     mocks.confirmSignIn.mockResolvedValueOnce({ isSignedIn: true });
     render(<MemoryRouter><AdminStaffAuth /></MemoryRouter>);
     const emailField = await screen.findByLabelText('Email Address');
     fireEvent.click(screen.getByRole('button', { name: /^Staff$/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'EU' }));
     fireEvent.change(emailField, { target: { value: 'a@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'test-only-value' } });
     fireEvent.click(screen.getByRole('button', { name: /Authenticate/ }));
@@ -112,6 +113,7 @@ describe('admin portal sign-in', () => {
     await enterCode();
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/staff/dashboard', { replace: true }));
     expect(getSignedInClient()).toEqual({ kind: 'staff', region: 'EU' });
+    expect(localStorage.getItem('userRegion')).toBe('EU');
     const lastConfig = mocks.configure.mock.calls.at(-1)![0];
     expect(lastConfig.Auth.Cognito.userPoolClientId).toBe('id-VITE_COGNITO_CLIENT_STAFF_EU');
     expect(lastConfig.Auth.Cognito).not.toHaveProperty('identityPoolId');

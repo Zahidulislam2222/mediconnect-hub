@@ -18,11 +18,11 @@
   "remaining": "{count} left today",
   "sourcesTitle": "Sources",
   "emergencyTitle": "This may be an emergency",
-  "limitReached": "You have reached today's limit for the assistant. You can ask again tomorrow.",
-  "tooManyRequests": "There were too many requests in a short time. Wait a few minutes, then ask again.",
-  "refused": "The assistant cannot answer that message. Try asking about a MediConnect feature.",
-  "signedOut": "Sign in to use the assistant. The rest of the site works without it.",
-  "unavailable": "The assistant is not available right now. The rest of the site works without it, and you can try again later.",
+  "limitReached": "You have reached today's limit for the assistant. You can ask again tomorrow. In an emergency, call your local emergency number now, such as 911 in the US or 112 in the EU.",
+  "tooManyRequests": "There were too many requests in a short time. Wait at least a minute, then ask again. In an emergency, call your local emergency number now, such as 911 in the US or 112 in the EU.",
+  "refused": "The assistant cannot answer that message. Try asking about a MediConnect feature. In an emergency, call your local emergency number now, such as 911 in the US or 112 in the EU.",
+  "signedOut": "Sign in to use the assistant. The rest of the site works without it. In an emergency, call your local emergency number now, such as 911 in the US or 112 in the EU.",
+  "unavailable": "The assistant is not available right now. The rest of the site works without it, and you can try again later. In an emergency, call your local emergency number now, such as 911 in the US or 112 in the EU.",
   "contactPrompt": "Need a person?",
   "contactLabel": "Contact information"
 }

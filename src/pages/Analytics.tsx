@@ -1,6 +1,8 @@
+import { errorName } from "@/lib/error-name";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { fetchAuthSession, fetchUserAttributes, signOut } from 'aws-amplify/auth';
+import { fetchAuthSession, fetchUserAttributes } from 'aws-amplify/auth';
+import { useSignOut } from "@/hooks/use-sign-out";
 import {
     AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
     PieChart, Pie, Cell, Legend
@@ -13,7 +15,8 @@ import { controlLabels } from "@/lib/control-labels";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
-import { getUser, setUser as setStoredUser, clearAllSensitive } from "@/lib/secure-storage";
+import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { storeOwnProfile } from "@/lib/signed-in-person";
 
 const COLORS = ['#8884d8', '#00C49F', '#FFBB28', '#FF8042'];
 
@@ -45,7 +48,7 @@ export default function Analytics() {
             const session = await fetchAuthSession();
             return session.tokens?.idToken?.toString() || "";
         } catch (e) {
-            console.error("Token error", e);
+            console.error("Token error", errorName(e));
             return "";
         }
     };
@@ -76,9 +79,7 @@ export default function Analytics() {
                 if (myProfile) {
                     const updated = { ...doctorProfile, ...myProfile };
                     setDoctorProfile(updated);
-                    // ─── SECURE STORAGE FIX ───
-                    // ORIGINAL: localStorage.setItem('user', JSON.stringify(updated));
-                    setStoredUser(updated);
+                    storeOwnProfile(userId, updated);
                 }
             }
 
@@ -101,7 +102,7 @@ export default function Analytics() {
             }
 
         } catch (err: any) {
-    console.error("Auth/Load Error:", err);
+    console.error("Auth/Load Error:", errorName(err));
     const msg = err?.message || String(err);
     if (msg.includes('401')) {
     // ─── SECURE STORAGE FIX ───
@@ -121,13 +122,7 @@ export default function Analytics() {
     loadAnalytics();
 }, [period]);
 
-    const handleLogout = async () => {
-        await signOut();
-        // ─── SECURE STORAGE FIX ───
-        // ORIGINAL: localStorage.removeItem('user');
-        clearAllSensitive();
-        navigate("/auth");
-    };
+    const handleLogout = useSignOut("/auth");
 
     // --- SKELETONS ---
     const SkeletonMetric = () => (

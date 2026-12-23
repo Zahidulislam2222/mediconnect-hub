@@ -1,3 +1,4 @@
+import { errorName } from "@/lib/error-name";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { getCurrentUser, fetchAuthSession } from 'aws-amplify/auth';
@@ -8,6 +9,8 @@ import {
 } from "lucide-react";
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { ListLoadError } from "@/components/ListLoadError";
+import listFailures from "@/content/list-failures.json";
 import { Button } from "@/components/ui/button";
 import { controlLabels, labelFor } from "@/lib/control-labels";
 import { Input } from "@/components/ui/input";
@@ -23,6 +26,7 @@ import { useToast } from "@/hooks/use-toast";
 
 import { api, isRejection, rejectionReason } from "@/lib/api";
 import copy from "@/content/pharmacy";
+import { maxRefills, notSignedReason, refillsFrom } from "@/lib/prescribing";
 import { pharmacyRoutes, refillApprovalFrom, refillDenialFrom, isRefillAwaitingPayment, prescriptionCancellationPath, prescriptionCancellationFrom } from "@/lib/pharmacy-contract";
 import { clearAllSensitive } from "@/lib/secure-storage";
 
@@ -30,6 +34,8 @@ import { clearAllSensitive } from "@/lib/secure-storage";
 const readableName = (value: unknown): string | null =>
     typeof value === 'string' && value.trim() && !value.startsWith('phi:') ? value : null;
 const patientLabel = (patient: { name?: string | null }): string => patient.name || copy.patientUnknown;
+
+const EMPTY_FORM = { medication: "", dosage: "", instructions: "", refills: "0" };
 
 export default function Prescriptions() {
     const navigate = useNavigate();
@@ -45,6 +51,10 @@ export default function Prescriptions() {
     const [prescriptions, setPrescriptions] = useState<any[]>([]);
     const [patientList, setPatientList] = useState<any[]>([]);
 
+    // A list that could not be read must not look empty.
+    const [failed, setFailed] = useState({ patients: false, prescriptions: false });
+    const reload = () => { setIsLoading(true); void loadData(); };
+
     // NAVIGATION STATE (The "Master-Detail" Logic)
     const [selectedPatient, setSelectedPatient] = useState<any | null>(null);
 
@@ -55,13 +65,10 @@ export default function Prescriptions() {
     const mutationLocks = useRef(new Set<string>());
     const [cancellationTarget, setCancellationTarget] = useState<string | null>(null);
     const [denialTarget, setDenialTarget] = useState<any | null>(null);
-    const [interactionError, setInteractionError] = useState<string | null>(null);
+    // Why the open form was not signed; `final` when it may have been, so it must not be sent again.
+    const [signProblem, setSignProblem] = useState<{ title: string; text: string; final: boolean } | null>(null);
 
-    const [formData, setFormData] = useState({
-        medication: "",
-        dosage: "",
-        instructions: ""
-    });
+    const [formData, setFormData] = useState(EMPTY_FORM);
 
     const commonDosages = ["250mg", "500mg", "1000mg", "5ml", "10ml"];
 
@@ -88,6 +95,7 @@ export default function Prescriptions() {
                 setUser({ name: profile.name, id: userId, avatar: profile.avatar });
             }
 
+            setFailed({ patients: !appointmentsData || !rxData, prescriptions: !rxData });
             // Set Prescriptions
             const rxRows: any[] = Array.isArray((rxData as any)?.prescriptions) ? (rxData as any).prescriptions : [];
             if (rxData) setPrescriptions(rxRows);
@@ -140,7 +148,7 @@ export default function Prescriptions() {
             }
 
         } catch (e: any) {
-            console.error("Load Error", e);
+            console.error("Load Error", errorName(e));
             const msg = e?.message || String(e);
             if (msg.includes('401') || msg.includes('403') || msg.includes('404')) {
                 // ─── SECURE STORAGE FIX ───
@@ -149,6 +157,7 @@ export default function Prescriptions() {
                 navigate("/auth");
             } else {
                 toast({ variant: "destructive", title: "Error", description: "Failed to load clinic data." });
+                setFailed({ patients: true, prescriptions: true });
             }
         } finally {
             setIsLoading(false);
@@ -167,8 +176,14 @@ export default function Prescriptions() {
             return;
         }
 
+        const refills = refillsFrom(formData.refills);
+        if (refills === null) {
+            toast({ variant: "destructive", title: copy.refillsInvalidTitle, description: copy.refillsHint.replace('{max}', String(maxRefills)) });
+            return;
+        }
+
         setIsSubmitting(true);
-        setInteractionError(null);
+        setSignProblem(null);
 
         try {
             const payload = {
@@ -178,7 +193,8 @@ export default function Prescriptions() {
                 patientName: selectedPatient.name, // 🟢 ADD THIS
                 medication: formData.medication,
                 dosage: formData.dosage,
-                instructions: formData.instructions
+                instructions: formData.instructions,
+                refills
             };
 
             const data: any = await api.post(`/prescription`, payload);
@@ -198,18 +214,36 @@ export default function Prescriptions() {
                 dosage: formData.dosage,
                 instructions: formData.instructions,
                 status: "ISSUED",
+                refillsRemaining: refills,
                 timestamp: new Date().toISOString(),
                 digitalSignature: data.digitalSignature
             };
 
             setPrescriptions([newRx, ...prescriptions]);
             setIsModalOpen(false);
-            setFormData({ medication: "", dosage: "", instructions: "" });
+            setFormData(EMPTY_FORM);
         } catch (err) {
-            toast({ variant: "destructive", title: "Error", description: "Failed to issue." });
+            const refused = notSignedReason(err);
+            const problem = refused
+                ? { title: refused.safety ? "CRITICAL SAFETY ALERT" : copy.notSignedTitle, text: refused.text ?? copy.notSignedDescription, final: false }
+                : { title: copy.signUnconfirmedTitle, text: copy.signUnconfirmedDescription, final: true };
+            setSignProblem(problem);
+            toast({ variant: "destructive", title: problem.title, description: problem.text });
         } finally {
             setIsSubmitting(false);
         }
+    };
+
+    /**
+     * The form starts empty every time, so nothing typed for one patient is signed for another; it stays open while it is
+     * being signed. Closing after an unconfirmed signature reads the list again, which shows whether it was signed.
+     */
+    const closePrescribing = () => {
+        if (isSubmitting) return;
+        setIsModalOpen(false);
+        setFormData(EMPTY_FORM);
+        if (signProblem?.final) void loadData();
+        setSignProblem(null);
     };
 
     // --- 3. APPROVE REFILL ---
@@ -344,10 +378,11 @@ export default function Prescriptions() {
                             </div>
                         </div>
 
+                        {failed.patients && <ListLoadError message={listFailures.prescriptionPatients} retryLabel={listFailures.retry} busy={isLoading} onRetry={reload} />}
                         {/* Patient Grid */}
                         {isLoading ? (
                             <div className="text-center py-10"><Loader2 className="h-8 w-8 animate-spin mx-auto text-slate-300" /></div>
-                        ) : filteredPatients.length === 0 ? (
+                        ) : filteredPatients.length === 0 ? failed.patients ? null : (
                             <div className="text-center py-20 bg-slate-50 rounded-xl border border-dashed">
                                 <User className="h-10 w-10 mx-auto text-slate-300 mb-2" />
                                 <p className="text-slate-500">No patients found.</p>
@@ -384,7 +419,7 @@ export default function Prescriptions() {
                                                             </Badge>
                                                         )}
                                                         <span className="text-xs text-slate-500">
-                                                            {rxCount} Active Meds
+                                                            {failed.prescriptions ? listFailures.medicinesUnknown : `${rxCount} Active Meds`}
                                                         </span>
                                                     </div>
                                                 </div>
@@ -439,11 +474,12 @@ export default function Prescriptions() {
                             </div>
                         </div>
 
+                        {failed.prescriptions && <ListLoadError message={listFailures.prescriptions} retryLabel={listFailures.retry} busy={isLoading} onRetry={reload} />}
                         {/* Tabs: Active vs Refills */}
                         <Tabs defaultValue="active" className="space-y-6">
                             <TabsList className="bg-slate-100 p-1 w-full md:w-auto">
                                 <TabsTrigger value="active" className="gap-2 px-6">
-                                    <ClipboardList className="h-4 w-4" /> Active ({activeRx.length})
+                                    <ClipboardList className="h-4 w-4" /> Active {!failed.prescriptions && `(${activeRx.length})`}
                                 </TabsTrigger>
                                 <TabsTrigger value="refills" className="gap-2 px-6">
                                     <RefreshCw className="h-4 w-4" /> {copy.refillTab}
@@ -455,7 +491,7 @@ export default function Prescriptions() {
 
                             {/* TAB: ACTIVE */}
                             <TabsContent value="active" className="space-y-4">
-                                {activeRx.length === 0 ? (
+                                {activeRx.length === 0 ? failed.prescriptions ? null : (
                                     <div className="text-center py-16 bg-slate-50/50 rounded-xl border border-dashed">
                                         <Pill className="h-10 w-10 mx-auto text-slate-300 mb-2" />
                                         <p className="text-slate-500">No active prescriptions for this patient.</p>
@@ -493,7 +529,7 @@ export default function Prescriptions() {
 
                             {/* TAB: REFILLS */}
                             <TabsContent value="refills" className="space-y-4">
-                                {refillRx.length === 0 ? (
+                                {refillRx.length === 0 ? failed.prescriptions ? null : (
                                     <div className="text-center py-16 bg-slate-50/50 rounded-xl border border-dashed">
                                         <CheckCircle2 className="h-10 w-10 mx-auto text-green-700 mb-2" />
                                         <p className="text-slate-500">{copy.refillEmpty}</p>
@@ -584,7 +620,7 @@ export default function Prescriptions() {
                 </Dialog>
 
                 {/* MODAL: NEW PRESCRIPTION */}
-                <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
+                <Dialog open={isModalOpen} onOpenChange={(open) => (open ? setIsModalOpen(true) : closePrescribing())}>
                     <DialogContent className="sm:max-w-[500px]">
                         <DialogHeader>
                             <DialogTitle>Prescribe to {selectedPatient && patientLabel(selectedPatient)}</DialogTitle>
@@ -593,12 +629,12 @@ export default function Prescriptions() {
                             </DialogDescription>
                         </DialogHeader>
 
-                        {interactionError && (
-                            <div className="bg-red-50 border border-red-200 rounded-md p-3 flex items-start gap-3 animate-pulse">
+                        {signProblem && (
+                            <div role="alert" className="bg-red-50 border border-red-200 rounded-md p-3 flex items-start gap-3">
                                 <AlertTriangle className="h-5 w-5 text-red-600 mt-0.5 shrink-0" />
                                 <div>
-                                    <h5 className="text-sm font-bold text-red-800">CRITICAL SAFETY ALERT</h5>
-                                    <p className="text-xs text-red-700 mt-1">{interactionError}</p>
+                                    <h5 className="text-sm font-bold text-red-800">{signProblem.title}</h5>
+                                    <p className="text-xs text-red-700 mt-1">{signProblem.text}</p>
                                 </div>
                             </div>
                         )}
@@ -647,11 +683,18 @@ export default function Prescriptions() {
                                     onChange={(e) => setFormData({ ...formData, instructions: e.target.value })}
                                 />
                             </div>
+
+                            <div className="space-y-2">
+                                <label htmlFor="rx-refills" className="text-sm font-medium">{copy.refillsAllowed}</label>
+                                <Input id="rx-refills" type="number" inputMode="numeric" min={0} max={maxRefills} step={1} aria-describedby="rx-refills-hint"
+                                    value={formData.refills} onChange={(e) => setFormData({ ...formData, refills: e.target.value })} />
+                                <p id="rx-refills-hint" className="text-xs text-muted-foreground">{copy.refillsHint.replace('{max}', String(maxRefills))}</p>
+                            </div>
                         </div>
 
                         <DialogFooter>
-                            <Button variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-                            <Button onClick={handleIssueRx} disabled={isSubmitting} className="bg-primary">
+                            <Button variant="outline" onClick={closePrescribing} disabled={isSubmitting}>Cancel</Button>
+                            <Button onClick={handleIssueRx} disabled={isSubmitting || signProblem?.final} className="bg-primary">
                                 {isSubmitting ? (
                                     <>
                                         <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Verifying...

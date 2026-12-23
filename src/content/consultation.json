@@ -5,5 +5,12 @@
   "chooseAppointment": "Choose an appointment",
   "cancel": "Cancel",
   "previewNote": "Camera preview starts after joining",
+  "saveNote": "Save Note to EHR",
+  "noteSavedTitle": "Clinical Note Saved",
+  "noteSavedDescription": "The AI summary was added to the patient's record. Check it there.",
+  "noteNotSaved": "This note was not saved to the patient's record. Copy the text and add it to the record yourself. It was written by AI and no doctor has checked it.",
+  "noteText": "Unsaved AI note",
+  "noteFailedTitle": "Summary Failed",
+  "noteFailedDescription": "No note was received. Check the patient's record before trying again.",
   "consent": "By joining, you agree to share your audio and video with the other participant."
 }

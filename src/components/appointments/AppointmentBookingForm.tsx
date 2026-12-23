@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useId } from "react";
+import { Link } from "react-router-dom";
 import { z } from "zod";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,19 +11,26 @@ import { useCheckout } from "@/context/CheckoutContext";
 import { useSubscription } from "@/context/SubscriptionContext";
 import membershipCopy from "@/content/membership";
 import { usePaymentLifetime } from "@/hooks/use-payment-lifetime";
-import { api } from "@/lib/api";
+import { api, isRejection } from "@/lib/api";
 import { appointmentRouting } from "@/config/env";
 import { bookingContent as copy, bookingPolicy } from "@/lib/booking-content";
 import { isFreeVisitSpecialty } from "@/lib/appointment-policy";
+import { BOOKING_NOT_COMPLETED, bookingRefusal, withoutChargeClaim } from "@/lib/booking-refusal";
+import { noteUnconfirmedBooking, unconfirmedBooking } from "@/lib/unconfirmed-booking";
 import { bookingDoctorSchema, loadBookingAvailability, parseBookingFee, type BookingAvailability } from "@/lib/booking-availability";
 
-interface Props { doctors: unknown[]; onCancel: () => void; onSuccess: () => void }
+interface Props { doctors: unknown[];
+    /** Whose booking it is; needed to remember one without a definite answer. */
+    patientId?: string;
+    onCancel: () => void; onSuccess: () => void;
+    /** The booking may exist and may have been paid. */
+    onUnknownOutcome?: (booking: { doctorId: string; doctorName: string; start: string }) => void }
 const acknowledgement = z.object({ id: z.string().trim().min(1) });
 const paymentSelection = z.object({ id: z.string().trim().min(1) });
-/** The booking service's definite refusal when the free visit was used meanwhile: nothing was booked or charged. */
-const freeVisitRefusal = z.object({ status: z.literal(409), code: z.literal('FREE_GP_VISIT_UNAVAILABLE') });
+/** The booking service's code when the free visit was used meanwhile (protocol constant). */
+const FREE_VISIT_UNAVAILABLE = 'FREE_GP_VISIT_UNAVAILABLE';
 
-export function AppointmentBookingForm({ doctors, onCancel, onSuccess }: Props) {
+export function AppointmentBookingForm({ doctors, patientId, onCancel, onSuccess, onUnknownOutcome }: Props) {
     const { toast } = useToast();
     const { requestPayment } = useCheckout();
     // The server applies membership benefits when it calculates the charge; this form never predicts the amount or
@@ -39,11 +47,13 @@ export function AppointmentBookingForm({ doctors, onCancel, onSuccess }: Props) 
     const submitting = useRef(false);
     const posted = useRef(false);
     const [busy, setBusy] = useState(false);
-    const [uncertain, setUncertain] = useState(false);
+    // Why this form accepts nothing more: the outcome may be a charge, or the account is closing.
+    const [locked, setLocked] = useState<{ reason: 'unknown' | 'closing'; text: string } | null>(null);
     const [form, setForm] = useState({ doctorId: "", date: "", time: "" });
     const [availability, setAvailability] = useState<(BookingAvailability & { key: string }) | null>(null);
     const [loading, setLoading] = useState(false);
     const [scheduleError, setScheduleError] = useState(false);
+    const [availabilityCheck, setAvailabilityCheck] = useState(0);
     const validDoctors = useMemo(() => doctors.flatMap(value => {
         const parsed = bookingDoctorSchema.safeParse(value);
         return parsed.success ? [parsed.data] : [];
@@ -59,7 +69,7 @@ export function AppointmentBookingForm({ doctors, onCancel, onSuccess }: Props) 
     const selectedSlot = currentAvailability?.slots.find(slot => slot.start === form.time);
     const currentSelection = useRef({ selectionKey, time: form.time, fee, doctorId: selectedDoctor?.doctorId });
     currentSelection.current = { selectionKey, time: form.time, fee, doctorId: selectedDoctor?.doctorId };
-    const canSubmit = !busy && !uncertain && !loading && fee !== null && selectedDoctor && selectedSlot && Date.parse(selectedSlot.start) > Date.now();
+    const canSubmit = !busy && !locked && !loading && fee !== null && selectedDoctor && selectedSlot && Date.parse(selectedSlot.start) > Date.now();
 
     useEffect(() => {
         mounted.current = true;
@@ -78,7 +88,7 @@ export function AppointmentBookingForm({ doctors, onCancel, onSuccess }: Props) 
             if (!controller.signal.aborted) setLoading(false);
         });
         return () => controller.abort();
-    }, [form.doctorId, form.date, selectionKey]);
+    }, [form.doctorId, form.date, selectionKey, availabilityCheck]);
 
     const handleBook = async (event: React.FormEvent) => {
         event.preventDefault();
@@ -87,6 +97,7 @@ export function AppointmentBookingForm({ doctors, onCancel, onSuccess }: Props) 
         submitting.current = true; setBusy(true);
         const snapshot = currentSelection.current;
         const active = () => mounted.current && !signal.aborted && lifetime.current.signal === signal;
+        let settled = () => {};
         try {
             const method = await requestPayment({ amount: fee, title: copy.paymentTitle,
                 description: copy.paymentDescription.replace("{doctor}", selectedDoctor.name),
@@ -100,22 +111,34 @@ export function AppointmentBookingForm({ doctors, onCancel, onSuccess }: Props) 
             const token = paymentSelection.parse(method);
             // Once submitted, a lost acknowledgement may hide a completed charge. Never replay here.
             posted.current = true;
+            if (patientId) settled = noteUnconfirmedBooking({ patientId, doctorId: selectedDoctor.doctorId, doctorName: selectedDoctor.name, start: selectedSlot.start });
             const response = await api.post(appointmentRouting.book, { doctorId: selectedDoctor.doctorId,
                 doctorName: selectedDoctor.name, timeSlot: selectedSlot.start, paymentToken: token.id }, { signal });
-            if (!active()) return;
             acknowledgement.parse(response);
+            settled();
+            if (!active()) return;
             toast({ title: copy.successTitle, description: copy.successDescription });
             onSuccess();
         } catch (error) {
+            const { outcome, code, message } = bookingRefusal(error);
+            if (outcome !== 'unknown') settled();
             if (!active()) return;
-            if (freeVisitRefusal.safeParse(error).success) {
+            const failed = (description: string) => toast({ variant: "destructive", title: copy.errorTitle, description });
+            if (!posted.current) { failed(copy.paymentUnavailable); return; }
+            if (outcome === 'retry') {
                 posted.current = false;
-                toast({ variant: "destructive", title: copy.errorTitle, description: membershipCopy.bookingFreeVisitUnavailable });
+                // Somebody else may have taken the time; a payment problem leaves it free.
+                if (isRejection(error) && error.status === 409) setAvailabilityCheck(check => check + 1);
+                const reason = message ?? (code === FREE_VISIT_UNAVAILABLE ? membershipCopy.bookingFreeVisitUnavailable
+                    : code === BOOKING_NOT_COMPLETED ? copy.notCompleted : undefined);
+                failed(unconfirmedBooking() ? copy.refusedInDoubt.replace('{reason}', withoutChargeClaim(reason ?? '')).replace(/ {2,}/g, ' ')
+                    : reason ?? copy.refused);
                 return;
             }
-            if (posted.current) setUncertain(true);
-            toast({ variant: "destructive", title: copy.errorTitle,
-                description: posted.current ? copy.unknownOutcome : copy.paymentUnavailable });
+            const text = message ?? (outcome === 'final' ? copy.accountClosing : copy.unknownOutcome);
+            setLocked({ reason: outcome === 'final' ? 'closing' : 'unknown', text });
+            failed(text);
+            if (outcome === 'unknown') onUnknownOutcome?.({ doctorId: selectedDoctor.doctorId, doctorName: selectedDoctor.name, start: selectedSlot.start });
         } finally {
             submitting.current = false;
             if (active()) setBusy(false);
@@ -127,7 +150,7 @@ export function AppointmentBookingForm({ doctors, onCancel, onSuccess }: Props) 
             <CardHeader><CardTitle>{copy.title}</CardTitle></CardHeader>
             <CardContent>
                 <form onSubmit={handleBook} className="space-y-4">
-                    <fieldset disabled={busy || uncertain} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <fieldset disabled={busy || locked !== null} className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="space-y-2">
                             <Label htmlFor={`${id}-specialty`}>{copy.specialty}</Label>
                             <select id={`${id}-specialty`} className="flex h-10 w-full rounded-md border bg-background px-3 capitalize"
@@ -173,7 +196,12 @@ export function AppointmentBookingForm({ doctors, onCancel, onSuccess }: Props) 
                         <p className="text-sm text-muted-foreground">{fee === null ? copy.feeUnavailable : copy.feeDisclosure}</p>
                         {fee !== null && membershipNotes.map(note => <p key={note} className="text-sm text-foreground">{note}</p>)}
                     </div>}
-                    {uncertain && <p role="alert" className="text-destructive">{copy.unknownOutcome}</p>}
+                    {locked && <div role="alert" className="space-y-2 text-destructive">
+                        <p>{locked.text}</p>
+                        {locked.reason === 'unknown' && <p className="flex flex-wrap gap-4">
+                            <Link className="underline" to={appointmentRouting.page} onClick={onCancel}>{copy.checkAppointments}</Link>
+                            <Link className="underline" to={appointmentRouting.billing}>{copy.checkBilling}</Link></p>}
+                    </div>}
                     <div className="flex gap-3 justify-end mt-4">
                         <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>{copy.cancel}</Button>
                         <Button type="submit" disabled={!canSubmit}>

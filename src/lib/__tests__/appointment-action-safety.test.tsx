@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), nav
 vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }));
 vi.mock('aws-amplify/auth', () => ({ fetchUserAttributes: async () => ({ sub: 'test-patient', name: 'Test person' }) }));
 vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, put: mocks.put, post: mocks.post } }));
-vi.mock('@/lib/secure-storage', () => ({ getUser: () => null, clearAllSensitive: vi.fn() }));
+vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(), getUser: () => null, clearAllSensitive: vi.fn() }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('@/components/appointments/AppointmentBookingForm', () => ({ AppointmentBookingForm: () => null }));
@@ -82,6 +82,13 @@ describe('patient appointment action boundaries', () => {
     const view = await open(); fireEvent.click(screen.getByText('Test cancel appointment')); fireEvent.click(screen.getByText('Test cancel appointment'));
     expect(mocks.post).toHaveBeenCalledTimes(1); view.unmount(); await act(async () => { resolve({}); });
     expect(mocks.toast).not.toHaveBeenCalled();
+  });
+  it('reads the list again when a cancellation could not be confirmed', async () => {
+    mocks.post.mockRejectedValue(new Error('TEST_OUTCOME_UNKNOWN')); await open();
+    const reads = () => mocks.get.mock.calls.filter(([path]) => String(path).startsWith('/appointments')).length;
+    const before = reads(); fireEvent.click(screen.getByText('Test cancel appointment'));
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    expect(mocks.toast).toHaveBeenCalledTimes(1); expect(mocks.post).toHaveBeenCalledTimes(1);
   });
   it('never replays a cancellation with an uncertain outcome', async () => {
     mocks.post.mockRejectedValue(new Error('TEST_OUTCOME_UNKNOWN')); await open();

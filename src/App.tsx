@@ -4,15 +4,17 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, HashRouter, Routes, Route, Outlet, Navigate, useNavigate, useLocation } from "react-router-dom";
+import { BrowserRouter, HashRouter, Routes, Route, Outlet, Navigate, useLocation } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import shellContent from "./content/application-shell.json";
 import { getGdprConsent, type GdprConsent } from "./lib/consent";
 import { PushInitializer } from './components/app/PushInitializer';
-import { signOut } from 'aws-amplify/auth';
-import { clearAllSensitive } from "./lib/secure-storage";
-import { forgetSignedInClient, noteSessionActivity } from "./lib/signed-in-client";
+import { useReservedBottomSpace } from './hooks/use-reserved-bottom-space';
+import { useSignOut } from './hooks/use-sign-out';
+import { SigningOutGate } from './components/app/SigningOutGate';
+import { sessionAccess } from './lib/session-identity';
+import { noteSessionActivity } from "./lib/signed-in-client";
 
 // Page Imports
 import { isJourneyApplicationPath } from './config/journey-routing';
@@ -77,6 +79,8 @@ const GdprBanner = () => {
   const [showCustomize, setShowCustomize] = useState(false);
   const [functional, setFunctional] = useState(false);
   const [analytics, setAnalytics] = useState(false);
+  const banner = useRef<HTMLDivElement>(null);
+  useReservedBottomSpace(banner, !consent);
 
   if (consent) return null;
 
@@ -88,7 +92,7 @@ const GdprBanner = () => {
   };
 
   return (
-    <div className="fixed bottom-0 w-full z-[9999]">
+    <div ref={banner} className="fixed bottom-0 w-full z-[9999]">
       <div className="mx-4 mb-4 sm:mx-6 sm:mb-6 max-w-2xl sm:ml-auto">
         <div className="rounded-2xl bg-foreground/95 backdrop-blur-xl text-background p-5 shadow-elevated border border-white/10">
           <p className="text-sm mb-4 text-background/80 leading-relaxed">
@@ -135,8 +139,9 @@ const GdprBanner = () => {
 // =========================================================================
 // 🏥 HIPAA GUARD: 15-Min Auto-Logout & Tab Blur Visual Privacy
 // =========================================================================
+const idleState = { message: sessionAccess.idleMessage };
 const HipaaGuard = ({ children }: { children: React.ReactNode }) => {
-  const navigate = useNavigate();
+  const endIdleSession = useSignOut(sessionAccess.loginPath, idleState);
   const [isBlurred, setIsBlurred] = useState(false);
 
   // 1. Tab Blur (Visual Privacy)
@@ -156,23 +161,9 @@ const HipaaGuard = ({ children }: { children: React.ReactNode }) => {
     const resetTimer = () => {
       clearTimeout(timeoutId);
       noteSessionActivity();
-      timeoutId = setTimeout(async () => { // 🟢 Make this async
-        try {
-          // 🟢 CRITICAL FIX: Tell AWS to end the session
-          await signOut(); 
-          console.log("Session inactivity timeout");
-        } catch (error) {
-          console.error("Error signing out:", error);
-        }
-
-        // ─── SECURE STORAGE FIX: Use centralized cleanup ───
-        clearAllSensitive();
+      timeoutId = setTimeout(() => {
+        void endIdleSession();
         localStorage.removeItem('userRegion');
-        // Also when the sign-out call failed: the next page load must not look for this session again (T8-90).
-        forgetSignedInClient();
-        
-        // Redirect
-        navigate('/auth', { replace: true, state: { message: 'Session expired due to inactivity.' } });
       }, INACTIVITY_LIMIT);
     };
 
@@ -184,7 +175,7 @@ const HipaaGuard = ({ children }: { children: React.ReactNode }) => {
       clearTimeout(timeoutId);
       events.forEach(event => window.removeEventListener(event, resetTimer));
     };
-  }, [navigate]);
+  }, [endIdleSession]);
 
   return (
     <div style={{ 
@@ -294,8 +285,10 @@ const App = () => (
       <Toaster />
       <Sonner />
       <Router>
-        <AppContent />
-        <ApplicationExtras />
+        <SigningOutGate>
+          <AppContent />
+          <ApplicationExtras />
+        </SigningOutGate>
       </Router>
     </TooltipProvider>
   </QueryClientProvider>

@@ -1,3 +1,4 @@
+import { errorName } from "@/lib/error-name";
 import { SensitiveOperationMfaDialog } from '@/components/settings/SensitiveOperationMfaDialog';
 import { isMfaStepUpRequired, nativeMfaContent } from '@/lib/cognito-native-auth';
 import privacyNotices from '@/content/privacy-notices.json';
@@ -10,15 +11,22 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
-import { api } from "@/lib/api";
-import { getUser, setUser as setStoredUser, clearAllSensitive } from "@/lib/secure-storage";
+import { api, rejectionReason, serviceMessage } from "@/lib/api";
+import { accountClosingState, isAccountClosing } from "@/lib/account-state";
+import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { erasureAnswer, erasureFailure, storedErasure, type ErasureNotice } from "@/lib/erasure-status";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getRegionalResources } from "../aws-config";
 // 🟢 NEW: Import our newly created modular components
 import { ProfileInformationCard } from "@/components/settings/ProfileInformationCard";
 import { DoctorProfessionalCard } from "@/components/settings/DoctorProfessionalCard";
 import { DoctorScheduleCard } from "@/components/settings/DoctorScheduleCard";
+import { CredentialStatusNotice } from "@/components/credentials/CredentialStatusNotice";
+import { browserTimeZone } from "@/lib/time-zone";
+import { birthDateContent, earliestBirthDate, isBirthDate, storedBirthDate } from "@/lib/birth-date";
 import { IntegrationsAndAlertsCard } from "@/components/settings/IntegrationsAndAlertsCard";
+import { ListLoadError } from "@/components/ListLoadError";
+import listFailures from "@/content/list-failures.json";
 import { SettingsSkeleton } from "@/components/settings/SettingsSkeleton";
 
 // HELPER: Generate Time Options (08:00 - 22:00)
@@ -33,6 +41,9 @@ const generateTimeOptions = () => {
 };
 const TIME_OPTIONS = generateTimeOptions();
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+/** What is shown until a person chooses: reminders are sent unless they are switched off. */
+const DEFAULT_PREFERENCES = { email: true, sms: true, promotional: false };
 
 export default function Settings() {
     const navigate = useNavigate();
@@ -50,6 +61,8 @@ export default function Settings() {
     });
 
     const [isLoading, setIsLoading] = useState(true);
+    // Only a section that was read may be shown as the stored values and be sent back.
+    const [loaded, setLoaded] = useState({ profile: false, schedule: false });
     const [isSaving, setIsSaving] = useState(false);
     const [isExporting, setIsExporting] = useState(false);
     const [mfaOpen, setMfaOpen] = useState(false);
@@ -71,14 +84,25 @@ export default function Settings() {
         phone: "",
         address: "",
         avatar: localUser.avatar || "",
-        specialization: "General Practice",
+        birthDate: "",
+        specialization: "",
         licenseNumber: "",
         consultationFee: "",
         bio: ""
     });
 
     const [weeklySchedule, setWeeklySchedule] = useState<any>({});
-    const [preferences, setPreferences] = useState({ email: true, sms: true, promotional: false });
+    // The zone the stored hours are in; only known once hours were saved.
+    const [savedTimeZone, setSavedTimeZone] = useState<string>();
+    const [credentials, setCredentials] = useState<{ status?: unknown; note?: unknown }>({});
+    // What the service holds; a value that was never stored or changed is not sent back.
+    const [stored, setStored] = useState<Record<string, any>>({});
+    const [erasure, setErasure] = useState<ErasureNotice | null>(null);
+    const [isErasing, setIsErasing] = useState(false);
+    const [changedPreferences, setChangedPreferences] = useState<Partial<typeof DEFAULT_PREFERENCES>>({});
+    const preferences = { ...DEFAULT_PREFERENCES, ...stored.preferences, ...changedPreferences };
+    const setPreferences = (next: typeof DEFAULT_PREFERENCES) => setChangedPreferences(before => ({ ...before,
+        ...Object.fromEntries(Object.entries(next).filter(([key, value]) => preferences[key as keyof typeof next] !== value)) }));
 
     useEffect(() => {
         isMounted.current = true;
@@ -86,7 +110,9 @@ export default function Settings() {
         return () => { isMounted.current = false; };
     }, [userRole]);
 
-    async function loadProfile() {
+    /** Resolves to true when the stored profile was read. */
+    async function loadProfile(): Promise<boolean> {
+        let profileRead = false, scheduleRead = false;
         try {
             const [session, authUser, userAttrs] = await Promise.all([
                 fetchAuthSession(),
@@ -94,7 +120,7 @@ export default function Settings() {
                 fetchUserAttributes().catch(() => ({} as any))
             ]);
 
-            if (!isMounted.current) return;
+            if (!isMounted.current) return false;
             const cognitoPhone = userAttrs?.phone_number || "";
             setUserId(authUser.userId);
 
@@ -105,6 +131,7 @@ export default function Settings() {
             const data: any = await api.get(endpoint);
             if (data) {
                 const profileData = data.Item || data;
+                profileRead = true;
                 if (isMounted.current) {
                     setFormData(prev => ({
                         ...prev,
@@ -113,14 +140,18 @@ export default function Settings() {
                         phone: profileData.phone || cognitoPhone || "",
                         address: profileData.address || "",
                         avatar: profileData.avatar || prev.avatar,
-                        specialization: profileData.specialization || "General Practice",
+                        birthDate: storedBirthDate(profileData.dob),
+                        specialization: profileData.specialization || "",
                         licenseNumber: profileData.licenseNumber || "",
                         consultationFee: profileData.consultationFee || "",
                         bio: profileData.bio || ""
                     }));
                     setRawAvatarKey(profileData.avatar || "");
-                    if (profileData.preferences) setPreferences(profileData.preferences);
+                    setStored(profileData);
+                    if (userRole === 'patient') setErasure(storedErasure(profileData));
+                    setChangedPreferences({});
                     if (profileData.closureStatus) setClosureStatus(profileData.closureStatus);
+                    setCredentials({ status: profileData.verificationStatus, note: profileData.credentialReviewNote });
                 }
             }
 
@@ -129,6 +160,7 @@ export default function Settings() {
                     const scheduleData: any = await api.get(`/doctors/${authUser.userId}/schedule`);
                     if (scheduleData && isMounted.current) {
                         const schedule = scheduleData.schedule || {};
+                        setSavedTimeZone(Object.keys(schedule).length ? scheduleData.timezone : undefined);
                         const parsedSchedule: any = {};
                         DAYS.forEach(day => {
                             const val = schedule[day];
@@ -140,14 +172,16 @@ export default function Settings() {
                             }
                         });
                         setWeeklySchedule(parsedSchedule);
+                        scheduleRead = true;
                     }
-
+                } catch { console.error("Schedule load error"); }
+                try {
                     const calStatus: any = await api.get(`/doctors/${authUser.userId}/calendar/status`);
                     if (isMounted.current) setCalendarConnected(calStatus.connected);
-                } catch (e) { console.error("Schedule/Calendar load error", e); }
+                } catch { console.error("Calendar load error"); }
             }
         } catch (error: any) {
-        console.error("Operation failed:", error);
+        console.error("Operation failed:", errorName(error));
         const msg = error?.message || String(error);
         
         // 🟢 STANDARD AUTH RULE
@@ -156,9 +190,6 @@ export default function Settings() {
     // ORIGINAL: localStorage.clear();
     clearAllSensitive();
     navigate("/auth");
-} else {
-
-    toast({ variant: "destructive", title: "Error", description: msg });
 }
         
         // If it's a 404 on the PROFILE, that's also a security issue
@@ -167,13 +198,14 @@ export default function Settings() {
             // ORIGINAL: localStorage.clear();
             clearAllSensitive();
             navigate("/auth");
-            return;
         }
-
-        toast({ variant: "destructive", title: "Error", description: "Operation failed. Please try again." });
         } finally {
-            if (isMounted.current) setIsLoading(false);
+            if (isMounted.current) {
+                setLoaded({ profile: profileRead, schedule: scheduleRead });
+                setIsLoading(false);
+            }
         }
+        return profileRead;
     }
 
     const [avatarFile, setAvatarFile] = useState<File | null>(null);
@@ -202,6 +234,11 @@ export default function Settings() {
     };
 
     const handleSave = async () => {
+        if (!loaded.profile) return;
+        if (userRole === 'patient' && formData.birthDate && !isBirthDate(formData.birthDate)) {
+            toast({ variant: "destructive", title: birthDateContent.invalidTitle, description: birthDateContent.invalidDescription.replace('{earliest}', earliestBirthDate) });
+            return;
+        }
         setIsSaving(true);
         try {
             const session = await fetchAuthSession();
@@ -230,11 +267,11 @@ export default function Settings() {
             }
 
             // 2. PREPARE PAYLOAD
+            // An empty field is sent only to remove a stored value; otherwise it would store something nobody chose.
+            const entered = (...fields: (keyof typeof formData)[]) => Object.fromEntries(fields.filter(field => formData[field] || stored[field]).map(field => [field, formData[field]]));
             const basePayload: any = {
-                name: formData.name, 
-                phone: formData.phone,
-                preferences, 
-                address: formData.address
+                ...entered('name', 'phone', 'address'),
+                ...(Object.keys(changedPreferences).length ? { preferences: { ...stored.preferences, ...changedPreferences } } : {}),
             };
 
             if (finalAvatarKey) basePayload.avatar = finalAvatarKey;
@@ -244,22 +281,27 @@ export default function Settings() {
                 profileReq = api.put(`/doctors/${userId}`, {
                     ...basePayload, 
                     doctorId: userId,
-                    specialization: formData.specialization, 
-                    bio: formData.bio,
+                    ...entered('specialization', 'bio'),
                 });
             } else {
-                profileReq = api.put(`/patients/${userId}`, { ...basePayload, userId: userId });
+                profileReq = api.put(`/patients/${userId}`, {
+                    ...basePayload, userId: userId, ...(formData.birthDate ? { dob: formData.birthDate } : {}),
+                });
             }
 
             const promises = [profileReq];
 
-            if (userRole === 'doctor') {
+            if (userRole === 'doctor' && loaded.schedule) {
                 const finalSchedule: any = {};
                 DAYS.forEach(day => {
                     const dayData = weeklySchedule[day] || { active: false, start: "09:00", end: "17:00" };
                     finalSchedule[day] = dayData.active ? `${dayData.start}-${dayData.end}` : "OFF";
                 });
-                promises.push(api.put(`/doctors/${userId}/schedule`, { schedule: finalSchedule }));
+                promises.push(api.put(`/doctors/${userId}/schedule`, {
+                    schedule: finalSchedule,
+                    // Without a zone the service stores UTC, and patients would be offered shifted times.
+                    timezone: browserTimeZone() ?? savedTimeZone,
+                }));
             }
 
             await Promise.all(promises);
@@ -275,7 +317,7 @@ export default function Settings() {
             setAvatarFile(null); // Clear the file state
             
         } catch (error: any) {
-            console.error("Save failed:", error);
+            console.error("Save failed:", errorName(error));
             const msg = error?.message || String(error);
             if (msg.includes('401')) {
                 // ─── SECURE STORAGE FIX ───
@@ -283,7 +325,8 @@ export default function Settings() {
             clearAllSensitive();
                 navigate("/auth");
             } else {
-                toast({ variant: "destructive", title: "Error", description: "Could not save settings." });
+                toast({ variant: "destructive", title: "Error", description: serviceMessage(error) ?? rejectionReason(error) ?? "Could not save settings." });
+                if (isAccountClosing(error)) await leaveClosingAccount();
             }
         } finally {
             setIsSaving(false);
@@ -291,11 +334,11 @@ export default function Settings() {
     };
 
     const handleLogout = useSignOut();
+    const leaveClosingAccount = useSignOut('/auth', accountClosingState);
 
-    const handleDiscard = () => {
-        setIsLoading(true);
-        loadProfile();
-        toast({ title: "Changes Discarded", description: "Form reset to saved values." });
+    const reload = () => { setIsLoading(true); return loadProfile(); };
+    const handleDiscard = async () => {
+        if (await reload()) toast({ title: "Changes Discarded", description: "Form reset to saved values." });
     };
 
     const handleConnectCalendar = async () => {
@@ -337,17 +380,20 @@ export default function Settings() {
         if (userRole === 'patient') {
             const confirm = window.confirm("Are you absolutely sure? This cannot be undone.");
             if (!confirm) return;
+            setIsErasing(true);
             try {
                 const result = await api.delete('/me');
                 if (result?.status === 'ERASED_WITH_RETENTION') {
-                    toast({ title: "Erasure stages completed", description: privacyNotices.retainedRecords });
+                    toast({ title: "Erasure stages completed", description: privacyNotices.retainedRecords, keepAfterSignOut: true });
                     handleLogout();
                 } else {
-                    toast({ title: "Erasure request recorded", description: "Your request is pending review or processing. Erasure has not been confirmed." });
+                    setErasure(erasureAnswer(result));
                 }
             } catch (e) {
                 if (isMfaStepUpRequired(e)) requestStepUp();
-                else toast({ variant: "destructive", title: "Error", description: "Could not complete deletion." });
+                else setErasure(earlier => erasureFailure(e, earlier));
+            } finally {
+                setIsErasing(false);
             }
         } else if (closureStatus === "APPROVED_FOR_DELETION") {
             const confirm = window.confirm(
@@ -356,7 +402,7 @@ export default function Settings() {
             if (!confirm) return;
             try {
                 await api.delete(`/doctors/${userId}`);
-                toast({ title: "Account Deleted", description: "Your identity has been permanently erased." });
+                toast({ title: "Account Deleted", description: "Your identity has been permanently erased.", keepAfterSignOut: true });
                 handleLogout();
             } catch (e: any) {
                 toast({ variant: "destructive", title: "Error", description: e?.message || "Could not complete deletion." });
@@ -388,7 +434,9 @@ export default function Settings() {
                 <SettingsSkeleton userRole={userRole} />
             ) : (
                 <div className="max-w-4xl mx-auto space-y-6 animate-fade-in pb-10">
-                    <ProfileInformationCard 
+                    {userRole === 'doctor' && <CredentialStatusNotice status={credentials.status} note={credentials.note} />}
+                    {!loaded.profile && <ListLoadError message={listFailures.profile} retryLabel={listFailures.retry} busy={isLoading} onRetry={() => void reload()} />}
+                    {loaded.profile && <><ProfileInformationCard 
                         formData={formData} 
                         setFormData={setFormData} 
                         userRole={userRole} 
@@ -402,13 +450,16 @@ export default function Settings() {
                         userRole={userRole} 
                     />
 
-                    <DoctorScheduleCard 
+                    {userRole === 'doctor' && !loaded.schedule && <ListLoadError message={listFailures.workingHours} retryLabel={listFailures.retry} busy={isLoading} onRetry={() => void reload()} />}
+                    {(userRole !== 'doctor' || loaded.schedule) && <DoctorScheduleCard 
                         weeklySchedule={weeklySchedule} 
                         updateSchedule={updateSchedule} 
                         DAYS={DAYS} 
                         TIME_OPTIONS={TIME_OPTIONS} 
                         userRole={userRole} 
-                    />
+                        timeZone={browserTimeZone() ?? savedTimeZone}
+                        savedTimeZone={savedTimeZone}
+                    />}
 
                     <IntegrationsAndAlertsCard 
                         preferences={preferences} 
@@ -417,7 +468,7 @@ export default function Settings() {
                         handleConnectCalendar={handleConnectCalendar} 
                         handleDisconnectCalendar={handleDisconnectCalendar} 
                         userRole={userRole} 
-                    />
+                    /></>}
 
                     {userRole === 'patient' && (
                         <div className="p-6 border border-blue-200 rounded-xl bg-blue-50/30">
@@ -480,6 +531,12 @@ export default function Settings() {
                             </div>
                         )}
 
+                        <div role="status">
+                            {erasure && <div className="mb-4 space-y-1 rounded-lg border border-border bg-muted p-3 text-sm">
+                                <p className="font-medium">{erasure.title}</p>
+                                <p>{erasure.text}</p>
+                            </div>}
+                        </div>
                         <p className="text-sm text-gray-600 mb-4">
                             {userRole === 'doctor' && closureStatus === "APPROVED_FOR_DELETION"
                                 ? "Your closure has been approved. Click below to permanently erase your identity."
@@ -489,7 +546,7 @@ export default function Settings() {
                         <Button
                             variant="destructive"
                             onClick={handleDeleteAccount}
-                            disabled={closureStatus === "PENDING_CLOSURE"}
+                            disabled={isErasing || closureStatus === "PENDING_CLOSURE" || (userRole === 'doctor' && !loaded.profile)}
                             className="bg-red-600 hover:bg-red-800 shadow-sm"
                         >
                             {userRole === 'patient'
@@ -508,7 +565,7 @@ export default function Settings() {
                             <Button variant="ghost" onClick={handleDiscard} disabled={isSaving}>
                                 Discard
                             </Button>
-                            <Button onClick={handleSave} disabled={isSaving} className="min-w-[140px] shadow-md bg-blue-600 hover:bg-blue-700">
+                            <Button onClick={handleSave} disabled={isSaving || !loaded.profile} className="min-w-[140px] shadow-md bg-blue-600 hover:bg-blue-700">
                                 {isSaving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Save className="h-4 w-4 mr-2" />}
                                 Save Changes
                             </Button>

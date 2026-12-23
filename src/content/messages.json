@@ -19,6 +19,7 @@
   "historyFailed": "The conversation could not be loaded, so earlier messages may be missing here.",
   "emptyConversation": "No messages with {name} yet.",
   "connectionLive": "Live updates on",
+  "connectionOpen": "New messages may not appear by themselves",
   "connectionConnecting": "Connecting for live updates…",
   "connectionOffline": "Live updates off",
   "refresh": "Check for new messages",

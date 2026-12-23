@@ -13,7 +13,8 @@ export const sessionAccess = z.object({
   // Roles whose session must have been confirmed with a second factor (T8-89).
   mfaRoles: z.array(roleSchema), mfaLoginPath: path,
   unavailableTitle: text, unavailableDescription: text, retryLabel: text, signOutLabel: text,
-  refusals: z.object({ 'profile-missing': notice, 'profile-unreadable': notice, 'account-roles': notice }).strict(),
+  signingOut: text, signOutUnconfirmed: text, idleMessage: text,
+  refusals: z.object({ 'profile-missing': notice, 'profile-unreadable': notice, 'account-roles': notice, 'account-closing': notice }).strict(),
 }).strict().parse(policySource);
 
 export type SessionRole = z.infer<typeof roleSchema>;

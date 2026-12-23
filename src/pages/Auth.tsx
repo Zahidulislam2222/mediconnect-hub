@@ -1,3 +1,4 @@
+import { errorName } from "@/lib/error-name";
 import privacyNotices from '@/content/privacy-notices.json';
 import { getPendingAcceptance, recordTermsAcceptance, consentContent } from "@/lib/consent";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -15,14 +16,20 @@ import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { HeartPulse, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { PublicHeader } from "@/components/PublicHeader";
-import { api, HttpResponseError, isTransientFailure } from "@/lib/api";
+import { api, HttpResponseError, isTransientFailure, MutationOutcomeUnknownError, rejectionReason } from "@/lib/api";
+import { accountClosingState, isAccountClosing } from "@/lib/account-state";
+import { configureSignIn } from "@/lib/configure-sign-in";
+import { refusalReason, wantsCredentialUpload } from "@/lib/credential-status";
+import { missingPasswordRules, signUpContent } from "@/lib/sign-up-policy";
+import { isBirthDate } from "@/lib/birth-date";
 import { signInContent } from "@/lib/sign-in-recovery";
 import { confirmOwnProfile, ownProfilePath, readOwnProfile } from "@/lib/own-profile";
 import { identityFromToken, isUnusableSession, sessionAccess, sessionRefusalNotice, sessionRoles } from "@/lib/session-identity";
 import { isProfileMissing, verifyOwnProfile } from "@/lib/profile-bootstrap";
 import { publicEnv, isProductionBuild, isStaticShowcaseBuild } from "@/config/env";
 import { ShowcaseSignInNotice } from "@/components/auth/ShowcaseSignInNotice";
-import { setUser, getUser, markAuthenticated, clearAllSensitive } from "@/lib/secure-storage";
+import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { forgetOtherPerson, signInAs, storeOwnProfile } from "@/lib/signed-in-person";
 import { getAwsConfig, getRegionalResources } from "../aws-config";
 import { forgetSignedInClient, getSignedInClient, rememberSignedInClient } from "@/lib/signed-in-client";
 
@@ -34,6 +41,13 @@ import { MfaManager } from "@/components/auth/MfaManager";
 import { PasswordReset } from "@/components/auth/PasswordReset";
 import { IdentityVerification } from "@/components/auth/IdentityVerification";
 import { CredentialUpload } from "@/components/auth/CredentialUpload";
+
+/** Why an identity or diploma check was refused; the hourly limit of these checks (429) says when to try again. */
+const checkRefusal = (error: unknown) => rejectionReason(error)
+  ?? (error instanceof HttpResponseError && error.status === 429 ? error.serverReason : undefined);
+
+/** The check was sent and no service answered: it may still be running, so it neither failed nor succeeded. */
+const isUnanswered = (error: unknown) => error instanceof MutationOutcomeUnknownError && !error.reply?.code;
 
 type AuthStep = "login" | "signup" | "confirm-signup" | "mfa-setup" | "mfa-verify" | "identity" | "diploma-upload" | "forgot-password" | "reset-password";
 type Region = "US" | "EU";
@@ -79,7 +93,11 @@ export default function Auth() {
     return !isStaticShowcaseBuild && (kind === 'admin' || kind === 'staff');
   });
   // Why the page guard ended the last session, if it did.
-  const refusal = sessionRefusalNotice(useLocation().state);
+  const { state: routeState } = useLocation();
+  const refusal = sessionRefusalNotice(routeState);
+  // A signed-in doctor whose document was rejected came here to upload another one.
+  const resubmitting = wantsCredentialUpload(routeState);
+  const [uploadReason, setUploadReason] = useState<ReturnType<typeof refusalReason>>(null);
   const [authStep, setAuthStep] = useState<AuthStep>("login");
   const [needsAcceptance, setNeedsAcceptance] = useState(false);
   const [acceptedCurrentTerms, setAcceptedCurrentTerms] = useState(false);
@@ -103,12 +121,16 @@ export default function Auth() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [birthDate, setBirthDate] = useState("");
+  // Kept in memory only until this account's first sign-in creates the profile; after a reload it is asked for in Settings.
+  const signedUp = useRef<{ email: string; birthDate: string } | null>(null);
   const [otpValue, setOtpValue] = useState("");
 
   const [selfieImage, setSelfieImage] = useState<string | null>(null);
   const [idImage, setIdImage] = useState<string | null>(null);
   const [gender, setGender] = useState("unknown");
-  const [verificationStatus, setVerificationStatus] = useState<"idle" | "verifying" | "success" | "failed">("idle");
+  const [verificationStatus, setVerificationStatus] = useState<"idle" | "verifying" | "success" | "failed" | "unknown">("idle");
+  const [diplomaUnanswered, setDiplomaUnanswered] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [diplomaFile, setDiplomaFile] = useState<File | null>(null);
   const [mfaSetupKey, setMfaSetupKey] = useState("");
@@ -117,7 +139,7 @@ export default function Auth() {
     if (portalFirst) return;
     localStorage.setItem('userRegion', selectedRegion);
     const isEU = selectedRegion === 'EU';
-    Amplify.configure({
+    configureSignIn({
       Auth: {
         Cognito: {
           userPoolId: isEU ? publicEnv("VITE_COGNITO_USER_POOL_ID_EU") : publicEnv("VITE_COGNITO_USER_POOL_ID_US"),
@@ -139,7 +161,7 @@ export default function Auth() {
   /** Sends a usable admin or staff session to its own home page; otherwise forgets it and looks for a normal session. */
   async function checkPortalSession() {
     try {
-      Amplify.configure(getAwsConfig());
+      configureSignIn(getAwsConfig());
       const session = await fetchAuthSession();
       if (session.tokens) {
         const { role } = identityFromToken(session.tokens.idToken?.payload);
@@ -152,6 +174,7 @@ export default function Auth() {
       // only could not be reached, the session is kept, as Amplify does, and the next visit of this page looks again.
       if (isUnusableSession(error)) {
         await signOut().catch(() => undefined);
+        clearAuthData();
         forgetSignedInClient();
       }
     }
@@ -160,7 +183,8 @@ export default function Auth() {
 
   // ─── SECURE STORAGE FIX: Use encrypted storage, no raw token ───
   const clearAuthData = () => {
-    clearAllSensitive();
+    // The acceptance is needed by the next sign-in of the same person; any finished sign-in removes it.
+    clearAllSensitive({ keepPendingAcceptance: true });
   };
 
   /** The terms dialog was closed without accepting; the session already ended when it opened (T8-32). */
@@ -196,12 +220,12 @@ export default function Auth() {
   const endSession = async () => {
     const owner = sessionClient.current;
     const before = Amplify.getConfig();
-    if (owner) Amplify.configure(owner);
+    if (owner) configureSignIn(owner);
     const ours = Amplify.getConfig();
     try {
       await signOut().catch(() => undefined);
     } finally {
-      if (owner && Amplify.getConfig() === ours) Amplify.configure(before);
+      if (owner && Amplify.getConfig() === ours) configureSignIn(before);
       sessionClient.current = null;
     }
     clearAuthData();
@@ -292,9 +316,11 @@ export default function Auth() {
           setTermsAccount(tokenEmail);
           return 'needs-terms';
         }
+        // Only the person who gave it at sign-up: this page may be signed in to another account by now.
+        const dob = !isDoctor && signedUp.current?.email === tokenEmail.toLowerCase() ? signedUp.current.birthDate : "";
         try {
           const response = await api.post(isDoctor ? '/register-doctor' : '/register-patient', {
-            name: userName, email: userEmail, role, consentDetails,
+            name: userName, email: userEmail, role, consentDetails, ...(dob ? { dob } : {}),
           });
           data = response.profile;
         } catch (registrationError) {
@@ -305,9 +331,10 @@ export default function Auth() {
           data = await api.get(ownProfilePath(role, userId));
         }
         verifyOwnProfile(data, userId, role);
-        localStorage.removeItem('pending_consent');
       }
       verifyOwnProfile(data, userId, role);
+      // Before the profile is confirmed, because clearing forgets that too. A fresh sign-in also ends a finished sign-up.
+      forgetOtherPerson(userId, { always: isFreshLogin });
       confirmOwnProfile(role, userId); // The page guard need not read it again.
       profile = data;
       roleKey = role;
@@ -318,13 +345,13 @@ export default function Auth() {
       // ORIGINAL: Stored plaintext user JSON + raw access_token in localStorage.
       // FIX: User data encrypted via secure-storage. Token NOT stored at all —
       // fetched fresh from Amplify's fetchAuthSession() on each API call.
-      setUser({
+      signInAs({
         name: profile.name || userEmail.split('@')[0],
         email: profile.email || userEmail,
         ...profile,
+        id: userId,
         role: roleKey
       });
-      markAuthenticated();
       // The app client this session was signed in with, so a reload keeps it (T8-90).
       rememberSignedInClient({ kind: userType === 'provider' ? 'doctor' : 'patient', region: selectedRegion });
 
@@ -335,7 +362,10 @@ export default function Auth() {
           setStatusMessage("Identity Verification Required");
           return 'ok';
         }
-        if (!profile.diplomaUrl && profile.verificationStatus !== 'APPROVED') {
+        // A rejected document stays stored, so it alone must not end the upload step for good.
+        const uploadAgain = resubmitting && !isFreshLogin && profile.verificationStatus === 'REJECTED_AUTO';
+        if (uploadAgain || (!profile.diplomaUrl && profile.verificationStatus !== 'APPROVED')) {
+          setUploadReason(uploadAgain ? refusalReason(profile.verificationStatus, profile.credentialReviewNote) : null);
           setAuthStep('diploma-upload');
           return 'ok';
         }
@@ -352,7 +382,7 @@ export default function Auth() {
       return 'ok';
 
     } catch (e) {
-      console.error("Verification Error", e);
+      console.error("Verification Error", errorName(e));
       return isTransientFailure(e) ? 'retry-later' : 'signout';
     }
   };
@@ -424,15 +454,25 @@ export default function Auth() {
     }
   };
 
+  /** Checked here as well, so the person learns every missing rule at once instead of one per attempt. */
+  const acceptsPassword = (value: string): boolean => {
+    const missing = missingPasswordRules(value);
+    if (missing.length) toast({ variant: "destructive", title: signUpContent.passwordRejectedTitle,
+      description: signUpContent.passwordRejectedDescription.replace('{rules}', missing.join(', ')) });
+    return missing.length === 0;
+  };
+
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!getPendingAcceptance(email)) {
       toast({ variant: "destructive", title: consentContent.missingTitle, description: consentContent.missingDescription });
       return;
     }
+    if (!acceptsPassword(password)) return;
     setLoading(true);
     try {
       await signUp({ username: email, password, options: { userAttributes: { email, name } } });
+      signedUp.current = { email: email.trim().toLowerCase(), birthDate: userType === 'patient' && isBirthDate(birthDate) ? birthDate : "" };
       setAuthStep("confirm-signup");
       toast({ title: "Account Created", description: "Check email for verification code." });
     } catch (error: any) {
@@ -495,6 +535,7 @@ export default function Auth() {
   };
 
   const handleResetSubmit = async () => {
+    if (!acceptsPassword(newPassword)) return;
     setLoading(true);
     try {
       await confirmResetPassword({ username: email, confirmationCode: otpValue, newPassword: newPassword });
@@ -504,9 +545,33 @@ export default function Auth() {
     finally { setLoading(false); }
   };
 
+  const identityConfirmed = () => {
+    setVerificationStatus("success");
+    const known = getUser<{ id: string }>();
+    if (known) storeOwnProfile(known.id, { isIdentityVerified: true });
+    toast({ title: "Verified", description: "Biometrics match." });
+    setTimeout(() => { userType === 'provider' ? setAuthStep("diploma-upload") : navigate("/patient-dashboard"); }, 1500);
+  };
+
+  /** Looks whether a check that gave no answer in time has succeeded since; sending the photos again would use up a try. */
+  const checkIdentityResult = async () => {
+    setLoading(true);
+    try {
+      const { userId } = await getCurrentUser();
+      const profile: any = await api.get(ownProfilePath(userType === 'provider' ? 'doctor' : 'patient', userId));
+      if (profile?.isIdentityVerified || profile?.identityStatus === 'VERIFIED') identityConfirmed();
+      else setStatusMessage(signInContent.identityStillUnknown);
+    } catch {
+      setStatusMessage(signInContent.identityStillUnknown);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSubmitIdentity = async () => {
     setLoading(true);
     setVerificationStatus("verifying");
+    setStatusMessage("");
     try {
 
       const user = await getCurrentUser();
@@ -519,19 +584,24 @@ export default function Auth() {
       const data = await api.post(endpoint, payload);
 
       if (data.verified) {
-        setVerificationStatus("success");
-        const currentUser = getUser() || {};
-        currentUser.isIdentityVerified = true;
-        setUser(currentUser);
-        toast({ title: "Verified", description: "Biometrics match." });
-        setTimeout(() => { userType === 'provider' ? setAuthStep("diploma-upload") : navigate("/patient-dashboard"); }, 1500);
+        identityConfirmed();
       } else {
         setVerificationStatus("failed");
         toast({ variant: "destructive", title: "Verification Failed", description: data.message });
       }
     } catch (error) { 
+      if (isUnanswered(error)) {
+        setVerificationStatus("unknown");
+        setStatusMessage(signInContent.identityUnknownDescription);
+        return;
+      }
       setVerificationStatus("failed"); 
-      toast({ variant: "destructive", title: "System Error", description: "Service unavailable." }); 
+      toast({ variant: "destructive", title: "System Error", description: checkRefusal(error) ?? "Service unavailable." }); 
+      if (isAccountClosing(error)) {
+        await endSession();
+        setAuthStep("login");
+        navigate("/auth", { replace: true, state: accountClosingState });
+      }
     } finally { 
       setLoading(false); 
     }
@@ -539,6 +609,7 @@ export default function Auth() {
 
   const handleDiplomaUpload = async () => {
     if (!diplomaFile) return;
+    setDiplomaUnanswered(false);
 
     // 🟢 SECURITY FIX 1: Strict File Type & Size Validation (Max 5MB)
     const allowedTypes =['application/pdf', 'image/jpeg', 'image/png'];
@@ -559,7 +630,7 @@ export default function Auth() {
       if (!session.credentials) throw new Error("No AWS credentials.");
 
       // 🟢 Confirm the user still exists in the DB (Addresses Question 2)
-      await api.get(userType === 'provider' ? `/doctors/${user.userId}` : `/patients/${user.userId}`);
+      const profile = await api.get(userType === 'provider' ? `/doctors/${user.userId}` : `/patients/${user.userId}`);
 
       const resources = getRegionalResources();
       const targetBucket = resources.buckets.doctor; 
@@ -588,7 +659,8 @@ export default function Auth() {
       const response = await api.post(`/doctors/${user.userId}/verify-diploma`, { 
         s3Key: fileName, 
         bucketName: targetBucket, 
-        expectedName: name || email.split('@')[0] 
+        // The name on the profile: nothing is typed on this page after a reload or a later sign-in.
+        expectedName: profile?.name || getUser()?.name || '' 
       });
 
       if (response.verified) {
@@ -598,8 +670,12 @@ export default function Auth() {
         toast({ variant: "destructive", title: "Verification Failed", description: response.message });
       }
     } catch (error: any) {
-      console.error("Upload Error:", error);
-      toast({ variant: "destructive", title: "Upload Blocked", description: "Your account could not be verified." });
+      if (isUnanswered(error)) {
+        setDiplomaUnanswered(true);
+        return;
+      }
+      console.error("Upload Error:", errorName(error));
+      toast({ variant: "destructive", title: "Upload Blocked", description: checkRefusal(error) ?? "Your account could not be verified." });
     } finally {
       setLoading(false);
     }
@@ -614,7 +690,8 @@ export default function Auth() {
 
     const role = userType === 'provider' ? 'doctor' : 'patient';
     // ─── SECURE STORAGE FIX: Demo mode uses encrypted storage, no raw token ───
-    setUser({
+    signInAs({
+        id: 'demo',
         name: name || "Demo User",
         email: email || "demo@local",
         role,
@@ -622,7 +699,6 @@ export default function Auth() {
         identityStatus: 'VERIFIED',
         verificationStatus: 'APPROVED'
     });
-    markAuthenticated();
     role === 'doctor' ? navigate("/doctor-dashboard") : navigate("/patient-dashboard");
     toast({ title: "Demo Mode", description: "Verification bypassed." });
   };
@@ -719,7 +795,7 @@ export default function Auth() {
           )}
 
           {!isStaticShowcaseBuild && authStep === "signup" && (
-            <SignupCard userType={userType} setUserType={chooseUserType} selectedRegion={selectedRegion} setSelectedRegion={chooseRegion} name={name} setName={setName} email={email} setEmail={setEmail} password={password} setPassword={setPassword} loading={loading} handleSignUp={handleSignUp} setAuthStep={setAuthStep} />
+            <SignupCard userType={userType} setUserType={chooseUserType} selectedRegion={selectedRegion} setSelectedRegion={chooseRegion} name={name} setName={setName} email={email} setEmail={setEmail} password={password} setPassword={setPassword} birthDate={birthDate} setBirthDate={setBirthDate} loading={loading} handleSignUp={handleSignUp} setAuthStep={setAuthStep} />
           )}
 
           {authStep === "confirm-signup" && (
@@ -735,11 +811,12 @@ export default function Auth() {
           )}
 
           {authStep === "identity" && (
-            <IdentityVerification selfieImage={selfieImage} idImage={idImage} handleFileChange={handleFileChange} handleSubmitIdentity={handleSubmitIdentity} loading={loading} imageProcessing={imageProcessing} verificationStatus={verificationStatus} statusMessage={statusMessage} gender={gender} setGender={setGender} handleSkip={handleSkip} />
+            <IdentityVerification selfieImage={selfieImage} idImage={idImage} handleFileChange={handleFileChange} handleSubmitIdentity={handleSubmitIdentity} loading={loading} imageProcessing={imageProcessing} verificationStatus={verificationStatus} statusMessage={statusMessage} onCheckResult={checkIdentityResult} gender={gender} setGender={setGender} handleSkip={isProductionBuild ? undefined : handleSkip} />
           )}
 
           {authStep === "diploma-upload" && (
-            <CredentialUpload diplomaFile={diplomaFile} setDiplomaFile={setDiplomaFile} handleDiplomaUpload={handleDiplomaUpload} loading={loading} handleSkip={handleSkip} />
+            <CredentialUpload diplomaFile={diplomaFile} setDiplomaFile={setDiplomaFile} handleDiplomaUpload={handleDiplomaUpload} loading={loading} handleSkip={isProductionBuild ? undefined : handleSkip}
+              refusal={uploadReason} onOpenDashboard={diplomaUnanswered ? () => navigate(sessionAccess.home.doctor) : undefined} onBack={resubmitting ? () => navigate(sessionAccess.home.doctor) : undefined} />
           )}
         </div>
       </div>

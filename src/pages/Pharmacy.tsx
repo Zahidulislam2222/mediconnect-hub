@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { getCurrentUser, signOut } from 'aws-amplify/auth';
+import { getCurrentUser } from 'aws-amplify/auth';
+import { useSignOut } from '@/hooks/use-sign-out';
 import QRCode from "react-qr-code";
 import { Pill, RefreshCw, QrCode, Clock, CheckCircle2, AlertTriangle, MapPin, Loader2, FileWarning, CreditCard, History } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
@@ -12,11 +13,12 @@ import { useToast } from "@/hooks/use-toast";
 import { api, isRejection, rejectionReason } from "@/lib/api";
 import { refusedBeforeCharge } from "@/lib/payment-refusal";
 import paymentCopy from "@/content/payment";
-import { getUser, setUser as setStoredUser, clearAllSensitive } from "@/lib/secure-storage";
+import { clearAllSensitive } from "@/lib/secure-storage";
+import { storeOwnProfile } from "@/lib/signed-in-person";
 import { useCheckout } from "@/context/CheckoutContext";
 import { usePaymentLifetime } from "@/hooks/use-payment-lifetime";
 import copy from "@/content/pharmacy";
-import { pharmacyRoutes as routes, prescriptionsFrom, pickupFrom, refillAcknowledged, payableBillFrom, paymentNotice, isDispensed, awaitsPayment, type Prescription } from "@/lib/pharmacy-contract";
+import { pharmacyRoutes as routes, prescriptionsFrom, pickupFrom, refillAcknowledged, payableBillFrom, prescriptionBillsPath, paymentNotice, isDispensed, awaitsPayment, type Prescription } from "@/lib/pharmacy-contract";
 
 type Action = { id: string; signal: AbortSignal };
 export default function Pharmacy() {
@@ -55,9 +57,7 @@ export default function Pharmacy() {
       const name = typeof profile?.name === 'string' && profile.name.trim() ? profile.name : copy.patient;
       const avatar = typeof profile?.avatar === 'string' ? profile.avatar : undefined;
       const verifiedUser = { id: authUser.userId, name, avatar };
-      const cachedUser = getUser<unknown>();
-      const cachedProfile = cachedUser && typeof cachedUser === 'object' && !Array.isArray(cachedUser) ? cachedUser : {};
-      setStoredUser({ ...cachedProfile, ...verifiedUser });
+      storeOwnProfile(authUser.userId, verifiedUser);
       setUser(verifiedUser); setPrescriptions(rows);
     } catch (error) {
       if (!current()) return;
@@ -78,10 +78,11 @@ export default function Pharmacy() {
     return () => { signal.removeEventListener('abort', clearView); ++loadSequence.current; };
   }, [fetchPrescriptions, lifetime, locationKey]);
 
+  const signOutHere = useSignOut();
   async function handleLogout() {
     loggedOut.current = true;
-    lifetime.current.abort(); clearAllSensitive();
-    try { await signOut(); } finally { navigate('/auth'); }
+    lifetime.current.abort();
+    await signOutHere();
   }
   function begin(rx: Prescription) {
     if (active.current || loading || loggedOut.current || !user.id || lifetime.current.signal.aborted) return null;
@@ -132,7 +133,7 @@ export default function Pharmacy() {
     const action = begin(rx); if (!action) return;
     let submitted = false;
     try {
-      const billing = await api.get(routes.billing + '?patientId=' + encodeURIComponent(user.id));
+      const billing = await api.get(prescriptionBillsPath(action.id, user.id));
       if (!current(action)) return;
       const transaction = payableBillFrom(billing, action.id, user.id);
       const method = await requestPayment({ amount: transaction.amount, title: copy.paymentTitle,

@@ -2,6 +2,9 @@ import React from "react";
 import { User, Mail, Phone, MapPin, Camera, Lock } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { controlLabels } from "@/lib/control-labels";
+import { useLocation } from "react-router-dom";
+import { BirthDateField } from "@/components/profile/BirthDateField";
+import { birthDateContent, birthDateFieldId } from "@/lib/birth-date";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -14,6 +17,7 @@ interface ProfileInformationCardProps {
     phone: string;
     address: string;
     avatar: string;
+    birthDate: string;
   };
   setFormData: React.Dispatch<React.SetStateAction<any>>;
   userRole: "patient" | "doctor";
@@ -28,7 +32,8 @@ export const ProfileInformationCard: React.FC<ProfileInformationCardProps> = ({
   fileInputRef,
   handleFileChange,
 }) => {
-  
+  const { hash } = useLocation();
+
   // FHIR-compliant Initials Helper
   const getInitials = (name: string) => {
     if (!name) return userRole === "doctor" ? "DR" : "PT";
@@ -150,6 +155,11 @@ export const ProfileInformationCard: React.FC<ProfileInformationCardProps> = ({
               />
             </div>
           </div>
+
+          {/* Date of birth - FHIR: Patient.birthDate */}
+          {userRole === "patient" && <BirthDateField id={birthDateFieldId} label={birthDateContent.label} why={birthDateContent.whyInSettings}
+            value={formData.birthDate} focusOnOpen={hash === `#${birthDateFieldId}`}
+            onChange={(birthDate) => setFormData({ ...formData, birthDate })} />}
         </div>
       </CardContent>
     </Card>

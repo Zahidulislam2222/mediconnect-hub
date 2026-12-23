@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { errorName } from "@/lib/error-name";
 import { useNavigate } from "react-router-dom";
 import { getCurrentUser } from 'aws-amplify/auth';
 import { CalendarCheck, CalendarDays, CalendarX, Loader2 } from "lucide-react";
@@ -7,7 +8,7 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
-import { api, isRejection, rejectionReason } from "@/lib/api";
+import { api, isRejection, rejectionReason, serviceMessage } from "@/lib/api";
 import { appointmentPolicy, isMissedAppointment, queueText } from "@/lib/appointment-policy";
 import { clearAllSensitive } from "@/lib/secure-storage";
 
@@ -57,7 +58,7 @@ export default function PatientQueue() {
                         setDoctorName(profile.name || "Doctor");
                         setDoctorAvatar(profile.avatar);
                     }
-                }).catch(console.error);
+                }).catch(error => console.error("Doctor profile failed", errorName(error)));
 
             // Fetch Appointments
             const data: any = await api.get(`/appointments?doctorId=${user.userId}`);
@@ -157,7 +158,9 @@ export default function PatientQueue() {
                 toast({ title: queueText('statusUpdatedTitle'),
                     description: queueText('statusUpdatedTemplate', { status: queueText(`statusLabels.${newStatus}`) }) });
                 if (newStatus === 'IN_PROGRESS') {
-                    setTimeout(() => navigate(`/consultation?appointmentId=${encodeURIComponent(appointmentId)}`), 500);
+                    // The visit note needs the patient; an id does not belong in the address.
+                    const patientId = [...todayQueue, ...upcomingQueue, ...missedQueue].find(visit => visit.appointmentId === appointmentId)?.patientId;
+                    setTimeout(() => navigate(`/consultation?appointmentId=${encodeURIComponent(appointmentId)}`, { state: { patientId } }), 500);
                 } else {
                     loadQueueData();
                 }
@@ -166,7 +169,7 @@ export default function PatientQueue() {
             // A refusal (403/409, e.g. the patient joined meanwhile) was not applied; any other failure may have been.
             if (isRejection(error)) {
                 toast({ variant: "destructive", title: queueText('updateRejectedTitle'),
-                    description: rejectionReason(error) ?? queueText('updateRejectedDescription') });
+                    description: serviceMessage(error) ?? rejectionReason(error) ?? queueText('updateRejectedDescription') });
             } else {
                 toast({ variant: "destructive", title: queueText('updateUnconfirmedTitle'), description: queueText('updateUnconfirmedDescription') });
             }

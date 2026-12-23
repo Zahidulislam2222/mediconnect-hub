@@ -50,8 +50,15 @@ export function apiReply({ method, path }: ApiCall, role: Role): Answer | undefi
     // The own-profile route always answers for the caller, whatever id the query names (patient-service getProfile).
     return path.startsWith('/patients/') || role === 'patient' ? { body: patientProfile } : { status: 404, body: { error: 'Profile not found.' } };
   if (read && (path === `/doctors/${person.doctor.id}` || path === '/register-doctor')) return { body: doctorProfile };
+  const reviews = '/doctors/credential-reviews';
+  if (read && path === reviews) return { body: { reviews: [{ doctorId: 'waiting-1', name: 'Dr. Wai Ting', specialization: 'Radiology', createdAt: daysAgo(2) },
+    { doctorId: 'waiting-2', name: null, specialization: null, createdAt: null }] } };
+  if (read && path.startsWith(`${reviews}/`)) return { body: { doctorId: 'waiting-1', name: 'Dr. Wai Ting', email: 'wai@example.com', specialization: 'Radiology', licenseNumber: 'TEST-77',
+    verificationStatus: 'PENDING_OFFICER_APPROVAL', isIdentityVerified: false, isDiplomaAutoVerified: true, extractedText: 'Doctor of Medicine. '.repeat(24),
+    diplomaViewUrl: 'https://files.example.test/diploma.pdf', reviewVersion: 'synthetic-version' } };
+  if (read && path === '/doctors/erasures/incomplete') return { body: { erasures: [{ doctorId: 'erased-1', steps: ['Graph-data cleanup failed'], startedAt: daysAgo(1) }] } };
   if (read && path === '/doctors') return { body: { doctors: [doctorProfile] } };
-  if (read && path.endsWith('/schedule')) return { body: { schedule: { Monday: '09:00-17:00', Tuesday: 'OFF' } } };
+  if (read && path.endsWith('/schedule')) return { body: { schedule: { Monday: '09:00-17:00', Tuesday: 'OFF' }, timezone: 'UTC' } };
   if (read && path.endsWith('/calendar/status')) return { body: { connected: false } };
   if (read && path === '/doctors/me/tier') return { body: { tier: 'established', doctorPercentage: 80, platformPercentage: 20, consultationFee: 80, upgradeEligibleTo: null } };
   if (read && path === '/doctors/me/earnings') return { body: { payouts: [{ periodStart: '2026-11-01', periodEnd: '2026-11-30', totalVisits: 4, netPayout: 256, status: 'paid' }],

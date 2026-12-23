@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
-import { api, HttpResponseError, isTransientFailure } from "@/lib/api";
+import { api, HttpResponseError, isTransientFailure, serviceMessage } from "@/lib/api";
 import { authorizedSocketUrl } from '@/lib/socket-ticket';
 import { buildChatMessagePayload, chatMessageText, newMessageId, CHAT_MESSAGE_MAX_LENGTH, MESSAGE_ID_REUSED, type ChatMessagePayload } from "@/lib/chat-contract";
 import { messagesContent as copy, withContactName } from "@/lib/messages-content";
@@ -22,7 +22,11 @@ interface Message { sentDuringRead?: number; messageId?: string; senderId: strin
 /** A message of this page that the service has not confirmed; it stays with its own recipient until sent or removed. */
 interface Outgoing { payload: ChatMessagePayload; startedAt: number; state: 'sending' | 'failed' | 'unconfirmed' }
 type Loading = 'loading' | 'ready' | 'failed';
-type Connection = 'connecting' | 'live' | 'offline';
+/**
+ * open = the socket is up, but nothing has been pushed yet. The service keeps a message without pushing it when its push
+ * address is not configured and does not tell the page, so only a pushed message proves that updates are live (D-31).
+ */
+type Connection = 'connecting' | 'open' | 'live' | 'offline';
 
 const isUnauthorized = (error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
@@ -50,6 +54,7 @@ export default function Messages() {
     // The open conversation, read by work that finishes after the user switched contact (T7-22 reviews 1-2).
     const selectedRecipientRef = useRef<string | null>(null);
     const historyRequest = useRef(0);
+    const pushSeen = useRef(false);
 
     // Derived, so no render can show the previous contact's name over the new conversation (T7-23).
     const activeContact = contacts.find(contact => contact.id === selectedRecipientId) ?? null;
@@ -123,13 +128,16 @@ export default function Messages() {
             const url = await authorizedSocketUrl();
             if (cancelled) return;
             socket = new WebSocket(url);
-            socket.onopen = () => { if (!cancelled) setConnection('live'); };
+            socket.onopen = () => { if (!cancelled) setConnection(pushSeen.current ? 'live' : 'open'); };
             socket.onclose = () => { if (!cancelled) setConnection('offline'); };
             socket.onmessage = event => {
                 try {
                     const data = JSON.parse(event.data);
+                    if (cancelled || data.type !== "message") return;
+                    pushSeen.current = true;
+                    setConnection('live');
                     // Only messages of the conversation on screen are shown.
-                    if (cancelled || data.type !== "message" || data.senderId !== selectedRecipientId) return;
+                    if (data.senderId !== selectedRecipientId) return;
                     setMessages(previous => previous.some(m => m.timestamp === data.timestamp && m.text === data.text) ? previous : [...previous, data]);
                 } catch { /* An unreadable event changes nothing. */ }
             };
@@ -203,7 +211,7 @@ export default function Messages() {
             settle(id, unconfirmed ? 'unconfirmed' : 'failed');
             const name = nameOf(payload.recipientId);
             toast({ variant: "destructive", title: unconfirmed ? copy.sendUnconfirmedTitle : copy.sendFailedTitle,
-                description: withContactName(unconfirmed ? copy.sendUnconfirmedDescription : copy.sendFailedDescription, name) });
+                description: (unconfirmed ? undefined : serviceMessage(error)) ?? withContactName(unconfirmed ? copy.sendUnconfirmedDescription : copy.sendFailedDescription, name) });
             // Show what the service really has, next to the message in question.
             if (unconfirmed && selectedRecipientRef.current === payload.recipientId) await loadHistory(payload.recipientId);
         }
@@ -225,7 +233,7 @@ export default function Messages() {
         mine ? "bg-primary text-primary-foreground rounded-tr-none" : "bg-muted text-foreground rounded-tl-none");
     const waiting = outgoing.filter(item => item.payload.recipientId === selectedRecipientId);
     const nearLimit = inputMessage.length > CHAT_MESSAGE_MAX_LENGTH * 0.9;
-    const connectionText = { live: copy.connectionLive, connecting: copy.connectionConnecting, offline: copy.connectionOffline }[connection];
+    const connectionText = { live: copy.connectionLive, open: copy.connectionOpen, connecting: copy.connectionConnecting, offline: copy.connectionOffline }[connection];
 
     return (
         <DashboardLayout title={copy.pageTitle} subtitle={copy.pageSubtitle} userRole={userRole}
@@ -298,7 +306,7 @@ export default function Messages() {
                                 </div>
                             </div>
                             <div className="flex flex-wrap gap-2">
-                                {connection === 'offline' && (
+                                {(connection === 'offline' || connection === 'open') && (
                                     <Button variant="outline" size="sm" disabled={historyState === 'loading'} onClick={() => void loadHistory(activeContact.id)}>
                                         <RefreshCw aria-hidden="true" className="h-4 w-4 mr-2" />{copy.refresh}
                                     </Button>

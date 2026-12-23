@@ -38,7 +38,7 @@ vi.mock('@/lib/secure-storage', () => ({
 }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/config/env', () => ({ publicEnv: () => '', isStaticShowcaseBuild: true }));
-vi.mock('@/aws-config', () => ({ getRegionalResources: () => ({}) }));
+vi.mock('@/aws-config', () => ({ getRegionalResources: () => ({}), getAwsConfig: () => ({}) }));
 vi.mock('@/components/PublicHeader', () => ({ PublicHeader: () => null }));
 vi.mock('@/components/auth/LoginCard', () => ({
   LoginCard: ({ handleLogin, setUserType }: { handleLogin: React.FormEventHandler; setUserType: (value: 'patient' | 'provider') => void }) =>

@@ -11,6 +11,9 @@
   "unavailableDescription": "The service did not answer, so your account could not be checked. You are still signed in. Try again in a moment.",
   "retryLabel": "Try again",
   "signOutLabel": "Sign out",
+  "signingOut": "Signing you out…",
+  "signOutUnconfirmed": "The sign-out could not be confirmed by the sign-in service. This browser no longer holds your session; close it before you share the device.",
+  "idleMessage": "Session expired due to inactivity.",
   "refusals": {
     "profile-missing": {
       "title": "Your account is not set up yet",
@@ -23,6 +26,10 @@
     "account-roles": {
       "title": "Your account needs a correction",
       "description": "This account does not have exactly one role on MediConnect, so you were signed out. Contact support to correct it."
+    },
+    "account-closing": {
+      "title": "This account is being closed",
+      "description": "The account is being deleted or has been deleted, so it can no longer be changed and you were signed out. Contact support if you did not ask for this."
     }
   }
 }

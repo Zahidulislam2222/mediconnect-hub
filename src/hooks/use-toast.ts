@@ -1,6 +1,7 @@
 import * as React from "react";
 
 import type { ToastActionElement, ToastProps } from "@/components/ui/toast";
+import { SESSION_CLEARED_EVENT } from "@/lib/secure-storage";
 
 const TOAST_LIMIT = 1;
 const TOAST_REMOVE_DELAY = 1000000;
@@ -10,6 +11,8 @@ type ToasterToast = ToastProps & {
   title?: React.ReactNode;
   description?: React.ReactNode;
   action?: ToastActionElement;
+  /** Only for a message about the sign-out itself, without personal data; every other one ends with the person's session. */
+  keepAfterSignOut?: boolean;
 };
 
 const actionTypes = {
@@ -129,6 +132,12 @@ function dispatch(action: Action) {
   memoryState = reducer(memoryState, action);
   listeners.forEach((listener) => {
     listener(memoryState);
+  });
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener(SESSION_CLEARED_EVENT, () => {
+    for (const { id, keepAfterSignOut } of memoryState.toasts) if (!keepAfterSignOut) dispatch({ type: "REMOVE_TOAST", toastId: id });
   });
 }
 

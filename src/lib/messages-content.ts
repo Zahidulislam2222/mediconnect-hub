@@ -7,7 +7,7 @@ export const messagesContent = z.object({
   pageTitle: text, pageSubtitle: text, searchLabel: text, searchPlaceholder: text, contactsLabel: text, contactsLoading: text,
   noContacts: text, noSearchResults: text, contactsFailed: text, retry: text, roleDoctor: text, rolePatient: text,
   selectTitle: text, selectDescription: text, openAppointments: text, conversationLabel: withName, historyLoading: text,
-  historyFailed: text, emptyConversation: withName, connectionLive: text, connectionConnecting: text, connectionOffline: text,
+  historyFailed: text, emptyConversation: withName, connectionLive: text, connectionOpen: text, connectionConnecting: text, connectionOffline: text,
   refresh: text, inputLabel: withName, inputPlaceholder: withName, sendLabel: text, sentByYou: text, sent: text, sending: text,
   notSent: text, notConfirmed: text, sendAgain: text, discard: text, sendFailedTitle: text, sendFailedDescription: withName,
   sendUnconfirmedTitle: text, sendUnconfirmedDescription: withName, unknownContact: text,

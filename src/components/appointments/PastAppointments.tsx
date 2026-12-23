@@ -2,13 +2,15 @@ import { FileText, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { appointmentActionContent } from "@/lib/appointment-content";
+import { isClosedAppointment } from "@/lib/appointment-policy";
 
-export function PastAppointments({ appointments, doctors, onReceipt, lastEvaluatedKey, isLoadingMore, onLoadMore }: any) {
+export function PastAppointments({ appointments, doctors, loading, onReceipt, lastEvaluatedKey, isLoadingMore, onLoadMore }: any) {
     const past = appointments.filter((apt: any) => {
         const timeSlot = apt.resource?.start || apt.timeSlot;
         if (!timeSlot) return false;
         const isPast = new Date(timeSlot) < new Date();
-        const isDone = apt.status === 'CANCELLED' || apt.status === 'COMPLETED';
+        const isDone = isClosedAppointment(apt);
         return (isPast || isDone);
     });
 
@@ -43,7 +45,7 @@ export function PastAppointments({ appointments, doctors, onReceipt, lastEvaluat
                                     <FileText className="h-4 w-4 mr-2" /> Receipt
                                 </Button>
                                 <Badge variant={apt.status === 'CANCELLED' ? 'destructive' : 'outline'} className="rounded-lg">
-                                    {apt.status || 'COMPLETED'}
+                                    {apt.status === 'CANCELLED_NO_SHOW' ? appointmentActionContent.missedStatus : apt.status || 'COMPLETED'}
                                 </Badge>
                             </div>
                         </CardContent>
@@ -51,7 +53,7 @@ export function PastAppointments({ appointments, doctors, onReceipt, lastEvaluat
                 );
             })}
 
-            {past.length === 0 && <div className="text-center text-muted-foreground py-10">No past appointments.</div>}
+            {past.length === 0 && !loading && <div className="text-center text-muted-foreground py-10">No past appointments.</div>}
 
             {lastEvaluatedKey && (
                 <Button variant="outline" className="w-full mt-4 rounded-xl" onClick={onLoadMore} disabled={isLoadingMore}>

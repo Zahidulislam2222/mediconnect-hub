@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { appointmentRouting } from '@/config/env';
+import { isExpiredCursor } from '@/lib/api';
 import { bookingPolicy } from '@/lib/booking-content';
 
 const MINUTE_MS = 60_000;
@@ -89,6 +90,15 @@ const scheduleSchema = z.object({ timezone: z.string().min(1), schedule: z.recor
 const pageSchema = z.object({ existingBookings: z.array(bookingSchema),
   lastEvaluatedKey: z.record(z.union([z.string(), z.number()])).nullish() });
 
+/**
+ * The service lists visits latest first and names the last one it sent, so everything before that visit is older. Once that
+ * is a day before the chosen date, no later page can hold a visit on it. A cursor of another form says nothing about order.
+ */
+function isPast(cursor: Record<string, unknown>, day: number): boolean {
+  const last = Object.keys(cursor).sort().join() === 'appointmentId,timeSlot' ? Date.parse(String(cursor.timeSlot)) : NaN;
+  return last < day - DAY_MS;
+}
+
 export async function loadBookingAvailability(doctorId: string, date: string, get: (path: string) => Promise<unknown>,
   signal: AbortSignal, now: number): Promise<BookingAvailability> {
   const day = calendarDay(date); signal.throwIfAborted();
@@ -99,13 +109,20 @@ export async function loadBookingAvailability(doctorId: string, date: string, ge
   ]);
   signal.throwIfAborted();
   const schedule = scheduleSchema.parse(rawSchedule);
-  let page = pageSchema.parse(rawFirst); const bookings = [...page.existingBookings];
-  const cursors = new Set<string>(); let pages = 1;
-  while (page.lastEvaluatedKey && Object.keys(page.lastEvaluatedKey).length) {
-    const cursor = JSON.stringify(Object.fromEntries(Object.entries(page.lastEvaluatedKey).sort(([a], [b]) => a.localeCompare(b))));
+  let page = pageSchema.parse(rawFirst); let bookings = [...page.existingBookings];
+  const cursors = new Set<string>(); let pages = 1; let restarted = false;
+  while (page.lastEvaluatedKey && Object.keys(page.lastEvaluatedKey).length && !isPast(page.lastEvaluatedKey, day)) {
+    const cursor = JSON.stringify(page.lastEvaluatedKey);
     if (cursors.has(cursor) || pages >= bookingPolicy.maxAvailabilityPages) throw new Error('INCOMPLETE_BOOKING_AVAILABILITY');
     cursors.add(cursor); query.set('startKey', cursor); signal.throwIfAborted();
-    const raw = await get(`${appointmentRouting.availability}?${query.toString()}`);
+    let raw: unknown;
+    try { raw = await get(`${appointmentRouting.availability}?${query.toString()}`); }
+    catch (error) {
+      // The list changed under the cursor: read it once more from the start.
+      if (restarted || !isExpiredCursor(error)) throw error;
+      restarted = true; signal.throwIfAborted(); cursors.clear(); query.delete('startKey'); bookings = [];
+      raw = await get(`${appointmentRouting.availability}?${query.toString()}`);
+    }
     signal.throwIfAborted(); page = pageSchema.parse(raw); bookings.push(...page.existingBookings); pages++;
   }
   const weekday = new Intl.DateTimeFormat(calendarLocale, { weekday: 'long', timeZone: 'UTC' }).format(day);

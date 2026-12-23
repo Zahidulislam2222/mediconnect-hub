@@ -3,6 +3,7 @@ import source from './membership.json';
 
 const text = z.string().trim().min(1);
 const keys = ['navLabel', 'pageTitle', 'pageSubtitle', 'statusUnavailableTitle', 'statusUnavailableDescription', 'retry',
+  'currentPlan', 'payForPlan', 'unpaidTitle', 'unpaidDescription', 'pastDueTitle', 'pastDueDescription', 'manageBilling',
   'bookingBenefitsTemplate', 'bookingFreeVisitNote', 'bookingFreeVisitUnavailable', 'bookingStatusUnknown', 'earningsTitle', 'earningsUnavailableTitle',
   'earningsUnavailableDescription', 'earningsNotApprovedTitle', 'earningsNotApprovedDescription', 'earningsEmpty', 'tierTitle', 'tierNew', 'tierEstablished', 'tierTop', 'keepTemplate',
   'perVisit', 'upgradeTemplate', 'rateLabel', 'rateSubmit', 'rateRules', 'rateInvalidTitle', 'rateInvalidDescription',

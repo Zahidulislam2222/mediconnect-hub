@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { signOut } from 'aws-amplify/auth';
+import { useSignOut } from '@/hooks/use-sign-out';
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { ErasureRetries } from "@/components/admin/ErasureRetries";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -111,11 +112,7 @@ export default function AdminClosures() {
         }
     };
 
-    const handleLogout = async () => {
-        try { await signOut(); } catch {}
-        clearAllSensitive();
-        navigate("/auth");
-    };
+    const handleLogout = useSignOut();
 
     const futureAppointments = detailAppointments.filter(a => {
         if (!a.timeSlot) return false;
@@ -218,6 +215,7 @@ export default function AdminClosures() {
                         )}
                     </CardContent>
                 </Card>
+                <ErasureRetries onAuthError={handleAuthError} />
             </div>
 
             {/* Decision Dialog */}

@@ -1,5 +1,7 @@
+import { errorName } from "@/lib/error-name";
 import { useEffect, useState, useRef, useCallback } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
+import { useRequestedPatient } from "@/lib/patient-selection";
 import {
     Activity,
     Heart,
@@ -31,9 +33,11 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { getCurrentUser, signOut, fetchAuthSession } from 'aws-amplify/auth'; // 🟢 Added fetchAuthSession
+import { getCurrentUser, fetchAuthSession } from 'aws-amplify/auth';
+import { useSignOut } from '@/hooks/use-sign-out';
 import { api } from "@/lib/api";
-import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { emergencyAnswer, emergencyFailure, type EmergencyNotice } from "@/lib/emergency";
+import { getUser } from "@/lib/secure-storage";
 import { io, type Socket } from "socket.io-client";
 import { monitoringConnection } from "@/lib/monitoring-socket";
 import { parseMonitoringReading, monitoringFreshness, monitoringSettings, type MonitoringReading } from "@/lib/monitoring-data";
@@ -67,12 +71,9 @@ const getTimeSince = (dateString: string) => {
 
 export default function LiveMonitoring() {
     const navigate = useNavigate();
-    const location = useLocation();
     const { toast } = useToast();
 
-    // 🟢 FIX: Define patientId HERE (At the very top)
-    const queryParams = new URLSearchParams(location.search);
-    const patientId = queryParams.get("patientId");
+    const patientId = useRequestedPatient();
     const selectedPatientRef = useRef(patientId);
     selectedPatientRef.current = patientId;
 
@@ -164,7 +165,7 @@ export default function LiveMonitoring() {
 
 
             } catch (e) {
-                console.error("❌ Network Error:", e);
+                console.error("❌ Network Error:", errorName(e));
             } finally {
                 setIsListLoading(false);
             }
@@ -255,13 +256,7 @@ useEffect(() => {
     }
 }, [patientId]);
 
-    const handleLogout = async () => {
-        await signOut();
-        // ─── SECURE STORAGE FIX ───
-        // ORIGINAL: localStorage.removeItem('user');
-        clearAllSensitive();
-        navigate("/");
-    };
+    const handleLogout = useSignOut("/");
 
     // --- 3. DATA FETCHING ---
     const fetchInitialData = async () => {
@@ -300,7 +295,7 @@ useEffect(() => {
                 toast({ title: "No Data", description: "No telemetry records found for this patient.", variant: "destructive" });
             }
         } catch (error) {
-            console.error("Init Error:", error);
+            console.error("Init Error:", errorName(error));
         } finally {
             if (selectedPatientRef.current === patientId) setLoading(false);
         }
@@ -341,6 +336,8 @@ useEffect(() => {
         if (!patientId) return;
         setEmergencyLoading(true);
 
+        // It stays until it is closed: nobody may miss that no alert went out.
+        const showNotice = (notice: EmergencyNotice) => toast({ ...notice, variant: "destructive", duration: Infinity });
         // Recalculate latest vital for safety
         const currentVital = vitals.length > 0 ? vitals[vitals.length - 1] : null;
 
@@ -351,17 +348,10 @@ useEffect(() => {
                 heartRate: currentVital?.heartRate || 0
             });
 
-            if (!data) throw new Error("Dispatch failed");
-
-            toast({
-                title: "🚑 EMERGENCY DISPATCHED",
-                // 🟢 Change data.id to data.appointmentId
-                description: `Alert ID: ${data.appointmentId || 'SUCCESS'}. The ER Team has been notified.`,
-                variant: "destructive",
-            });
+            showNotice(emergencyAnswer(data));
         } catch (e) {
-            console.error(e);
-            toast({ title: "Dispatch Failed", description: "Network Error. Call 911.", variant: "destructive" });
+            console.error("Emergency alert failed");
+            showNotice(emergencyFailure(e));
         } finally {
             setEmergencyLoading(false);
         }
@@ -393,7 +383,7 @@ useEffect(() => {
                         <Card
                             key={pt.id}
                             className="hover:shadow-lg transition-all cursor-pointer border-l-4 border-l-blue-500 hover:scale-105"
-                            onClick={() => navigate(`/live-monitoring?patientId=${pt.id}`)}
+                            onClick={() => navigate('/live-monitoring', { state: { patientId: pt.id } })}
                         >
                             {/* 1. Header: Just say "Patient" (Removed the ugly ID) */}
                             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">

@@ -3,7 +3,7 @@
 // Missed tab lists such appointments from any day; refusals show the service's reason; the summary counts every ending.
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as ApiNamespace from '@/lib/api';
@@ -12,7 +12,7 @@ import { PatientCard } from '@/components/patient-queue/PatientCard';
 import { DailySummaryDialog } from '@/components/patient-queue/DailySummaryDialog';
 import { AppointmentPolicyNotice } from '@/components/appointments/AppointmentPolicyNotice';
 import PatientQueue from '@/pages/PatientQueue';
-import { appointmentPolicy, isMissedAppointment, queueText } from '@/lib/appointment-policy';
+import { appointmentPolicy, canCompleteVisit, isMissedAppointment, queueText } from '@/lib/appointment-policy';
 import policySource from '@/config/appointment-policy.json';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), toast: vi.fn() }));
@@ -168,6 +168,14 @@ describe('patient queue', () => {
       description: queueText('statusUpdatedTemplate', { status: queueText('statusLabels.CANCELLED_NO_SHOW') }) }));
   });
 
+  // Batch 3 G9: the booking service refuses a status that does not follow from the visit; its `message` is for the doctor.
+  it.each(['STATUS_NOT_ALLOWED', 'VISIT_NOT_STARTED'])('shows the service message, not the code, after %s', async code => {
+    const user = userEvent.setup();
+    mocks.put.mockRejectedValue(new HttpResponseError(code, 409, code, code, 'Service text for the doctor.'));
+    await openMissed(user);
+    await user.click(within(await openMenu(user)).getByRole('menuitem', { name: queueText('cancelAppointment') }));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ variant: 'destructive', title: queueText('updateRejectedTitle'), description: 'Service text for the doctor.' }));
+  });
   it.each([403, 409])('shows the service reason after a %i refusal', async status => {
     const user = userEvent.setup();
     const reason = 'The patient joined meanwhile; this appointment can no longer be marked as a no-show.';
@@ -222,4 +230,30 @@ describe('missed list card', () => {
     await user.click(await screen.findByRole('button', { name: queueText('noShowDismiss') }));
     await waitFor(() => expect(trigger).toHaveFocus());
   });
+});
+
+describe('completing a visit', () => {
+  const card = (changes: Record<string, unknown>) => render(<MemoryRouter><PatientCard patient={appointment({ status: 'IN_PROGRESS', ...changes })}
+    patientDirectory={[]} processingId={null} onUpdateStatus={() => undefined} /></MemoryRouter>);
+  it('is not offered before the start time, also when the visit is in progress', () => {
+    const timeSlot = new Date(Date.now() + 5 * MINUTE).toISOString();
+    card({ timeSlot });
+    expect(screen.queryByRole('button', { name: 'Complete Visit' })).toBeNull();
+    expect(screen.getByText(queueText('completeFromStart', { time: new Date(timeSlot).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }))).toBeInTheDocument();
+  });
+  it('is offered from the start time', () => { card({ timeSlot: startedAgo(0) }); expect(screen.getByRole('button', { name: 'Complete Visit' })).toBeEnabled(); });
+  it('turns on exactly at the start and leaves an unreadable time to the service', () => {
+    const start = Date.parse('2026-12-23T10:00:00Z'); const visit = { timeSlot: '2026-12-23T10:00:00Z' };
+    expect([start - 1, start].map(now => canCompleteVisit(visit, now))).toEqual([false, true]);
+    expect(canCompleteVisit({ timeSlot: 'soon' }, start)).toBe(true);
+  });
+});
+
+it('takes the patient to the consultation for the visit note, but not in the address', async () => {
+  const Room = () => { const { search, state } = useLocation(); return <p>{search} for {(state as { patientId?: string } | null)?.patientId}</p>; };
+  mocks.get.mockImplementation(async (path: string) => path.startsWith('/appointments') ? { existingBookings: [appointment({ timeSlot: startedAgo(1), patientArrived: true })] } : {});
+  mocks.put.mockResolvedValue({ ok: true });
+  render(<MemoryRouter initialEntries={['/patient-queue']}><Routes><Route path="/patient-queue" element={<PatientQueue />} /><Route path="/consultation" element={<Room />} /></Routes></MemoryRouter>);
+  await userEvent.click(await screen.findByRole('button', { name: 'Start' }));
+  expect(await screen.findByText('?appointmentId=test-apt for test-patient', undefined, { timeout: 5000 })).toBeInTheDocument();
 });

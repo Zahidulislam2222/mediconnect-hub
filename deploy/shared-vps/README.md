@@ -31,7 +31,7 @@ Design rationale and scoped semantic-token styling live in `src/styles/showcase.
 
 The showcase build starts at `src/showcase-main.tsx`, without loading the cloud application on the
 homepage. Original routes lazy-load the retained app; its home route points to the same showcase.
-The previous landing source remains in `src/pages/Index.tsx`. No backend or infrastructure
+No backend or infrastructure
 implementation was removed. Original HTML/CSS interface illustrations and existing Lucide icons
 are used; no third-party photography, paid generation, video, fonts or new packages are needed.
 The HTML includes a readable fallback when JavaScript is unavailable.

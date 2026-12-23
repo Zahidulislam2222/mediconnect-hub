@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-import { useNavigate } from "react-router-dom";
-import { getCurrentUser, signOut } from 'aws-amplify/auth';
+import { getCurrentUser } from 'aws-amplify/auth';
+import { useSignOut } from '@/hooks/use-sign-out';
 import {
   Send,
   Brain,
@@ -19,10 +19,12 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api";
-import { getUser, setUser as setStoredUser, clearAllSensitive } from "@/lib/secure-storage";
+import { api, HttpResponseError, serviceMessage } from "@/lib/api";
+import { getUser } from "@/lib/secure-storage";
+import { storeOwnProfile } from "@/lib/signed-in-person";
 import { parseSymptomResponse } from "@/lib/symptom-response";
 import { symptomContent as safety } from "@/lib/symptom-content";
+import { careText } from "@/lib/emergency";
 import { symptomRouting } from "@/config/env";
 
 // Only the explicit available response contract may produce an assessment.
@@ -30,7 +32,6 @@ import { symptomRouting } from "@/config/env";
 
 
 export default function SymptomChecker() {
-  const navigate = useNavigate();
   const { toast } = useToast();
   const scrollRef = useRef<HTMLDivElement>(null);
   const sessionClosed = useRef(false);
@@ -79,11 +80,7 @@ export default function SymptomChecker() {
         };
         setUser(userData);
 
-        // ─── SECURE STORAGE FIX ───
-        // ORIGINAL: const currentLocal = JSON.parse(localStorage.getItem('user') || '{}');
-        // ORIGINAL: localStorage.setItem('user', JSON.stringify({ ...currentLocal, ...userData }));
-        const currentLocal = getUser() || {};
-        setStoredUser({ ...currentLocal, ...userData });
+        storeOwnProfile(authUser.userId, userData);
       } catch (err) {
         // A missing profile never establishes a verified identity or assessment.
       }
@@ -164,11 +161,14 @@ export default function SymptomChecker() {
         ]);
       }
 
-    } catch {
+    } catch (error) {
       if (controller.signal.aborted || sessionClosed.current) return;
+      // The service's text names the emergency number for the person's region (a 400 carries it in "error").
+      const explanation = careText(error, serviceMessage(error) ?? (error instanceof HttpResponseError && error.status === 400 ? error.serverReason : undefined));
+      const answer = explanation ? `${safety.noAssessment}\n\n${explanation}` : safety.unavailable;
       toast({
         title: safety.unavailableTitle,
-        description: safety.unavailable,
+        description: safety.noAssessment, // The conversation carries the emergency wording, once.
         variant: "destructive",
       });
 
@@ -178,7 +178,7 @@ export default function SymptomChecker() {
         {
           id: (Date.now() + 1).toString(),
           role: "assistant",
-          content: safety.unavailable
+          content: answer
         }
       ]);
     } finally {
@@ -187,8 +187,7 @@ export default function SymptomChecker() {
     }
   };
 
-
-
+  const signOutHere = useSignOut(symptomRouting.auth);
   const handleLogout = async () => {
     if (logoutPending.current || !mounted.current) return;
     logoutPending.current = true;
@@ -200,15 +199,8 @@ export default function SymptomChecker() {
     setMessages([]);
     setInputValue("");
     setUser({ name: safety.defaultUserName, id: "guest", avatar: null });
-    clearAllSensitive();
-    try {
-      await signOut();
-      if (mounted.current) navigate(symptomRouting.auth, { replace: true });
-    } catch {
-      if (mounted.current) toast({ title: safety.logoutFailed, variant: "destructive" });
-    } finally {
-      logoutPending.current = false;
-    }
+    await signOutHere();
+    logoutPending.current = false;
   };
 
   // --- RENDER ---

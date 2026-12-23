@@ -5,15 +5,19 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { publicSiteRoutes } from '@/config/public-site-routing';
-import { HttpResponseError } from '@/lib/api';
+import { HttpResponseError, serviceMessage } from '@/lib/api';
 import { assistantContent as copy, assistantSettings } from '@/lib/assistant-content';
 import { chatbotApi, DAILY_LIMIT_REASONS, EMERGENCY_INTENT, type AssistantAnswer } from '@/lib/chatbot';
+import { careText } from '@/lib/emergency';
 import { SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
 import { cn } from '@/lib/utils';
 
 interface Entry { id: number; author: 'user' | 'assistant'; text: string; emergency?: boolean; sources?: AssistantAnswer['sources'] }
 
+/** The service's own text comes first: it ends with the emergency number for the person's region. */
 function failureText(error: unknown): string {
+    const explanation = careText(error, serviceMessage(error));
+    if (explanation) return explanation;
     const status = error instanceof HttpResponseError ? error.status : undefined;
     if (status === 401) return copy.signedOut;
     // Any other 429 is a short general limit, which does not last until tomorrow.
@@ -170,7 +174,7 @@ export function ChatWidget() {
                 <div role="status" className="min-h-4 text-xs text-muted-foreground flex items-center gap-2">
                     {writing ? <><Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" /><span>{notice === copy.restarted ? `${notice} ` : ''}{copy.writing}</span></> : notice}
                 </div>
-                {problem && <p role="alert" className="text-sm text-foreground border-l-4 border-destructive pl-2">{problem}</p>}
+                {problem && <p role="alert" className="text-sm text-foreground border-l-4 border-destructive pl-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-words">{problem}</p>}
                 <form className="flex gap-2" onSubmit={event => { event.preventDefault(); send(); }}>
                     <Input ref={box} aria-label={copy.inputLabel} value={input} onChange={event => setInput(event.target.value)}
                         placeholder={copy.placeholder} className="rounded-xl text-sm" maxLength={assistantSettings.messageMaxLength} autoComplete="off" />

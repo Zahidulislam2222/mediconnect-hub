@@ -5,6 +5,7 @@ import { VerifiedSession, VerifiedRole } from '@/context/VerifiedSession';
 import { clearAllSensitive, getUser, setUser } from '@/lib/secure-storage';
 import { confirmOwnProfile } from '@/lib/own-profile';
 import { HttpResponseError, MutationOutcomeUnknownError } from '@/lib/api';
+import { noteUnconfirmedBooking, unconfirmedBooking } from '@/lib/unconfirmed-booking';
 import policy from '@/content/session-policy.json';
 
 const mocks = vi.hoisted(() => ({ session: vi.fn(), signOut: vi.fn(), get: vi.fn(), auth: null as null | ((event: { payload: { event: string } }) => void) }));
@@ -50,6 +51,38 @@ describe('Identity-provider session boundary', () => {
     view();
     await screen.findByText('Patient route');
     expect(getUser().role).toBe('patient');
+  });
+  it('forgets the previous person when another account signed in, for example in a second tab', async () => {
+    setUser({ id: 'patient-1', role: 'patient' });
+    noteUnconfirmedBooking({ patientId: 'patient-1', doctorId: 'doctor-1', doctorName: 'Dr. Private', start: '2027-01-04T09:00:00Z' });
+    mocks.session.mockResolvedValue(session(['admin']));
+    view();
+    await screen.findByText('Private administration');
+    expect(unconfirmedBooking()).toBeNull();
+    expect(getUser().id).toBe('test-user');
+  });
+  it('takes the page of the person before away while the profile of the new person is read', async () => {
+    mocks.session.mockResolvedValue(session(['patient']));
+    render(<MemoryRouter initialEntries={['/private']}><Routes>
+      <Route path="/auth" element={<p>Authentication required</p>} />
+      <Route path="/private" element={<VerifiedSession><p>Private page</p></VerifiedSession>} />
+    </Routes></MemoryRouter>);
+    await screen.findByText('Private page');
+    const other = session(['patient']); other.tokens.idToken.payload.sub = 'other-person';
+    mocks.session.mockResolvedValue(other); mocks.get.mockReturnValue(new Promise(() => {}));
+    act(() => { mocks.auth?.({ payload: { event: 'signedIn' } }); });
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+    expect(getUser()).toBeNull();
+    expect(screen.queryByText('Private page')).not.toBeInTheDocument();
+    expect(screen.getByText(policy.loading)).toBeInTheDocument();
+  });
+  it('keeps the data of the same person when the session is refreshed', async () => {
+    setUser({ id: 'test-user', role: 'admin' });
+    noteUnconfirmedBooking({ patientId: 'test-user', doctorId: 'doctor-1', doctorName: 'Dr. Private', start: '2027-01-04T09:00:00Z' });
+    mocks.session.mockResolvedValue(session(['admin']));
+    view();
+    await screen.findByText('Private administration');
+    expect(unconfirmedBooking()).not.toBeNull();
   });
   it('admits the expected provider role and removes private content on local logout', async () => {
     mocks.session.mockResolvedValue(session(['admin']));
@@ -153,9 +186,11 @@ describe('Own-profile boundary', () => {
   it('offers sign-out while the service does not answer', async () => {
     mocks.session.mockResolvedValue(session(['patient'])); mocks.get.mockRejectedValue(unavailable());
     open(home.patient);
+    localStorage.setItem('CognitoIdentityServiceProvider.testclient.person.accessToken', 'synthetic');
     fireEvent.click(await screen.findByRole('button', { name: policy.signOutLabel }));
     await screen.findByText('Sign in');
     expect(mocks.signOut).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('CognitoIdentityServiceProvider.testclient.person.accessToken')).toBeNull();
   });
   it('drops a profile answer that arrives after sign-out', async () => {
     let finish!: (value: unknown) => void;

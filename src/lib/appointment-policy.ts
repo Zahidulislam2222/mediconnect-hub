@@ -63,6 +63,21 @@ export function isMissedAppointment(appointment: { status?: unknown; patientArri
 }
 export const canMarkNoShow = isMissedAppointment;
 
+/** A visit can be completed only from its start time, also when it is already in progress. Without a readable time the service decides. */
+export function canCompleteVisit(appointment: { timeSlot?: unknown; [field: string]: unknown }, now = Date.now()): boolean {
+  const start = startMs(appointment);
+  return start === null || now >= start;
+}
+
+/**
+ * Over: finished, missed or cancelled by anyone. The booking service sends its own status and, in `resource`, the FHIR
+ * one; its own wins. Every CANCELLED... status is closed, so a new reason for cancelling stays closed here too.
+ */
+export function isClosedAppointment(appointment: { status?: unknown; resource?: { status?: unknown } | null }): boolean {
+  const status = String(appointment.status ?? appointment.resource?.status ?? '').toUpperCase();
+  return status.startsWith('CANCELLED') || ['COMPLETED', 'REJECTED', 'FULFILLED', 'NOSHOW'].includes(status);
+}
+
 export interface JoinableAppointment { status?: unknown; patientArrived?: unknown; timeSlot?: unknown; [field: string]: unknown }
 export type JoinState = 'open' | 'early' | 'closed' | 'notConfirmed';
 /**

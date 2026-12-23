@@ -1,6 +1,8 @@
+import { errorName } from "@/lib/error-name";
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { fetchUserAttributes, fetchAuthSession, signOut } from 'aws-amplify/auth';
+import { fetchUserAttributes, fetchAuthSession } from 'aws-amplify/auth';
+import { useSignOut } from '@/hooks/use-sign-out';
 import {
     CreditCard,
     Clock,
@@ -12,17 +14,20 @@ import {
 } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { ListLoadError } from "@/components/ListLoadError";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 import { useCheckout } from "@/context/CheckoutContext";
-import { api } from "@/lib/api";
+import { api, serviceMessage } from "@/lib/api";
 import { usePaymentLifetime } from "@/hooks/use-payment-lifetime";
 import paymentCopy from "@/content/payment";
+import { bookingPaymentNote, isPayableBill } from "@/lib/billing-status";
 import { refusedBeforeCharge, outcomeUnconfirmed } from "@/lib/payment-refusal";
-import { getUser, setUser as setStoredUser, clearAllSensitive } from "@/lib/secure-storage";
+import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { storeOwnProfile } from "@/lib/signed-in-person";
 
 export default function Billing() {
     return <BillingContent />;
@@ -44,6 +49,7 @@ function BillingContent() {
     });
 
     const [loadingBilling, setLoadingBilling] = useState(true);
+    const [billingFailed, setBillingFailed] = useState(false);
     const [billingData, setBillingData] = useState<any>(null);
     const [processingPayment, setProcessingPayment] = useState(false);
 
@@ -56,7 +62,7 @@ function BillingContent() {
             const session = await fetchAuthSession();
             return session.tokens?.idToken?.toString() || "";
         } catch (e) {
-            console.error("Token error", e);
+            console.error("Token error", errorName(e));
             return "";
         }
     };
@@ -95,20 +101,18 @@ function BillingContent() {
                 setUserProfile(freshProfile);
                 
                 // Sync to local storage for persistence
-                // ─── SECURE STORAGE FIX ───
-                // ORIGINAL: const currentLocal = JSON.parse(localStorage.getItem('user') || '{}');
-                // ORIGINAL: localStorage.setItem('user', JSON.stringify({ ...currentLocal, ...freshProfile }));
-                const currentLocal = getUser() || {};
-                setStoredUser({ ...currentLocal, ...freshProfile });
+                storeOwnProfile(userId, freshProfile);
             }
 
             // 2. Update Billing Data
             if (billingRes.status === "fulfilled") {
     const billingJson: any = billingRes.value;
     setBillingData(billingJson);
+    setBillingFailed(false);
     setLastEvaluatedKey(billingJson.lastEvaluatedKey || null); 
 } else {
                 console.error("Billing fetch failed");
+                setBillingFailed(true);
             }
 
         } catch (e: any) {
@@ -122,6 +126,7 @@ function BillingContent() {
     navigate("/auth");
 } else {
 
+    setBillingFailed(true);
     toast({ variant: "destructive", title: "Error", description: msg });
 }
 } finally {
@@ -135,18 +140,10 @@ function BillingContent() {
     }, []);
 
     // --- HANDLERS ---
-    const handleLogout = async () => {
+    const signOutHere = useSignOut();
+    const handleLogout = () => {
         lifetime.current.abort();
-        clearAllSensitive();
-        try {
-            await signOut();
-            // ─── SECURE STORAGE FIX ───
-            // ORIGINAL: localStorage.clear();
-            clearAllSensitive();
-            navigate("/auth");
-        } catch (error) {
-            navigate("/auth", { replace: true });
-        }
+        return signOutHere();
     };
 
     // 🟢 PROFESSIONAL PAYMENT HANDLER (FIFO Strategy)
@@ -157,11 +154,13 @@ function BillingContent() {
         // 1. Find the Oldest Unpaid Bill (FIFO)
         // This ensures patients pay off old debt before new debt
         const billToPay = [...billingData.transactions]
-            .reverse() // Oldest first
-            .find((tx: any) => tx.status === 'PENDING' || tx.status === 'DUE' || tx.status === 'UNPAID');
+            .sort((a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()) // Oldest first
+            .find((tx: any) => isPayableBill({ ...tx, amount: tx.amount ?? tx.totalAmount }));
 
         if (!billToPay || !billToPay.billId) {
-            toast({ title: "No Pending Bills", description: "You are all caught up!" });
+            // The balance covers every bill, this list only the pages loaded so far.
+            toast(lastEvaluatedKey ? { title: paymentCopy.billNotLoadedTitle, description: paymentCopy.billNotLoadedDescription }
+                : { title: "No Pending Bills", description: "You are all caught up!" });
             return;
         }
 
@@ -238,7 +237,7 @@ function BillingContent() {
         }));
         setLastEvaluatedKey(res.lastEvaluatedKey || null);
     } catch (e) {
-        toast({ variant: "destructive", title: "Error", description: "Could not load more transactions." });
+        toast({ variant: "destructive", title: "Error", description: serviceMessage(e) ?? "Could not load more transactions." });
     } finally {
         setLoadingMore(false);
     }
@@ -256,6 +255,10 @@ function BillingContent() {
         >
             <div className="space-y-6 animate-fade-in pb-10">
 
+                {billingFailed && <ListLoadError message={paymentCopy.historyFailed} retryLabel={paymentCopy.historyRetry} busy={loadingBilling} onRetry={() => void loadFreshData()} />}
+
+                {/* An amount or "all caught up" that was not read from the service is never shown. */}
+                {!billingFailed && <>
                 {/* SUMMARY CARDS */}
                 <div className="grid grid-cols-1 gap-6">
 
@@ -326,7 +329,8 @@ function BillingContent() {
                                         // 🟢 CATEGORY LOGIC
                                         const partialRefund = tx.status === 'PARTIALLY_REFUNDED';
                                         const isRefund = !partialRefund && (tx.type === 'REFUND' || tx.status === 'REFUNDED' || tx.amount < 0);
-                                        const isUnpaid = tx.status === 'PENDING' || tx.status === 'DUE' || tx.status === 'UNPAID';
+                                        const isUnpaid = isPayableBill({ ...tx, amount: tx.amount ?? tx.totalAmount });
+                                        const paymentNote = bookingPaymentNote(tx);
                                         // Only a refund that went through is money back; a pending or failed one is not.
                                         const refundPending = isRefund && tx.refundStatus === 'PENDING';
                                         const isRefunded = isRefund && !refundPending && (tx.status === 'PROCESSED' || tx.status === 'REFUNDED');
@@ -366,6 +370,11 @@ function BillingContent() {
                                                             {isUnpaid && (
                                                                 <Badge variant="outline" className="text-[9px] h-5 px-1.5 border-orange-200 text-orange-700 bg-orange-50 rounded-md">
                                                                     Unpaid
+                                                                </Badge>
+                                                            )}
+                                                            {paymentNote && (
+                                                                <Badge variant="outline" className="text-xs px-1.5 rounded-md">
+                                                                    {paymentNote}
                                                                 </Badge>
                                                             )}
                                                             {partialRefund && (
@@ -445,6 +454,7 @@ function BillingContent() {
                         )}
                     </CardContent>
                 </Card>
+                </>}
             </div>
         </DashboardLayout>
     );

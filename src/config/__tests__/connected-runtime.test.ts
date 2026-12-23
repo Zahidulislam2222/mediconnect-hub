@@ -60,6 +60,9 @@ describe('connected public configuration boundary', () => {
       expect(() => validatePublicSettings({ ...fixture(), VITE_API_PRIMARY_TIMEOUT_MS: value })).toThrow('timeout');
     }
   });
+  it('lets an upload wait longer than the service waits for the imaging service (60 s, DICOM_UPLOAD_TIMEOUT_MS)', () => {
+    expect(httpDefaults.VITE_API_UPLOAD_TIMEOUT_MS).toBeGreaterThan(60_000);
+  });
   it('uses the existing central timeout defaults when omitted and refuses explicit blanks', () => {
     const input = fixture();
     for (const name of Object.keys(httpDefaults)) delete input[name];

@@ -1,6 +1,5 @@
 import { useEffect, useState, useRef, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
-import { signOut } from 'aws-amplify/auth';
+import { useSignOut } from '@/hooks/use-sign-out';
 import {
     Server,
     Activity,
@@ -19,7 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
-import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { getUser } from "@/lib/secure-storage";
 import { cn } from "@/lib/utils";
 
 // --- Types ---
@@ -73,7 +72,6 @@ const statusBorderColor = (status: string) => {
 };
 
 export default function AdminSystemHealth() {
-    const navigate = useNavigate();
     const { toast } = useToast();
     const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -84,13 +82,8 @@ export default function AdminSystemHealth() {
         } catch (e) { return null; }
     });
 
-    const handleLogout = async () => {
-        try {
-            await signOut();
-        } catch (_) { /* ignore */ }
-        clearAllSensitive();
-        navigate("/");
-    };
+    const handleLogout = useSignOut("/");
+    const endSession = useSignOut();
 
     // --- State ---
     const [registeredServices, setRegisteredServices] = useState<RegisteredService[]>([]);
@@ -106,13 +99,11 @@ export default function AdminSystemHealth() {
     // --- Auth Error Handler ---
     const handleAuthError = useCallback(async (error: any) => {
         if (error?.message?.includes("401")) {
-            clearAllSensitive();
-            try { await signOut(); } catch (_) { /* ignore */ }
-            navigate("/auth");
+            await endSession();
             return true;
         }
         return false;
-    }, [navigate]);
+    }, [endSession]);
 
     // --- Data Fetchers ---
 

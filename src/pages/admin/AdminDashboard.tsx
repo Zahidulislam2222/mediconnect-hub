@@ -1,6 +1,7 @@
+import { errorName } from "@/lib/error-name";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { signOut } from 'aws-amplify/auth';
+import { useSignOut } from "@/hooks/use-sign-out";
 import {
   Users,
   UserCheck,
@@ -14,6 +15,7 @@ import {
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
+import overviewCopy from "@/content/admin-overview.json";
 import { api } from "@/lib/api";
 import { getUser, clearAllSensitive } from "@/lib/secure-storage";
 
@@ -21,7 +23,7 @@ import { getUser, clearAllSensitive } from "@/lib/secure-storage";
 
 interface OverviewData {
   patients: { total: number; verified: number; unverified: number };
-  doctors: { total: number; approved: number; pending: number; suspended: number };
+  doctors: { total: number; approved: number; pending: number; suspended: number; notApproved?: number };
   appointments: { total: number };
 }
 
@@ -113,6 +115,12 @@ const STATUS_COLORS: Record<string, string> = {
   REJECTED: "bg-gray-100 text-gray-800",
 };
 
+/** `notApproved` (not reviewed yet, or refused) is missing from older releases of the service. */
+const doctorsSubtitle = ({ suspended, notApproved }: OverviewData["doctors"]) => [
+  overviewCopy.suspended.replace("{count}", String(suspended)),
+  ...(typeof notApproved === "number" ? [overviewCopy.notApproved.replace("{count}", String(notApproved))] : []),
+].join(", ");
+
 // --- Component ---
 
 export default function AdminDashboard() {
@@ -178,7 +186,7 @@ export default function AdminDashboard() {
   };
 
   const handleApiError = (error: any) => {
-    console.error("Admin Dashboard Error:", error);
+    console.error("Admin Dashboard Error:", errorName(error));
     const msg = error?.message || String(error);
 
     if (msg.includes("401")) {
@@ -189,11 +197,7 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleLogout = async () => {
-    await signOut();
-    clearAllSensitive();
-    navigate("/auth");
-  };
+  const handleLogout = useSignOut("/auth");
 
   // --- KPI Card Component ---
 
@@ -270,7 +274,7 @@ export default function AdminDashboard() {
           <KpiCard
             title="Total Doctors"
             value={overview ? formatNumber(overview.doctors.total) : "0"}
-            subtitle={overview ? `${formatNumber(overview.doctors.suspended)} suspended` : "Loading..."}
+            subtitle={overview ? doctorsSubtitle(overview.doctors) : overviewCopy.loading}
             icon={Stethoscope}
             iconColor="text-violet-600"
             iconBg="bg-violet-50"

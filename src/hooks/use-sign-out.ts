@@ -1,19 +1,19 @@
 import { useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { signOut } from 'aws-amplify/auth';
-import { clearAllSensitive } from '@/lib/secure-storage';
-import { forgetSignedInClient } from '@/lib/signed-in-client';
+import { useToast } from '@/hooks/use-toast';
+import { endSession } from '@/lib/end-session';
+import { sessionAccess } from '@/lib/session-identity';
 
 /**
- * Ends the session for every "log out" control. The identity-provider session ends first: clearing the page data
- * first sends the user to the sign-in page while the tokens still exist, and that page would sign them back in.
+ * Ends the session for every "log out" control and says so when the sign-in service did not confirm it.
+ * `state` tells the sign-in page why the session ended.
  */
-export function useSignOut(destination = '/auth') {
+export function useSignOut(destination = '/auth', state?: object) {
   const navigate = useNavigate();
-  return useCallback(async () => {
-    try { await signOut(); } catch { /* Amplify drops the stored tokens even when the service cannot be reached. */ }
-    clearAllSensitive();
-    forgetSignedInClient();
-    navigate(destination, { replace: true });
-  }, [navigate, destination]);
+  const { toast } = useToast();
+  return useCallback(async (): Promise<void> => {
+    const confirmed = await endSession(() => navigate(destination, { replace: true, ...(state && { state }) }));
+    // The sign-in page clears once more when it opens, and the advice is too long for a passing notice.
+    if (!confirmed) toast({ title: sessionAccess.signOutUnconfirmed, variant: 'destructive', keepAfterSignOut: true, duration: Infinity });
+  }, [navigate, destination, state, toast]);
 }

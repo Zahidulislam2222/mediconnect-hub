@@ -1,3 +1,4 @@
+import './global-shim';
 import { Capacitor } from '@capacitor/core';
 import { isJourneyApplicationPath } from './config/journey-routing';
 

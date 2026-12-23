@@ -5,6 +5,9 @@ import layout from '../src/content/signed-in-layout.json' with { type: 'json' };
 import controls from '../src/content/control-labels.json' with { type: 'json' };
 import pickup from '../src/content/pickup-scan.json' with { type: 'json' };
 
+/** A person reads a popup before closing it. In the first milliseconds the dialog library still ignores Escape (react-dismissable-layer 1.1.10). */
+const settled = (popup: Locator) => popup.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)).then(() => undefined));
+
 /** Keyboard only: a popup opens with Enter, takes focus, closes with Escape and gives the focus back. */
 async function opensAndCloses(page: Page, trigger: Locator, popup: Locator) {
   await trigger.focus();
@@ -13,6 +16,7 @@ async function opensAndCloses(page: Page, trigger: Locator, popup: Locator) {
   await expect.poll(() => popup.evaluate(element => element.contains(document.activeElement)), { message: 'focus is inside' }).toBe(true);
   await page.keyboard.press('Tab');
   await expect.poll(() => popup.evaluate(element => element.contains(document.activeElement)), { message: 'Tab stays inside' }).toBe(true);
+  await settled(popup);
   await page.keyboard.press('Escape');
   await expect(popup).toBeHidden();
   await expect(trigger).toBeFocused();
@@ -91,5 +95,9 @@ test('a doctor can open a patient record without a mouse', async ({ page }) => {
   await patient.focus();
   await page.keyboard.press('Enter');
   await expect(patient).toHaveAttribute('aria-current', 'true');
-  await expect(page).toHaveURL(/patientId=/);
+  // The id must not stand in the address, and a reload still opens the same patient.
+  await expect(page).toHaveURL(/\/patient-records$/);
+  await page.reload();
+  await expect(patient).toHaveAttribute('aria-current', 'true');
+  await expect(page).toHaveURL(/\/patient-records$/);
 });

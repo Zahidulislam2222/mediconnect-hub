@@ -1,3 +1,4 @@
+import { errorName } from "@/lib/error-name";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getCurrentUser, fetchAuthSession } from 'aws-amplify/auth';
@@ -26,8 +27,11 @@ import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
-import { getUser, setUser as setStoredUser, clearAllSensitive } from "@/lib/secure-storage";
+import { isClosedAppointment } from "@/lib/appointment-policy";
+import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { storeOwnProfile } from "@/lib/signed-in-person";
 import { DoctorEarnings } from "@/components/subscription/DoctorEarnings";
+import { CredentialStatusNotice } from "@/components/credentials/CredentialStatusNotice";
 
 // Helper: Smart Initials
 const getInitials = (name: string) => {
@@ -84,11 +88,7 @@ export default function DoctorDashboard() {
         
         if (myProfile && myProfile.name) {
           setDoctorProfile(prev => ({ ...prev, ...myProfile }));
-          // ─── SECURE STORAGE FIX ───
-          // ORIGINAL: const currentLocal = JSON.parse(localStorage.getItem('user') || '{}');
-          // ORIGINAL: localStorage.setItem('user', JSON.stringify({ ...currentLocal, ...myProfile }));
-          const currentLocal = getUser() || {};
-          setStoredUser({ ...currentLocal, ...myProfile });
+          storeOwnProfile(userId, myProfile);
         }
       }
 
@@ -110,11 +110,10 @@ export default function DoctorDashboard() {
           .filter((a: any) => {
             // HYBRID READ: Support FHIR resource.start AND Legacy timeSlot
             const timeSlot = a.resource?.start || a.timeSlot;
-            const status = a.resource?.status || a.status;
 
             if (!timeSlot) return false;
             if (isNaN(new Date(timeSlot).getTime())) return false;
-            if (['CANCELLED', 'COMPLETED', 'REJECTED', 'cancelled'].includes(status)) return false;
+            if (isClosedAppointment(a)) return false;
 
             const aptDate = new Date(timeSlot);
             return aptDate >= startOfToday && aptDate <= endOfToday;
@@ -151,7 +150,7 @@ export default function DoctorDashboard() {
       }
 
     } catch (error: any) {
-        console.error("Load Error:", error);
+        console.error("Load Error:", errorName(error));
         const msg = error?.message || String(error);
         
         // ONLY log out if the backend explicitly says you are unauthorized/deleted
@@ -171,7 +170,8 @@ export default function DoctorDashboard() {
 
   const handleJoinConsultation = (apt: any) => {
     // No name in the address: it would stay in the browser history.
-    navigate(`/consultation?appointmentId=${encodeURIComponent(apt.appointmentId)}`);
+    // The visit note needs the patient; an id does not belong in the address.
+    navigate(`/consultation?appointmentId=${encodeURIComponent(apt.appointmentId)}`, { state: { patientId: apt.patientId } });
   };
 
   // SKELETON LOADING
@@ -208,6 +208,8 @@ export default function DoctorDashboard() {
       onLogout={endSession}
     >
       <div className="space-y-6 animate-fade-in pb-10">
+
+        <CredentialStatusNotice status={doctorProfile.verificationStatus} note={doctorProfile.credentialReviewNote} />
 
         {/* 1. METRICS */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
@@ -327,7 +329,7 @@ export default function DoctorDashboard() {
                               <Button variant="ghost" size="icon" className="flex-shrink-0" aria-label={copy.moreActions.replace('{patient}', details.name)}><MoreVertical aria-hidden="true" className="h-4 w-4" /></Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
-                              <DropdownMenuItem onClick={() => navigate(`/patient-records?patientId=${encodeURIComponent(apt.patientId)}`)}>
+                              <DropdownMenuItem onClick={() => navigate('/patient-records', { state: { patientId: apt.patientId } })}>
                                 {copy.viewRecord}
                               </DropdownMenuItem>
                             </DropdownMenuContent>

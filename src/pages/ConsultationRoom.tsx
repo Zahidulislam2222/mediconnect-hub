@@ -1,3 +1,4 @@
+import { errorName } from "@/lib/error-name";
 import privacyNotices from '@/content/privacy-notices.json';
 import { authorizedSocketUrl } from '@/lib/socket-ticket';
 import { useState, useEffect, useRef } from "react";
@@ -22,7 +23,9 @@ import {
   ShieldCheck,
   Loader2
 } from "lucide-react";
+import { ScribeNote } from "@/components/consultation/ScribeNote";
 import { Button } from "@/components/ui/button";
+import { useVerifiedSession } from "@/context/VerifiedSession";
 import { controlLabels } from "@/lib/control-labels";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -41,6 +44,8 @@ export default function ConsultationRoom() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const { toast } = useToast();
+  // The visit note is a doctor's document; the service refuses it to anyone else.
+  const isDoctor = useVerifiedSession()?.role === 'doctor';
 
   // --- 1. DATA FROM NAVIGATION ---
   const appointmentId = location.state?.appointmentId || searchParams.get("appointmentId");
@@ -51,7 +56,7 @@ export default function ConsultationRoom() {
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoOff, setIsVideoOff] = useState(false);
   const [isRemoteVideoActive, setIsRemoteVideoActive] = useState(false); // New: Tracks if remote video is actually flowing
-  const [activeTab, setActiveTab] = useState("scribe");
+  const [activeTab, setActiveTab] = useState(isDoctor ? "scribe" : "chat");
   const [roster, setRoster] = useState<Record<string, boolean>>({});
   const [localUserId, setLocalUserId] = useState<string>("");
   const [transcriptLines, setTranscriptLines] = useState<{ sender: string, text: string }[]>([]);
@@ -89,14 +94,14 @@ export default function ConsultationRoom() {
             const data = JSON.parse(event.data);
             setMessages((prev) => [...prev, { ...data, timestamp: new Date() }]);
           } catch (e) {
-            console.error("Failed to parse incoming message", e);
+            console.error("Failed to parse incoming message", errorName(e));
           }
         };
 
         ws.onclose = () => { /* Chat disconnected */ };
 
       } catch (error) {
-        console.error("WebSocket Connection Failed:", error);
+        console.error("WebSocket Connection Failed:", errorName(error));
       }
     };
 
@@ -329,7 +334,7 @@ export default function ConsultationRoom() {
       });
 
     } catch (error: any) {
-      console.error("Join Error:", error);
+      console.error("Join Error:", errorName(error));
       const msg = error?.message || String(error);
       
       // 🟢 ADDED AUTH RULE
@@ -509,13 +514,14 @@ export default function ConsultationRoom() {
         <div className="w-80 md:w-96 border-l border-white/10 bg-slate-900/95 hidden lg:flex flex-col">
           <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col">
             <div className="p-4 border-b border-white/10">
-              <TabsList className="w-full grid grid-cols-2 bg-slate-800">
-                <TabsTrigger value="scribe">AI Scribe</TabsTrigger>
+              <TabsList className={cn("w-full grid bg-slate-800", isDoctor ? "grid-cols-2" : "grid-cols-1")}>
+                {isDoctor && <TabsTrigger value="scribe">AI Scribe</TabsTrigger>}
                 <TabsTrigger value="chat">Secure Chat</TabsTrigger>
               </TabsList>
             </div>
 
-            <TabsContent value="scribe" className="flex-1 p-0 m-0 overflow-hidden">
+            {/* Kept while the chat is open: a note that was not saved exists only here. */}
+            {isDoctor && <TabsContent value="scribe" forceMount hidden={activeTab !== "scribe"} className="flex-1 p-0 m-0 overflow-hidden">
               <ScrollArea className="h-full p-4">
                 <div className="space-y-6">
                   <Card className="bg-slate-800/50 border-white/5 p-4">
@@ -523,43 +529,9 @@ export default function ConsultationRoom() {
                       <div className="flex items-center gap-2 text-emerald-400 text-sm font-medium">
                         <Sparkles className="w-4 h-4" /> Live AI Scribe
                       </div>
-                      {transcriptLines.length > 0 && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="text-[10px] h-7 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
-                          onClick={async () => {
-                            setIsJoining(true); // Re-use loading state
-                            try {
-                              const res: any = await api.post('/ai/summarize', {
-                                appointmentId,
-                                transcript: fullTranscriptRef.current,
-                                patientId: location.state?.patientId // Ensure this is passed in state
-                              });
-                              toast({ title: "Clinical Note Saved", description: "AI Summary added to EHR." });
-                              setActiveTab("scribe");
-                            } catch (error: any) {
-                              const msg = error?.message || String(error);
-                              
-                              // 🟢 ADDED AUTH RULE
-                              if (msg.includes('401') || msg.includes('403')) {
-                                // ─── SECURE STORAGE FIX ───
-                                // ORIGINAL: localStorage.clear();
-                                clearAllSensitive();
-                                navigate("/auth");
-                                return;
-                              }
-
-                              toast({ variant: "destructive", title: "Summary Failed" });
-                            } finally {
-                              setIsJoining(false);
-                            }
-                          }}
-                        >
-                          Save Note to EHR
-                        </Button>
-                      )}
                     </div>
+                    {transcriptLines.length > 0 && <ScribeNote appointmentId={appointmentId} patientId={location.state?.patientId}
+                      transcript={() => fullTranscriptRef.current} onSignedOut={() => { clearAllSensitive(); navigate("/auth"); }} />}
                     <div className="space-y-3 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
                       {transcriptLines.length === 0 ? (
                         <p className="text-slate-500 italic text-xs text-center py-10">
@@ -577,7 +549,7 @@ export default function ConsultationRoom() {
                   </Card>
                 </div>
               </ScrollArea>
-            </TabsContent>
+            </TabsContent>}
 
             <TabsContent value="chat" className="flex-1 p-0 m-0 flex flex-col h-full">
               <ScrollArea className="flex-1 p-4">

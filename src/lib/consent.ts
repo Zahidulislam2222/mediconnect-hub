@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import content from '@/content/consent.json';
+import { PENDING_CONSENT_KEY } from '@/lib/secure-storage';
 
 export const consentContent = z.object({ policyVersion: z.string().min(1), missingTitle: z.string(),
   missingDescription: z.string(), signupDescription: z.string(), termsPath: z.string(), privacyPath: z.string(),
@@ -21,7 +22,7 @@ export function getGdprConsent(): GdprConsent | null {
 /** The current terms acceptance recorded on this browser for this account, or null. */
 export function getPendingAcceptance(email: string) {
   try {
-    const value = storedAcceptanceSchema.safeParse(JSON.parse(localStorage.getItem('pending_consent') ?? 'null'));
+    const value = storedAcceptanceSchema.safeParse(JSON.parse(localStorage.getItem(PENDING_CONSENT_KEY) ?? 'null'));
     if (!value.success || !email.trim() || value.data.account !== accountKey(email)) return null;
     const { account: _account, ...acceptance } = value.data;
     return acceptance;
@@ -29,6 +30,6 @@ export function getPendingAcceptance(email: string) {
 }
 export function recordTermsAcceptance(email: string): void {
   if (!email.trim()) throw new Error('TERMS_ACCOUNT_REQUIRED');
-  localStorage.setItem('pending_consent', JSON.stringify({ agreedToTerms: true,
+  localStorage.setItem(PENDING_CONSENT_KEY, JSON.stringify({ agreedToTerms: true,
     policyVersion: consentContent.policyVersion, timestamp: new Date().toISOString(), account: accountKey(email) }));
 }

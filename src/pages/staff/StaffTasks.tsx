@@ -4,6 +4,8 @@ import { fetchUserAttributes } from 'aws-amplify/auth';
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { labelFor } from "@/lib/control-labels";
+import { ListLoadError } from "@/components/ListLoadError";
+import listFailures from "@/content/list-failures.json";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -80,6 +82,8 @@ export default function StaffTasks() {
     const [userId, setUserId] = useState<string>("");
     const [tasks, setTasks] = useState<Task[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+    // A list that could not be read must not look empty.
+    const [loadFailed, setLoadFailed] = useState(false);
     const [activeTab, setActiveTab] = useState("all");
 
     // Create Task dialog state
@@ -120,6 +124,8 @@ export default function StaffTasks() {
                     navigate("/auth");
                 } else {
                     toast({ variant: "destructive", title: "Error", description: "Failed to initialize." });
+                    setLoadFailed(true);
+                    setIsLoading(false);
                 }
             }
         }
@@ -132,12 +138,14 @@ export default function StaffTasks() {
         try {
             const data: any = await api.get("/tasks");
             setTasks(data.tasks || []);
+            setLoadFailed(false);
         } catch (error: any) {
             const msg = error?.message || String(error);
             if (msg.includes("401")) {
                 clearAllSensitive();
                 navigate("/auth");
             } else {
+                setLoadFailed(true);
                 toast({ variant: "destructive", title: "Error", description: msg });
             }
         } finally {
@@ -275,7 +283,8 @@ export default function StaffTasks() {
                         <CardTitle>Task List</CardTitle>
                     </CardHeader>
                     <CardContent>
-                        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+                        {loadFailed && <ListLoadError message={listFailures.tasks} retryLabel={listFailures.retry} busy={isLoading} onRetry={() => void fetchTasks()} />}
+                        {!(loadFailed && tasks.length === 0) && <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
                             <TabsList className="mb-4 h-auto flex-wrap justify-start">
                                 <TabsTrigger value="all">
                                     All ({tasks.length})
@@ -354,7 +363,7 @@ export default function StaffTasks() {
                                     </Table>
                                 </TabsContent>
                             ))}
-                        </Tabs>
+                        </Tabs>}
                     </CardContent>
                 </Card>
             </div>

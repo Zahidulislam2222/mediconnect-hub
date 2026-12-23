@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SubscriptionProvider, useSubscription } from '@/context/SubscriptionContext';
 import Subscription from '@/pages/Subscription';
 import paymentCopy from '@/content/payment';
+import { doubtPayment, hasUnconfirmedPayment } from '@/lib/unconfirmed-payment';
 
 const mocks = vi.hoisted(() => ({ status: vi.fn(), cancel: vi.fn(), toast: vi.fn(),
   identity: { id: 'test-user', role: 'patient', expires: 2000000000 },
@@ -36,6 +37,13 @@ beforeEach(() => {
   vi.stubGlobal('confirm', vi.fn().mockReturnValue(true));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+it('a confirmed Plus plan ends the doubt about a Plus payment only', async () => {
+  doubtPayment('plus'); await mount();
+  expect(hasUnconfirmedPayment()).toBe(false); cleanup();
+  doubtPayment('premium'); await mount();
+  expect(hasUnconfirmedPayment()).toBe(true);
+  window.dispatchEvent(new Event('test-session-cleared'));
+});
 it('does not apply cancellation refresh after navigation', async () => {
   await mount(); let finish!: (value: typeof initial) => void;
   mocks.status.mockReturnValue(new Promise(resolve => { finish = resolve; }));

@@ -1,6 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Amplify } from 'aws-amplify';
 import { signIn, getCurrentUser, fetchAuthSession, signOut, confirmSignIn } from 'aws-amplify/auth';
 import {
   ShieldCheck,
@@ -16,11 +15,14 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
-import { setUser, getUser, markAuthenticated, clearAllSensitive } from "@/lib/secure-storage";
+import { clearAllSensitive } from "@/lib/secure-storage";
+import { signInAs } from "@/lib/signed-in-person";
 import { publicEnv, isStaticShowcaseBuild } from "@/config/env";
 import { signInContent } from "@/lib/sign-in-recovery";
 import { hasMfaAuthentication, stopRememberingThisBrowser } from "@/lib/portal-mfa";
 import { getSignedInClient, rememberSignedInClient } from "@/lib/signed-in-client";
+import { configureSignIn } from "@/lib/configure-sign-in";
+import { getAwsConfig } from "@/aws-config";
 
 type Region = "US" | "EU";
 type PortalType = "admin" | "staff";
@@ -56,11 +58,12 @@ export default function AdminStaffAuth() {
   const [otpValue, setOtpValue] = useState("");
 
   // Configure Amplify for admin/staff with dedicated client IDs
+  // The region of this browser is stored only once a sign-in succeeded: it also decides which services a patient's pages
+  // call and which emergency number they show.
   useEffect(() => {
-    localStorage.setItem('userRegion', selectedRegion);
     const isEU = selectedRegion === 'EU';
 
-    Amplify.configure({
+    configureSignIn({
       Auth: {
         Cognito: {
           userPoolId: isEU ? publicEnv("VITE_COGNITO_USER_POOL_ID_EU") : publicEnv("VITE_COGNITO_USER_POOL_ID_US"),
@@ -72,6 +75,15 @@ export default function AdminStaffAuth() {
       }
     });
   }, [selectedRegion, portalType]);
+
+  // Leaving without a sign-in points the page back at the session this browser remembers (a patient who only looked
+  // at the portal stays signed in). A sign-in still in flight keeps its own client, or its tokens would be misfiled.
+  const signingIn = useRef(false);
+  signingIn.current = loading;
+  useEffect(() => () => {
+    if (signingIn.current) return;
+    try { configureSignIn(getAwsConfig()); } catch { /* A missing setting is reported by the page that needs it. */ }
+  }, []);
 
   // Check existing session
   useEffect(() => {
@@ -92,6 +104,11 @@ export default function AdminStaffAuth() {
     }
   }, [location.state, toast]);
 
+  /** Ends a session and forgets the person, so nothing of a patient who used this browser stays for the staff member. */
+  const endSession = async () => {
+    try { await signOut(); } finally { clearAllSensitive(); }
+  };
+
   async function checkSession() {
     try {
       const user = await getCurrentUser();
@@ -102,7 +119,7 @@ export default function AdminStaffAuth() {
         // A session that skipped the code (remembered browser) never enters the portal.
         if (!hasMfaAuthentication(payload)) {
           await stopRemembering();
-          await signOut();
+          await endSession();
           toast({ variant: "destructive", title: signInContent.portalCodeRequiredTitle, description: signInContent.portalSessionEndedDescription });
           return;
         }
@@ -116,7 +133,7 @@ export default function AdminStaffAuth() {
           return;
         }
         // A session of another kind is not left behind under the portal's app client.
-        await signOut();
+        await endSession();
       }
     } catch {
       // No session
@@ -192,7 +209,7 @@ export default function AdminStaffAuth() {
       if (!hasMfaAuthentication(payload)) {
         // Un-remember before signing out: the call needs the session's access token.
         const browserReset = await stopRemembering();
-        await signOut();
+        await endSession();
         setAuthStep("login");
         setOtpValue("");
         if (retryWithCode) {
@@ -207,7 +224,7 @@ export default function AdminStaffAuth() {
       }
 
       if (!isAdmin && !isStaff) {
-        await signOut();
+        await endSession();
         setAuthStep("login");
         setOtpValue("");
         toast({ variant: "destructive", title: signInContent.portalAccessDeniedTitle, description: signInContent.portalAccessDeniedDescription });
@@ -218,14 +235,14 @@ export default function AdminStaffAuth() {
       // The next sign-in on this browser must ask for the code again.
       await stopRemembering();
 
-      setUser({
+      localStorage.setItem('userRegion', selectedRegion);
+      signInAs({
         name: userName,
         email: userEmail,
         role,
         id: user.userId,
         groups,
       });
-      markAuthenticated();
       // A reload configures this portal's app client again, so the session is kept (T8-90).
       rememberSignedInClient({ kind: portalType, region: selectedRegion });
 
@@ -234,7 +251,7 @@ export default function AdminStaffAuth() {
       navigate(isAdmin ? '/admin/dashboard' : '/staff/dashboard', { replace: true });
     } catch (error: any) {
       // Never leave a half-finished sign-in behind: the user starts again from the sign-in form.
-      await signOut().catch(() => undefined);
+      await endSession().catch(() => undefined);
       setAuthStep("login");
       setOtpValue("");
       toast({ variant: "destructive", title: signInContent.portalSignInFailedTitle, description: error.message });

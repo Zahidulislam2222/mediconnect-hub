@@ -22,6 +22,24 @@ export interface SessionOptions {
   reply?: (request: { method: string; path: string; query: URLSearchParams; body: unknown }) => { status?: number; body: unknown } | undefined | Promise<{ status?: number; body: unknown } | undefined>;
   /** Cognito groups in the token; defaults to the role's own group. */
   groups?: string[];
+  /** Opens the site without a session; `role` then only names whose data the services return. */
+  signedOut?: boolean;
+  /** Leaves the cookie question open, as on a first visit. */
+  firstVisit?: boolean;
+  /** Answers one Cognito user-pool call, for a test that signs in or up; undefined uses the default answer. */
+  cognito?: (target: string, body: Record<string, any>) => { status?: number; body: unknown } | undefined;
+}
+
+/** Amplify names the identity-pool login after the issuer and refuses a token without one. */
+const issuerOf = (poolId: string) => `https://cognito-idp.${poolId.split('_')[0]}.amazonaws.com/${poolId}`;
+export const clientIdOf = (role: Role, region: 'US' | 'EU'): string => env[clientNames[role].replace(/US$/, region)] ?? '';
+/** Unsigned tokens in the shape Cognito returns after a sign-in with an authenticator code. */
+export function syntheticTokens(role: Role, clientId: string) {
+  const now = Math.floor(Date.now() / 1000); const { id, name, email } = person[role];
+  const region = clientId === clientIdOf(role, 'EU') ? 'EU' : 'US';
+  const claims = { iss: issuerOf(env[`VITE_COGNITO_USER_POOL_ID_${region}`] ?? ''), sub: id, 'cognito:username': id, 'cognito:groups': [role], name, email, amr: ['mfa', 'otp', 'pwd'], auth_time: now, iat: now, exp: now + 3600 };
+  return { AuthenticationResult: { IdToken: token({ ...claims, aud: clientId, token_use: 'id' }), AccessToken: token({ ...claims, client_id: clientId, username: id, token_use: 'access' }),
+    RefreshToken: 'synthetic-refresh-token', ExpiresIn: 3600, TokenType: 'Bearer' }, ChallengeParameters: {} };
 }
 
 export async function openSignedIn(page: Page, options: SessionOptions) {
@@ -30,8 +48,7 @@ export async function openSignedIn(page: Page, options: SessionOptions) {
   if (!clientId) throw new Error(`${clientNames[role]} is not configured for the browser tests`);
   const poolId = env.VITE_COGNITO_USER_POOL_ID_US;
   if (!poolId) throw new Error('VITE_COGNITO_USER_POOL_ID_US is not configured for the browser tests');
-  // Amplify names the identity-pool login after the issuer and refuses a token without one.
-  const iss = `https://cognito-idp.${poolId.split('_')[0]}.amazonaws.com/${poolId}`;
+  const iss = issuerOf(poolId);
   const now = Math.floor(Date.now() / 1000);
   const claims = { sub: person[role].id, 'cognito:username': person[role].id, 'cognito:groups': options.groups ?? [role],
     name: person[role].name, email: person[role].email, iss, aud: clientId, token_use: 'id', amr: ['mfa', 'otp', 'pwd'],
@@ -40,7 +57,7 @@ export async function openSignedIn(page: Page, options: SessionOptions) {
   const stored: Record<string, string> = {
     [`${prefix}.LastAuthUser`]: claims.sub,
     [`${prefix}.${claims.sub}.idToken`]: token(claims),
-    [`${prefix}.${claims.sub}.accessToken`]: token({ ...claims, token_use: 'access', client_id: clientId, username: claims.sub }),
+    [`${prefix}.${claims.sub}.accessToken`]: token({ ...claims, token_use: 'access', client_id: clientId, username: claims.sub, origin_jti: 'synthetic-session' }),
     [`${prefix}.${claims.sub}.refreshToken`]: 'synthetic-refresh-token',
     [`${prefix}.${claims.sub}.clockDrift`]: '0',
     'mediconnect:signed-in-client': JSON.stringify({ kind: role, region: 'US' }),
@@ -53,7 +70,7 @@ export async function openSignedIn(page: Page, options: SessionOptions) {
     if (sessionStorage.getItem('synthetic-session')) return;
     sessionStorage.setItem('synthetic-session', 'seeded');
     for (const [key, value] of Object.entries(values)) localStorage.setItem(key, value);
-  }, stored);
+  }, options.firstVisit ? {} : options.signedOut ? { gdpr_consent: stored.gdpr_consent } : stored);
 
   const unanswered: string[] = [];
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
@@ -64,6 +81,8 @@ export async function openSignedIn(page: Page, options: SessionOptions) {
     const json = (body: unknown, status = 200) => route.fulfill({ status, headers: cors, contentType: 'application/json', body: JSON.stringify(body) });
     if (/^cognito-(idp|identity)\./.test(url.hostname)) {
       const target = request.headers()['x-amz-target'] ?? '';
+      const own = options.cognito?.(target.split('.').at(-1) ?? '', request.postDataJSON() ?? {});
+      if (own) return json(own.body, own.status ?? 200);
       if (target.endsWith('.GetId')) return json({ IdentityId: 'us-east-1:00000000-0000-4000-8000-000000000000' });
       if (target.endsWith('.GetCredentialsForIdentity')) return json({ IdentityId: 'us-east-1:00000000-0000-4000-8000-000000000000',
         Credentials: { AccessKeyId: 'SYNTHETIC', SecretKey: 'synthetic', SessionToken: 'synthetic', Expiration: now + 3600 } });

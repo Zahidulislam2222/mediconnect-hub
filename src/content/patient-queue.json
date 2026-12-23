@@ -12,6 +12,7 @@
   "noShowConfirmDescription": "{patient} has not joined. A no-show is not refunded automatically. Use Cancel appointment instead if the visit should be refunded.",
   "noShowConfirm": "Mark no-show",
   "noShowDismiss": "Keep appointment",
+  "completeFromStart": "Can be completed from {time}",
   "statusUpdatedTitle": "Status updated",
   "statusUpdatedTemplate": "Appointment marked as {status}.",
   "statusLabels.CANCELLED": "cancelled",

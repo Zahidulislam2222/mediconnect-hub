@@ -1,0 +1,4 @@
+{
+  "password": { "minLength": 8, "uppercase": true, "lowercase": true, "number": true, "symbol": true },
+  "resendCodeCooldownSeconds": 60
+}

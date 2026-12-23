@@ -3,11 +3,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { JoinVisitButton } from "@/components/appointments/JoinVisitButton";
-import { joinState } from "@/lib/appointment-policy";
+import { isClosedAppointment, joinState } from "@/lib/appointment-policy";
 
 export function UpcomingAppointments({ appointments, doctors, loading, onJoin, onCancel, onReceipt }: any) {
     const upcoming = appointments.filter((apt: any) => {
-        if (apt.status === 'CANCELLED' || apt.status === 'COMPLETED') return false;
+        if (isClosedAppointment(apt)) return false;
         const timeSlot = apt.resource?.start || apt.timeSlot;
         if (!timeSlot) return false;
 

@@ -1,3 +1,4 @@
+import { errorName } from "@/lib/error-name";
 import { clinicalNumber } from '@/lib/clinical-inputs';
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -21,8 +22,9 @@ import { appointmentRouting } from "@/config/env";
 import { useSignOut } from "@/hooks/use-sign-out";
 import { api, rejectionReason } from "@/lib/api";
 import { appointmentActionContent } from "@/lib/appointment-content";
-import { joinState } from "@/lib/appointment-policy";
-import { getUser, setUser, clearAllSensitive } from "@/lib/secure-storage";
+import { isClosedAppointment, joinState } from "@/lib/appointment-policy";
+import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { storeOwnProfile } from "@/lib/signed-in-person";
 import { useToast } from "@/hooks/use-toast";
 
 // --- AUTH HELPER ---
@@ -31,7 +33,7 @@ const getAuthToken = async () => {
     const session = await fetchAuthSession();
     return session.tokens?.idToken?.toString() || "";
   } catch (e) {
-    console.error("Token error", e);
+    console.error("Token error", errorName(e));
     return "";
   }
 };
@@ -90,7 +92,7 @@ export default function PatientDashboard() {
         const docData: any = await api.get('/doctors');
         if (docData.doctors) setDoctors(docData.doctors);
         else if (Array.isArray(docData)) setDoctors(docData);
-      } catch (e) { console.warn("Doc Dir Error", e); }
+      } catch (e) { console.warn("Doc Dir Error", errorName(e)); }
 
       // 3. Fetch Patient Data Parallel
       const results = await Promise.allSettled([
@@ -111,8 +113,7 @@ export default function PatientDashboard() {
         if (userData) {
           setProfile(userData);
           // Update local storage so Header doesn't flicker next time
-          const currentLocal = getUser() || {};
-          setUser({ ...currentLocal, ...userData });
+          storeOwnProfile(userId, userData);
         }
       }
 
@@ -136,8 +137,7 @@ export default function PatientDashboard() {
             if (seenIds.has(a.appointmentId)) return false;
             seenIds.add(a.appointmentId);
             
-            const status = a.status || a.resource?.status;
-            if (['CANCELLED', 'COMPLETED', 'REJECTED', 'cancelled', 'fulfilled'].includes(status)) return false;
+            if (isClosedAppointment(a)) return false;
 
             const aptDate = new Date(timeSlot);
             // Show if it hasn't happened yet, started in the last 60 mins, or can still be joined
@@ -176,7 +176,7 @@ export default function PatientDashboard() {
       }
 
     } catch (error: any) {
-        console.error("Load Error:", error);
+        console.error("Load Error:", errorName(error));
         const msg = error?.message || String(error);
         
         // ONLY log out if the backend explicitly says you are unauthorized/deleted

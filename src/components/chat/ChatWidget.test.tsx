@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatWidget } from '@/components/chat/ChatWidget';
 import { assistantContent as copy, assistantSettings } from '@/lib/assistant-content';
-import { HttpResponseError } from '@/lib/api';
+import { HttpResponseError, MutationOutcomeUnknownError } from '@/lib/api';
 import { IsolatedFeature } from '@/components/IsolatedFeature';
 import { clearAllSensitive } from '@/lib/secure-storage';
 import { publicSiteRoutes } from '@/config/public-site-routing';
@@ -68,6 +68,28 @@ describe('conversation', () => {
     expect(within(log()).getByText('How do I book?').closest('[data-author]')).toHaveTextContent(copy.youLabel);
     expect(mocks.post).toHaveBeenLastCalledWith('/chatbot/message', { message: 'How do I book?', sessionId: 'session-1' }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
+  it('shows the emergency line of an answer once, complete and on its own line', async () => {
+    await openWidget();
+    const text = 'Open Billing.\n\nIn an emergency, call 911 now.';
+    mocks.post.mockResolvedValueOnce(answer({ message: text }));
+    ask('Where are my bills?');
+    const shown = await within(log()).findByText(/In an emergency/);
+    expect(shown.textContent).toBe(text);
+    expect(shown).toHaveClass('whitespace-pre-wrap');
+    expect(within(log()).getAllByText(/In an emergency/)).toHaveLength(1);
+  });
+  it.each([
+    ['a plain text of a gateway', new HttpResponseError('Forbidden', 403, 'Forbidden', undefined, 'Forbidden'), copy.unavailable],
+    ['a service text without the line', new HttpResponseError('IDENTITY', 403, 'IDENTITY', 'IDENTITY', 'Confirm your identity.'), 'Confirm your identity.'],
+  ])('always says where to turn in an emergency, also after %s', async (_name, error, text) => {
+    await openWidget();
+    mocks.post.mockRejectedValueOnce(error);
+    ask('Hello');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(text);
+    expect(alert).toHaveTextContent(/911/);
+    expect(alert).not.toHaveTextContent('Forbidden');
+  });
   it('says that an answer is being written, and stops it on request', async () => {
     await openWidget();
     pending();
@@ -107,9 +129,12 @@ describe('conversation', () => {
     expect(screen.queryByText('Late answer')).toBeNull();
   });
   it.each([
+    [new HttpResponseError('ACCOUNT_SUSPENDED', 403, 'ACCOUNT_SUSPENDED', undefined, 'Service text: suspended.'), 'Service text: suspended.'],
     [new HttpResponseError('RATE_LIMIT_EXCEEDED', 429), copy.limitReached],
     [new HttpResponseError('TOKEN_LIMIT_EXCEEDED', 429), copy.limitReached],
     [new HttpResponseError('Too many requests. Please try again later.', 429), copy.tooManyRequests],
+    [new HttpResponseError('TOO_MANY_REQUESTS', 429, 'TOO_MANY_REQUESTS', 'TOO_MANY_REQUESTS'), copy.tooManyRequests],
+    [new HttpResponseError('TOO_MANY_REQUESTS', 429, 'TOO_MANY_REQUESTS', undefined, 'Service text: wait a minute.'), 'Service text: wait a minute.'],
     [new HttpResponseError('INVALID_MESSAGE', 400), copy.refused],
     [new HttpResponseError('401 Unauthorized', 401), copy.signedOut],
     [new Error('TEST_DOWN'), copy.unavailable],
@@ -119,6 +144,20 @@ describe('conversation', () => {
     ask('My question');
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: copy.inputLabel }).value).toBe('My question');
+  });
+  it.each([
+    ['an account that is not verified', new HttpResponseError('IDENTITY_NOT_VERIFIED', 403, 'IDENTITY_NOT_VERIFIED', undefined, 'Verify first.\n\nEmergency: call 911.')],
+    ['a service that is down', new MutationOutcomeUnknownError({ status: 503, code: 'ASSISTANT_UNAVAILABLE', message: 'Down.\n\nEmergency: call 112.' })],
+    ['a daily limit', new HttpResponseError('RATE_LIMIT_EXCEEDED', 429, 'RATE_LIMIT_EXCEEDED', undefined, 'Limit reached.\n\nEmergency: call 911.')],
+  ])('shows the service text with its emergency number after %s, and the person can still write', async (_label, error) => {
+    mocks.post.mockReset(); mocks.post.mockRejectedValueOnce(error);
+    await openWidget();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Emergency: call (911|112)\./);
+    const box = screen.getByRole('textbox', { name: copy.inputLabel }); expect(box).toBeEnabled();
+    mocks.post.mockResolvedValueOnce(answer({ intent: 'emergency', message: 'Call 911 now.' }));
+    ask('chest pain');
+    expect(await screen.findByText('Call 911 now.')).toBeVisible();
+    expect(screen.getByText(copy.emergencyTitle)).toBeVisible();
   });
   it('limits the message to the length the service accepts', async () => {
     await openWidget();

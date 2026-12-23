@@ -2,6 +2,8 @@ import React from "react";
 import { FileBadge, ScrollText, CheckCircle2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { credentialStatus } from "@/lib/credential-status";
+import { signInContent } from "@/lib/sign-in-recovery";
 import { cn } from "@/lib/utils";
 
 interface CredentialUploadProps {
@@ -9,7 +11,14 @@ interface CredentialUploadProps {
   setDiplomaFile: (file: File | null) => void;
   handleDiplomaUpload: () => void;
   loading: boolean;
-  handleSkip: () => void;
+  /** Demo builds only: a production build gets none, so the button is not shown. */
+  handleSkip?: () => void;
+  /** Why the earlier document was refused. */
+  refusal?: { label?: string; text: string } | null;
+  /** The upload arrived, but the check gave no answer in time; opens the dashboard, which shows the result. */
+  onOpenDashboard?: () => void;
+  /** Leaves this step; given when the doctor came from the dashboard. */
+  onBack?: () => void;
 }
 
 export const CredentialUpload: React.FC<CredentialUploadProps> = ({
@@ -17,7 +26,10 @@ export const CredentialUpload: React.FC<CredentialUploadProps> = ({
   setDiplomaFile,
   handleDiplomaUpload,
   loading,
-  handleSkip
+  handleSkip,
+  refusal,
+  onOpenDashboard,
+  onBack
 }) => {
   return (
     <Card className="shadow-elevated border-border/50 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -32,6 +44,14 @@ export const CredentialUpload: React.FC<CredentialUploadProps> = ({
       </CardHeader>
       
       <CardContent className="space-y-4">
+        {refusal && <p className="break-words rounded-md border p-3 text-sm">{refusal.label && <strong>{refusal.label} </strong>}{refusal.text}</p>}
+        {onOpenDashboard && (
+          <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">
+            <p className="font-medium">{signInContent.diplomaUnknownTitle}</p>
+            <p>{signInContent.diplomaUnknownDescription}</p>
+            <Button type="button" variant="outline" size="sm" onClick={onOpenDashboard}>{signInContent.diplomaOpenDashboard}</Button>
+          </div>
+        )}
         {/* 🟢 File Upload Area */}
         <div className={cn(
           "border-2 border-dashed rounded-xl p-8 text-center transition-all cursor-pointer group",
@@ -58,7 +78,7 @@ export const CredentialUpload: React.FC<CredentialUploadProps> = ({
                 <ScrollText className="h-10 w-10 mb-1 opacity-40 group-hover:opacity-100" />
                 <div className="space-y-1">
                   <span className="font-semibold text-sm">Select Document</span>
-                  <p className="text-[10px] uppercase tracking-tighter opacity-60">Accepted: PDF, JPG, or PNG</p>
+                  <p className="text-[10px] uppercase tracking-tighter">Accepted: PDF, JPG, or PNG</p>
                 </div>
               </div>
             )}
@@ -85,15 +105,17 @@ export const CredentialUpload: React.FC<CredentialUploadProps> = ({
           )}
         </Button>
 
+        {onBack && <Button type="button" variant="outline" className="w-full" onClick={onBack} disabled={loading}>{credentialStatus.backToDashboard}</Button>}
+
         {/* 🟢 Demo Mode Escape Hatch */}
-        <Button 
+        {handleSkip && <Button 
           variant="ghost" 
           className="w-full text-muted-foreground text-xs hover:text-blue-600" 
           onClick={handleSkip}
           disabled={loading}
         >
           Skip Verification (Demo Mode)
-        </Button>
+        </Button>}
       </CardContent>
     </Card>
   );

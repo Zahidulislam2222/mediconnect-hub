@@ -1,3 +1,4 @@
+import { SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type * as RouterModule from 'react-router-dom';
@@ -32,12 +33,11 @@ vi.mock('@/lib/api', () => ({
   isTransientFailure: (error: unknown) => error instanceof mocks.TransientError,
 }));
 vi.mock('@/config/session-recovery.json', () => ({ default: { profileReadRetryDelaysMs: [0] } }));
-vi.mock('@/lib/secure-storage', () => ({
-  SESSION_CLEARED_EVENT: 'test-session-cleared',
-  setUser: mocks.setUser, getUser: () => null, markAuthenticated: vi.fn(), clearAllSensitive: vi.fn(),
+vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(),
+  setUser: mocks.setUser, getUser: () => null, markAuthenticated: vi.fn(),
 }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
-vi.mock('@/config/env', () => ({ publicEnv: () => '', isStaticShowcaseBuild: false }));
+vi.mock('@/config/env', () => ({ publicEnv: () => '', isStaticShowcaseBuild: false, isProductionBuild: true }));
 vi.mock('@/aws-config', () => ({ getRegionalResources: () => ({}), getAwsConfig: () => ({ test: 'portal client' }) }));
 vi.mock('@/components/PublicHeader', () => ({ PublicHeader: () => null }));
 vi.mock('@/components/auth/LoginCard', () => ({
@@ -121,6 +121,13 @@ describe.each(['patient', 'doctor'] as const)('Profile bootstrap for %s', role =
     await login(role);
     expect(mocks.post).not.toHaveBeenCalled(); expect(mocks.setUser).not.toHaveBeenCalled();
     expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+  it('a fresh sign-in ends a finished sign-up and what was left of it', async () => {
+    mocks.get.mockResolvedValue(OWN_PROFILE);
+    expect(getPendingAcceptance(TEST_EMAIL)).not.toBeNull();
+    await login(role);
+    await waitFor(() => expect(mocks.setUser).toHaveBeenCalled());
+    expect(getPendingAcceptance(TEST_EMAIL)).toBeNull();
   });
   it('does not register after a 5xx, timeout or transport failure (all arrive as transient)', async () => {
     mocks.get.mockRejectedValue(new mocks.TransientError('TEST_NETWORK_FAILURE'));
@@ -217,6 +224,16 @@ describe.each(['patient', 'doctor'] as const)('Profile bootstrap for %s', role =
     expect(mocks.signIn).toHaveBeenCalledTimes(1); expect(mocks.signOut).toHaveBeenCalledTimes(1);
     expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Terms accepted' }));
     expect(dialog).toBeDefined();
+  });
+  it('forgets whoever used this page before, just before the new person is stored', async () => {
+    const cleared = vi.fn(); window.addEventListener(SESSION_CLEARED_EVENT, cleared);
+    mocks.get.mockResolvedValue(OWN_PROFILE);
+    await login(role);
+    await waitFor(() => expect(mocks.setUser).toHaveBeenCalled());
+    window.removeEventListener(SESSION_CLEARED_EVENT, cleared);
+    expect(cleared).toHaveBeenCalled();
+    expect(cleared.mock.invocationCallOrder.at(-1)!).toBeLessThan(mocks.setUser.mock.invocationCallOrder[0]);
+    expect(localStorage.getItem('pending_consent')).toBeNull();
   });
   it('records nothing when the terms dialog is dismissed', async () => {
     localStorage.removeItem('pending_consent');

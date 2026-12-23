@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openSignedIn } from './signed-in/session';
 import type { Role } from './signed-in/data';
 import policy from '../src/content/session-policy.json' with { type: 'json' };
+import sessionLimits from '../src/config/session-policy.json' with { type: 'json' };
 
 /**
  * T8-43 in a real browser over the real App: direct link, reload and wrong role for every role, and a sign-in whose
@@ -68,6 +69,35 @@ for (const role of ['patient', 'doctor'] as const) {
     expect(pathOf(page.url())).toBe(policy.home[role]);
   });
 }
+
+test('a sign-out that gets no answer empties the screen at once, ends after the limit and says so', async ({ page }) => {
+  await openSignedIn(page, { role: 'doctor' });
+  let revokes = 0;
+  await page.route('https://cognito-idp.*/**', route => {
+    if (!route.request().headers()['x-amz-target']?.endsWith('.RevokeToken')) return route.fallback();
+    revokes++; // Never answered.
+  });
+  await page.goto('/doctor-dashboard');
+  await expect(page.getByRole('main')).toBeVisible();
+  await page.locator('button').filter({ has: page.locator('svg.lucide-log-out') }).first().click();
+  await expect(page.getByText(policy.signingOut)).toBeVisible({ timeout: 1000 });
+  await expect(page.locator('svg.lucide-log-out')).toHaveCount(0);
+  expect(pathOf(page.url())).toBe('/doctor-dashboard');
+  await expect.poll(() => pathOf(page.url()), { timeout: sessionLimits.signOutWaitSeconds * 1000 + 3000 }).not.toBe('/doctor-dashboard');
+  await expect(page.getByText(policy.signOutUnconfirmed).first()).toBeVisible();
+  expect(revokes).toBe(1);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.endsWith('Token')))).toEqual([]);
+  await page.goto('/doctor-dashboard');
+  await expect.poll(() => pathOf(page.url())).toBe('/auth');
+});
+test('"Sign out" on the screen of an unavailable account ends the session', async ({ page }) => {
+  await openSignedIn(page, { role: 'patient', reply: ({ path }) => path.startsWith('/patients/') ? { status: 503, body: { error: 'down' } } : undefined });
+  await page.goto('/patient-dashboard');
+  await page.getByRole('button', { name: policy.signOutLabel }).click({ timeout: 30_000 });
+  await expect.poll(() => pathOf(page.url())).toBe('/auth');
+  await expect(page.getByText(policy.signOutUnconfirmed)).toHaveCount(0);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.endsWith('Token')))).toEqual([]);
+});
 
 test('an account with the groups of two roles is refused and signed out instead of looping', async ({ page }) => {
   await openSignedIn(page, { role: 'patient', groups: ['patient', 'doctor'] });

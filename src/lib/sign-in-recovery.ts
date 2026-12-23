@@ -17,6 +17,9 @@ export const signInContent = z.object({
   portalSignInFailedTitle: z.string().min(1),
   portalBrowserResetFailedDescription: z.string().min(1), portalWelcomeTitle: z.string().includes('{name}'),
   portalWelcomeDescription: z.string().includes('{role}'), portalAdminRole: z.string().min(1), portalStaffRole: z.string().min(1),
+  identityUnknownTitle: z.string().min(1), identityUnknownDescription: z.string().min(1), identityCheckResult: z.string().min(1),
+  identityStillUnknown: z.string().min(1), diplomaUnknownTitle: z.string().min(1), diplomaUnknownDescription: z.string().min(1),
+  diplomaOpenDashboard: z.string().min(1),
 }).parse(content);
 
 /**

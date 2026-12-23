@@ -1,12 +1,14 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import { fetchAuthSession, signOut } from 'aws-amplify/auth';
 import { Hub } from 'aws-amplify/utils';
 import { Button } from '@/components/ui/button';
+import { useSignOut } from '@/hooks/use-sign-out';
 import { HttpResponseError, isTransientFailure } from '@/lib/api';
 import { confirmOwnProfile, isOwnProfileConfirmed, readOwnProfile } from '@/lib/own-profile';
 import { isProfileMissing, verifyOwnProfile } from '@/lib/profile-bootstrap';
-import { clearAllSensitive, getUser, markAuthenticated, setUser, SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
+import { clearAllSensitive, getUser, SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
+import { forgetOtherPerson, signInAs } from '@/lib/signed-in-person';
 import { identityFromToken, sessionAccess, type SessionIdentity, type SessionRefusal } from '@/lib/session-identity';
 
 const SessionContext = createContext<SessionIdentity | null>(null);
@@ -44,7 +46,7 @@ export function VerifiedSession({ children }: { children: ReactNode }) {
       invalidate(); clearAllSensitive();
     };
     const refresh = async () => {
-      const current = ++generation;
+      let current = ++generation;
       const stale = () => !mounted || generation !== current;
       try {
         const session = await fetchAuthSession();
@@ -52,6 +54,11 @@ export function VerifiedSession({ children }: { children: ReactNode }) {
         const payload = session.tokens?.idToken?.payload;
         const next = identityFromToken(payload);
         const { id, role, expires } = next;
+        if (forgetOtherPerson(id)) {
+          // Clearing also invalidates this check, which goes on with the new person.
+          current = ++generation;
+          setView('checking');
+        }
         // A valid sign-in is not enough: a patient or doctor needs an own profile of that role (T8-43).
         if ((role === 'patient' || role === 'doctor') && !isOwnProfileConfirmed(role, id)) {
           const profile = await readOwnProfile(role, id);
@@ -60,9 +67,8 @@ export function VerifiedSession({ children }: { children: ReactNode }) {
           confirmOwnProfile(role, id);
         }
         const previous = getUser();
-        setUser({ ...(previous?.id === id ? previous : {}), id, role,
+        signInAs({ ...(previous?.id === id ? previous : {}), id, role,
           name: typeof payload?.name === 'string' ? payload.name : sessionAccess.unknownName });
-        markAuthenticated();
         setRefused(null);
         setIdentity(next);
         setView('settled');
@@ -91,10 +97,7 @@ export function VerifiedSession({ children }: { children: ReactNode }) {
       window.removeEventListener(SESSION_CLEARED_EVENT, invalidate);
     };
   }, []);
-  const leave = useCallback(async () => {
-    await signOut().catch(() => undefined);
-    clearAllSensitive(); // Also invalidates this guard, which then goes to the sign-in page.
-  }, []);
+  const leave = useSignOut(sessionAccess.loginPath);
 
   if (view === 'checking') return <p role="status" className="p-8 text-muted-foreground">{sessionAccess.loading}</p>;
   if (view === 'unavailable') {

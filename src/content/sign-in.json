@@ -24,5 +24,12 @@
   "portalWelcomeTitle": "Welcome, {name}",
   "portalWelcomeDescription": "Signed in as {role}",
   "portalAdminRole": "Admin",
-  "portalStaffRole": "Staff"
+  "portalStaffRole": "Staff",
+  "identityUnknownTitle": "Result not known yet",
+  "identityUnknownDescription": "We got no answer in time, so the photo check may still be running. Wait a minute, then look for the result. Send the photos again only if there is still no result, because the number of tries per hour is limited.",
+  "identityCheckResult": "Look for the result",
+  "identityStillUnknown": "There is no result yet. Wait another minute and look again, or send the photos once more.",
+  "diplomaUnknownTitle": "Result not known yet",
+  "diplomaUnknownDescription": "Your document was uploaded, but we got no answer in time, so the check may still be running. Wait a minute, then open your dashboard: it shows the result. Upload the document again only if it asks you to.",
+  "diplomaOpenDashboard": "Open my dashboard"
 }

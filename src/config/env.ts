@@ -12,6 +12,7 @@ export const symptomRouting = z.object({
 }).strict().parse(symptomRoutes);
 
 export const appointmentRouting = z.object({
+  page: applicationPath, billing: applicationPath,
   checkIn: applicationPath, cancel: applicationPath, consultation: applicationPath,
   book: applicationPath, availability: applicationPath, doctors: applicationPath, schedule: applicationPath,
 }).parse(appointmentRoutes);
@@ -20,6 +21,9 @@ export const PUBLIC_ENV_NAMES = [
   "VITE_API_PRIMARY_TIMEOUT_MS",
   "VITE_API_BACKUP_TIMEOUT_MS",
   "VITE_API_AI_TIMEOUT_MS",
+  "VITE_API_UPLOAD_TIMEOUT_MS",
+  "VITE_API_PAYMENT_TIMEOUT_MS",
+  "VITE_API_ERASURE_TIMEOUT_MS",
   "VITE_ADMIN_SERVICE_URL_EU",
   "VITE_ADMIN_SERVICE_URL_EU_BACKUP",
   "VITE_ADMIN_SERVICE_URL_US",
@@ -81,6 +85,9 @@ const rawPublicEnvironment: Record<PublicEnvironmentName, unknown> = {
   VITE_API_PRIMARY_TIMEOUT_MS: import.meta.env.VITE_API_PRIMARY_TIMEOUT_MS,
   VITE_API_BACKUP_TIMEOUT_MS: import.meta.env.VITE_API_BACKUP_TIMEOUT_MS,
   VITE_API_AI_TIMEOUT_MS: import.meta.env.VITE_API_AI_TIMEOUT_MS,
+  VITE_API_UPLOAD_TIMEOUT_MS: import.meta.env.VITE_API_UPLOAD_TIMEOUT_MS,
+  VITE_API_PAYMENT_TIMEOUT_MS: import.meta.env.VITE_API_PAYMENT_TIMEOUT_MS,
+  VITE_API_ERASURE_TIMEOUT_MS: import.meta.env.VITE_API_ERASURE_TIMEOUT_MS,
   VITE_ADMIN_SERVICE_URL_EU: import.meta.env.VITE_ADMIN_SERVICE_URL_EU,
   VITE_ADMIN_SERVICE_URL_EU_BACKUP: import.meta.env.VITE_ADMIN_SERVICE_URL_EU_BACKUP,
   VITE_ADMIN_SERVICE_URL_US: import.meta.env.VITE_ADMIN_SERVICE_URL_US,

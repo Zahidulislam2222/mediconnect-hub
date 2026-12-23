@@ -7,7 +7,9 @@ import {
     CardTitle, 
     CardDescription 
 } from "@/components/ui/card";
+import { bookingPolicy } from "@/lib/booking-content";
 import { labelFor } from "@/lib/control-labels";
+import { scheduleContent } from "@/lib/time-zone";
 import { Switch } from "@/components/ui/switch";
 
 interface ScheduleDay {
@@ -22,6 +24,9 @@ interface DoctorScheduleCardProps {
     DAYS: string[];
     TIME_OPTIONS: string[];
     userRole: "patient" | "doctor";
+    /** The zone the hours will be saved in, and the one they are stored in now. */
+    timeZone?: string;
+    savedTimeZone?: string;
 }
 
 export const DoctorScheduleCard: React.FC<DoctorScheduleCardProps> = ({
@@ -29,7 +34,9 @@ export const DoctorScheduleCard: React.FC<DoctorScheduleCardProps> = ({
     updateSchedule,
     DAYS,
     TIME_OPTIONS,
-    userRole
+    userRole,
+    timeZone,
+    savedTimeZone
 }) => {
     // SECURITY GATE: Prevent patient accounts from accessing scheduling infrastructure
     if (userRole !== "doctor") return null;
@@ -120,8 +127,9 @@ export const DoctorScheduleCard: React.FC<DoctorScheduleCardProps> = ({
                         <Clock className="h-3 w-3" />
                     </div>
                     <p className="text-[11px] text-blue-700 leading-relaxed">
-                        <strong>Note:</strong> Changes here update your public booking calendar immediately. 
-                        Slots are calculated in 30-minute intervals based on your local timezone.
+                        <strong>{scheduleContent.noteLabel}</strong> {scheduleContent.note.replace('{minutes}', String(bookingPolicy.slotMinutes)).replace('{zone}', timeZone ?? 'UTC')}
+                        {savedTimeZone && timeZone && savedTimeZone !== timeZone && <strong className="mt-1 block">
+                            {scheduleContent.zoneChange.replace('{saved}', savedTimeZone).replace('{zone}', timeZone)}</strong>}
                     </p>
                 </div>
             </CardContent>

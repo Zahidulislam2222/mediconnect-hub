@@ -2,6 +2,7 @@ import { expect, test, type Page } from './test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 const safety = JSON.parse(readFileSync(path.join(process.cwd(), 'src/content/symptom-safety.json'), 'utf8')) as Record<string, string>;
+const sessionPolicy = JSON.parse(readFileSync(path.join(process.cwd(), 'src/content/session-policy.json'), 'utf8')) as Record<string, string>;
 
 interface AuthBridge { __holdSymptomAuth: boolean; __failSymptomLogout: boolean; __releaseSymptomAuth?: () => void }
 async function open(page: Page, outcome: 'available' | 'unavailable' | 'malformed' = 'available') {
@@ -70,12 +71,12 @@ for (const action of ['leave', 'sign out'] as const) test(`real symptom request 
   if (action === 'sign out') await expect(page.getByLabel('Test location')).toHaveText('/auth');
 });
 
-test('failed provider sign-out leaves input closed without a false assessment spinner', async ({ page }) => {
+test('failed provider sign-out is named and still leaves the page', async ({ page }) => {
   await open(page);
   await page.evaluate(() => { (window as unknown as AuthBridge).__failSymptomLogout = true; });
   await page.locator('button').filter({ has: page.locator('svg.lucide-log-out') }).click();
-  await expect(page.getByText(safety.logoutFailed, { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole('textbox')).toBeDisabled();
+  await expect(page.getByText(sessionPolicy.signOutUnconfirmed, { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('textbox')).toHaveCount(0);
   await expect(page.getByText(safety.loadingLabel)).toHaveCount(0);
-  await expect(page.getByLabel('Test location')).toHaveText('/symptom-checker');
+  await expect(page.getByLabel('Test location')).toHaveText('/auth');
 });

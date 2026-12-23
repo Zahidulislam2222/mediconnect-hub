@@ -1,8 +1,9 @@
+import { errorName } from "@/lib/error-name";
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   ArrowLeft, Heart, TrendingUp,
-  Brain, Syringe, Apple, Pill, Moon, BookOpen, UserCheck, ShieldCheck,
+  Brain, Syringe, Apple, Pill, Moon, BookOpen, ShieldCheck,
   ChevronRight, MessageSquare, Loader2
 } from "lucide-react";
 
@@ -158,10 +159,10 @@ export default function KnowledgeBasePost({ role = "patient" }: KnowledgeBasePos
           unavailableCoverCount: item.unavailableCoverCount ?? 0,
           publishDate: publishedAt ? new Date(publishedAt).toLocaleDateString('en-US', {
             month: 'long', day: 'numeric', year: 'numeric'
-          }) : 'Recently published',
+          }) : null,
         });
       } catch (error: any) {
-        console.error("Failed to fetch article details:", error);
+        console.error("Failed to fetch article details:", errorName(error));
         if (active) setError("This article is no longer available.");
       } finally {
         if (active) setIsLoading(false);
@@ -277,31 +278,11 @@ export default function KnowledgeBasePost({ role = "patient" }: KnowledgeBasePos
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-8 lg:gap-12 pt-2">
           {/* Main Body */}
           <div className="space-y-8">
-            {/* Author Card */}
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5 sm:p-6 rounded-2xl bg-card border border-border shadow-soft">
-              <div className="flex items-center gap-4">
-                <div className="h-12 w-12 rounded-2xl bg-primary/8 flex items-center justify-center border border-primary/10 flex-shrink-0">
-                  <UserCheck className="h-6 w-6 text-primary" />
-                </div>
-                <div>
-                  <h4 className="font-semibold text-foreground text-base flex items-center gap-2">
-                    {article._sourceCms ? cmsContent.authorName : "MediConnect Medical Board"}
-                    <ShieldCheck className="h-4 w-4 text-primary" />
-                  </h4>
-                  <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">{article._sourceCms ? cmsContent.authorRole : "Clinical Compliance Reviewer"}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-4 sm:gap-6 text-sm">
-                <div className="text-center px-3 sm:border-r border-border">
-                  <p className="text-[10px] uppercase font-semibold text-muted-foreground mb-0.5">Updated</p>
-                  <p className="text-sm font-medium text-foreground">{article.publishDate}</p>
-                </div>
-                <div className="text-center px-3">
-                  <p className="text-[10px] uppercase font-semibold text-muted-foreground mb-0.5">Duration</p>
-                  <p className="text-sm font-medium text-foreground">{article._sourceCms ? cmsContent.sourceLabel : "5 min read"}</p>
-                </div>
-              </div>
-            </div>
+            {/* Only what is known: no author or review is recorded for these articles. */}
+            {(article._sourceCms || article.publishDate) && <p className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
+              {article._sourceCms && <span>{cmsContent.sourceLabel}</span>}
+              {article.publishDate && <span>Updated <span className="font-medium text-foreground">{article.publishDate}</span></span>}
+            </p>}
 
             <article className="prose prose-slate max-w-none dark:prose-invert">
               {article._sourceCms ? <>

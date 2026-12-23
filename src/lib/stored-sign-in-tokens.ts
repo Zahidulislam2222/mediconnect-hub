@@ -1,0 +1,34 @@
+/**
+ * Amplify's stored tokens (protocol constants): "<prefix>.<app client>.<user>.<name>" and "<prefix>.<app client>.LastAuthUser".
+ * Device keys are not matched: they hold no session, and Amplify keeps them after a sign-out too.
+ */
+const TOKEN_KEY = /^CognitoIdentityServiceProvider\.([^.]+)\.(?:.+\.)?(accessToken|idToken|refreshToken|clockDrift|signInDetails|oauthMetadata|LastAuthUser)$/;
+
+/** The app client an access token was issued to, or undefined when it cannot be read. */
+function issuedTo(token: string | null): string | undefined {
+  try {
+    const payload = (token ?? '').split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const client: unknown = JSON.parse(atob(payload)).client_id;
+    return typeof client === 'string' ? client : undefined;
+  } catch { return undefined; }
+}
+
+/**
+ * Removes stored sign-in tokens, except those of the app client in use. Tokens under that client which were issued to
+ * another one are removed too: earlier releases stored doctor, admin and staff tokens under the patient client, where
+ * they cannot be refreshed or signed out.
+ */
+export function removeStoredTokens(keepClientId?: string): void {
+  try {
+    const stored = Object.keys(localStorage).flatMap(key => {
+      const match = TOKEN_KEY.exec(key);
+      return match ? [{ key, client: match[1], name: match[2] }] : [];
+    });
+    const misplaced = stored.some(({ key, client, name }) => {
+      if (client !== keepClientId || name !== 'accessToken') return false;
+      const owner = issuedTo(localStorage.getItem(key));
+      return owner !== undefined && owner !== client;
+    });
+    for (const { key, client } of stored) if (misplaced || client !== keepClientId) localStorage.removeItem(key);
+  } catch { /* Storage may be disabled. */ }
+}
