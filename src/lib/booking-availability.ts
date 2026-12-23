@@ -86,9 +86,9 @@ export function bookingSlots(date: string, timezone: string, shift: string, inpu
   }).sort((a, b) => a.start.localeCompare(b.start));
 }
 
-const scheduleSchema = z.object({ timezone: z.string().min(1), schedule: z.record(z.string()) });
+const scheduleSchema = z.object({ timezone: z.string().min(1), schedule: z.record(z.string(), z.string()) });
 const pageSchema = z.object({ existingBookings: z.array(bookingSchema),
-  lastEvaluatedKey: z.record(z.union([z.string(), z.number()])).nullish() });
+  lastEvaluatedKey: z.record(z.string(), z.union([z.string(), z.number()])).nullish() });
 
 /**
  * The service lists visits latest first and names the last one it sent, so everything before that visit is older. Once that

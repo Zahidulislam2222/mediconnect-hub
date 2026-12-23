@@ -10,7 +10,7 @@ const refusal = z.enum(['REVIEW_CHANGED', 'NOT_WAITING_FOR_REVIEW', 'IDENTITY_NO
 export type ReviewRefusal = z.infer<typeof refusal>;
 
 const { errors, reviewDoctor, unnamedDoctor, noteHint, approvedDescription, rejectedDescription, ...plain } = contentSource;
-z.record(text).parse(plain);
+z.record(z.string(), text).parse(plain);
 z.object({ reviewDoctor: text.includes('{name}'), unnamedDoctor: text.includes('{id}'), noteHint: text.includes('{min}').includes('{max}'),
   approvedDescription: text.includes('{name}'), rejectedDescription: text.includes('{name}'), errors: z.object(
     Object.fromEntries(refusal.options.map(code => [code, text])) as Record<ReviewRefusal, typeof text>).strict() })

@@ -3,7 +3,7 @@ import source from '@/content/plan-change.json';
 import { subscriptionPlans } from '@/content/subscription-plans';
 import { subscriptionApi, type PlanId } from '@/lib/subscription';
 
-z.record(z.string().trim().min(1)).parse(source);
+z.record(z.string(), z.string().trim().min(1)).parse(source);
 export const planChangeContent = source;
 
 const money = (amount: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD',

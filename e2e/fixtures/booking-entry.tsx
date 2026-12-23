@@ -14,4 +14,4 @@ function Fixture() {
     <output aria-label="Test booking result">{result}</output>
   </main>;
 }
-createRoot(document.getElementById('root')!).render(<MemoryRouter><Fixture /></MemoryRouter>);
+createRoot(document.getElementById('root')!).render(<MemoryRouter useTransitions={false}><Fixture /></MemoryRouter>);

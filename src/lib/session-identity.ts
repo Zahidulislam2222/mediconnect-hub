@@ -9,7 +9,7 @@ const notice = z.object({ title: text, description: text }).strict();
 
 export const sessionAccess = z.object({
   loading: text, unknownName: text, loginPath: path, defaultRole: roleSchema,
-  groups: z.record(roleSchema), home: z.object({ patient: path, doctor: path, admin: path, staff: path }).strict(),
+  groups: z.record(z.string(), roleSchema), home: z.object({ patient: path, doctor: path, admin: path, staff: path }).strict(),
   // Roles whose session must have been confirmed with a second factor (T8-89).
   mfaRoles: z.array(roleSchema), mfaLoginPath: path,
   unavailableTitle: text, unavailableDescription: text, retryLabel: text, signOutLabel: text,

@@ -16,7 +16,7 @@ const COGNITO_INITIATE_AUTH = 'AWSCognitoIdentityProviderService.InitiateAuth';
 const COGNITO_PASSWORD_FLOW = 'USER_PASSWORD_AUTH';
 const COGNITO_TOTP_CHALLENGE = 'SOFTWARE_TOKEN_MFA';
 const challenge = z.object({ ChallengeName: z.literal(COGNITO_TOTP_CHALLENGE), Session: z.string().min(20).max(2048),
-  AuthenticationResult: z.undefined(),
+  AuthenticationResult: z.undefined().optional(),
 });
 export function isMfaStepUpRequired(error: unknown): boolean {
   return error instanceof HttpResponseError && error.status === 403 &&

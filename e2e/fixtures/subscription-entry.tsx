@@ -15,4 +15,4 @@ function Fixture() {
     <Routes><Route path="/" element={<Subscription />} /><Route path="/next" element={<p>Left subscription</p>} /></Routes>
     <Toaster /></>;
 }
-createRoot(document.getElementById('root')!).render(<MemoryRouter><SubscriptionProvider><Fixture /></SubscriptionProvider></MemoryRouter>);
+createRoot(document.getElementById('root')!).render(<MemoryRouter useTransitions={false}><SubscriptionProvider><Fixture /></SubscriptionProvider></MemoryRouter>);

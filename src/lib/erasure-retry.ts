@@ -2,7 +2,7 @@ import { z } from 'zod';
 import source from '@/content/erasure-retry.json';
 import { api, isRejection } from '@/lib/api';
 
-z.record(z.string().trim().min(1)).parse(source);
+z.record(z.string(), z.string().trim().min(1)).parse(source);
 export const erasureContent = source;
 
 const listSchema = z.object({ erasures: z.array(z.object({

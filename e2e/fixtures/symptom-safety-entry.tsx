@@ -11,7 +11,7 @@ export function Location() {
 }
 export function Fixture() {
   const [visible, setVisible] = useState(true);
-  return <MemoryRouter initialEntries={['/symptom-checker']}>
+  return <MemoryRouter useTransitions={false} initialEntries={['/symptom-checker']}>
     <button className="fixed bottom-4 right-4 z-50 bg-background border p-3" onClick={() => setVisible(false)}>Leave test symptoms</button>
     {visible && <Routes><Route path="/symptom-checker" element={<SymptomChecker />} />
       <Route path="/auth" element={<p>Test signed-out destination</p>} /></Routes>}

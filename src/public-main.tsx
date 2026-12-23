@@ -16,4 +16,4 @@ function PublicEntry() {
   return publicPath ? <JourneyApp mode="application" /> : <p role="status">{journey.labels.loading}</p>;
 }
 
-createRoot(document.getElementById('root')!).render(<BrowserRouter><PublicEntry /></BrowserRouter>);
+createRoot(document.getElementById('root')!).render(<BrowserRouter useTransitions={false}><PublicEntry /></BrowserRouter>);

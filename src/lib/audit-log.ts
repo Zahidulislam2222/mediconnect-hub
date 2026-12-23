@@ -4,13 +4,13 @@ import { api } from '@/lib/api';
 
 export const auditContent = copy;
 
-const text = z.unknown().transform(value => typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value));
+const text = z.unknown().optional().transform(value => typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value));
 /** The Node services write `patientId` and `details`, the admin service `targetId` and `description`. */
 const entry = z.object({ timestamp: text, actorId: text, action: text, region: text, details: text, description: text, patientId: text, targetId: text })
   .transform(({ details, description, patientId, targetId, ...rest }) => ({ ...rest, summary: details || description, person: patientId || targetId }));
 export type AuditEntry = z.infer<typeof entry>;
 
-const answer = z.object({ logs: z.array(entry), lastEvaluatedKey: z.record(z.unknown()).nullish(),
+const answer = z.object({ logs: z.array(entry), lastEvaluatedKey: z.record(z.string(), z.unknown()).nullish(),
   /** false = the service could not read everything. Older releases do not send it, and then nothing is claimed. */
   complete: z.boolean().optional() });
 export type AuditPage = z.infer<typeof answer>;

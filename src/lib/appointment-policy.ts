@@ -14,7 +14,7 @@ export const appointmentPolicy = z.object({
   checkInClosesAfterStartMinutes: z.number().int().positive().max(1440),
   patientCancellationNoticeHours: z.number().int().positive().max(720),
   freeVisitSpecialties: z.array(z.string().regex(/^[a-z_]+$/)).min(1),
-  specialtyAliases: z.record(z.string().regex(/^[a-z_]+$/)),
+  specialtyAliases: z.record(z.string(), z.string().regex(/^[a-z_]+$/)),
 }).strict().parse(policySource);
 
 const text = z.string().trim().min(1);
@@ -31,7 +31,7 @@ export const appointmentPolicyContent = {
       .replace('{minutes}', String(appointmentPolicy.noShowAfterMinutes))),
 };
 
-export const patientQueueContent = z.record(text).parse(queueSource);
+export const patientQueueContent = z.record(z.string(), text).parse(queueSource);
 export function queueText(key: string, values: Record<string, string | number> = {}): string {
   const template = patientQueueContent[key];
   if (template === undefined) throw new Error(`Missing patient queue text: ${key}`);

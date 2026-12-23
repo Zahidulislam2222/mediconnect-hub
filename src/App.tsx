@@ -284,7 +284,8 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
-      <Router>
+      {/* Otherwise the page a person left, or signed out from, stays until the next one has loaded. */}
+      <Router useTransitions={false}>
         <SigningOutGate>
           <AppContent />
           <ApplicationExtras />

@@ -4,7 +4,7 @@ import source from "./cinematic.json";
 const text = z.string().trim().min(1);
 const localPath = z.string().regex(/^\/(?!\/)[a-zA-Z0-9/#?=._-]*$/);
 const point = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
-const copy = z.record(text);
+const copy = z.record(z.string(), text);
 // Content is maintained in JSON. This boundary validates media and camera data
 // before any loader, link or rendering component consumes it.
 export const cinematicSchema = z.object({
@@ -23,9 +23,9 @@ export const cinematicSchema = z.object({
   motion: z.object({ maxPixelRatio: z.number().min(1).max(2), desktopBreakpoint: z.number().positive(), cameraFov: z.number().min(20).max(90), cameraNear: z.number().positive(), cameraFar: z.number().positive(), rotationLimit: z.number().positive().max(Math.PI), loadTimeoutMs: z.number().int().positive(), stages: z.array(z.object({ camera: point, target: point })).length(3), lights: z.object({ hemisphere: z.number().positive(), key: z.number().positive(), fill: z.number().positive(), skyColor: z.string().regex(/^#[0-9a-f]{6}$/i), groundColor: z.string().regex(/^#[0-9a-f]{6}$/i), keyColor: z.string().regex(/^#[0-9a-f]{6}$/i), fillColor: z.string().regex(/^#[0-9a-f]{6}$/i) }) }),
 }).superRefine((value, context) => {
   if (new Set(value.journey.stages.map(stage => stage.id)).size !== value.journey.stages.length)
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "Care stages must be unique" });
+    context.addIssue({ code: 'custom', message: "Care stages must be unique" });
   if (value.motion.cameraFar <= value.motion.cameraNear)
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "Camera far plane must exceed near plane" });
+    context.addIssue({ code: 'custom', message: "Camera far plane must exceed near plane" });
 });
 
 cinematicSchema.parse(source);
