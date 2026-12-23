@@ -22,3 +22,8 @@ describe('monitoring data integrity', () => {
     expect(monitoringFreshness([reading], observed - 1)).toBe('STALE');
   });
 });
+it('keeps a reading whose time has no seconds or no colon in the offset, but not one without a real time', () => {
+  for (const [sent, kept] of [['2026-12-23T10:00Z', '2026-12-23T10:00:00Z'], ['2026-12-23T10:00+0600', '2026-12-23T10:00:00+06:00'], ['2026-12-23T10:00:05.5-05:00', '2026-12-23T10:00:05.5-05:00']])
+    expect(parseMonitoringReading({ timestamp: sent, heartRate: 150, status: 'CRITICAL' })).toMatchObject({ timestamp: kept, status: 'CRITICAL' });
+  for (const sent of ['2026-12-23', '10:00Z', '2026-12-23T10:00', '2026-13-40T10:00Z', 1766484000]) expect(parseMonitoringReading({ timestamp: sent, heartRate: 150 })).toBeNull();
+});

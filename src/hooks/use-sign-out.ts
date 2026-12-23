@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '@/hooks/use-toast';
-import { endSession } from '@/lib/end-session';
+import { endSession, freshPageAfterDoubt } from '@/lib/end-session';
 import { sessionAccess } from '@/lib/session-identity';
 
 /**
@@ -12,8 +12,9 @@ export function useSignOut(destination = '/auth', state?: object) {
   const navigate = useNavigate();
   const { toast } = useToast();
   return useCallback(async (): Promise<void> => {
-    const confirmed = await endSession(() => navigate(destination, { replace: true, ...(state && { state }) }));
+    const answer = await endSession(() => navigate(destination, { replace: true, ...(state && { state }) }));
+    if (answer === 'none') freshPageAfterDoubt(); // SigningOutGate shows the notice then.
     // The sign-in page clears once more when it opens, and the advice is too long for a passing notice.
-    if (!confirmed) toast({ title: sessionAccess.signOutUnconfirmed, variant: 'destructive', keepAfterSignOut: true, duration: Infinity });
+    if (answer === 'refused') toast({ title: sessionAccess.signOutUnconfirmed, variant: 'destructive', keepAfterSignOut: true, duration: Infinity });
   }, [navigate, destination, state, toast]);
 }
