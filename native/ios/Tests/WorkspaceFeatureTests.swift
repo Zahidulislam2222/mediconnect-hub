@@ -577,6 +577,16 @@ final class WorkspaceFeatureTests: XCTestCase {
         XCTAssertEqual(try json(try XCTUnwrap(WorkspaceStubProtocol.drain().first))["messageId"] as? String, lostId)
         model.send("Other"); await model.operation?.value
         XCTAssertNotEqual(try json(try XCTUnwrap(WorkspaceStubProtocol.drain().first))["messageId"] as? String, lostId)
+        // Once the conversation shows the unconfirmed message, the same text is a new message with a new id.
+        model.send("Yes"); await model.operation?.value
+        let unconfirmedId = try json(try XCTUnwrap(WorkspaceStubProtocol.drain().first))["messageId"] as? String
+        WorkspaceStubProtocol.respond { _ in
+            .init(status: 200, body: Data(#"[{"senderId": "test-patient", "recipientId": "doc-1", "text": "Yes"}]"#.utf8), headers: [:])
+        }
+        model.refresh(); await model.operation?.value
+        XCTAssertEqual(model.history.map(\.text), ["Yes"]); _ = WorkspaceStubProtocol.drain()
+        model.send("Yes"); await model.operation?.value
+        XCTAssertNotEqual(try json(try XCTUnwrap(WorkspaceStubProtocol.drain().first))["messageId"] as? String, unconfirmedId)
         WorkspaceStubProtocol.respond { _ in .init(status: 403, body: Data(#"{"error": "ACCOUNT_SUSPENDED", "message": "Text"}"#.utf8), headers: [:]) }
         model.send("Third"); await model.operation?.value
         XCTAssertEqual(model.step, .suspended); XCTAssertEqual(WorkspaceStubProtocol.drain().count, 1)

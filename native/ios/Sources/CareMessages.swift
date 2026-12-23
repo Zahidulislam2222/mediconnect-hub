@@ -129,7 +129,8 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
     @Published private(set) var interrupted = false
     private var interruptedSend: (subject: String, contact: String)?
     /// The last message without a success answer: sending the same text again repeats its id. Dropped on close.
-    private var pendingSend: (contact: String, text: String, messageId: String)?
+    /// `shown` counts own messages with that text already on screen when it was sent.
+    private var pendingSend: (contact: String, text: String, messageId: String, shown: Int)?
     private let service: CareMessageService?
     let maxMessageLength: Int
     private var identity: Identity?
@@ -180,9 +181,16 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
             try Task.checkCancellation()
             guard self?.selected == contact else { return }
             self?.history = messages
+            self?.forgetStored(contact)
             self?.step = .loaded
             self?.acknowledgeInterruption(contact)
         }
+    }
+    private func shown(_ text: String) -> Int { history.filter { $0.fromMe && $0.text == text }.count }
+    /// The conversation now shows the message, so it was stored: the same text sent later is a new message.
+    private func forgetStored(_ contact: CareContact) {
+        guard let pending = pendingSend, pending.contact == contact.id, shown(pending.text) > pending.shown else { return }
+        pendingSend = nil
     }
     /// A fresh history with that contact shows whether the cut-off message arrived, so the note can go.
     private func acknowledgeInterruption(_ contact: CareContact) {
@@ -197,8 +205,10 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
         guard message.utf16.count <= maxMessageLength else { step = .tooLong; return false }
         let messageId: String
         if let pending = pendingSend, pending.contact == contact.id, pending.text == message { messageId = pending.messageId }
-        else { messageId = UUID().uuidString.lowercased() }
-        pendingSend = (contact: contact.id, text: message, messageId: messageId)
+        else {
+            messageId = UUID().uuidString.lowercased()
+            pendingSend = (contact: contact.id, text: message, messageId: messageId, shown: shown(message))
+        }
         run(.sending, failure: .unconfirmed) { [weak self] in
             try await service.send(identity: identity, contact: contact, text: message, messageId: messageId)
             try Task.checkCancellation()
