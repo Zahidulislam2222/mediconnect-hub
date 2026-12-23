@@ -50,6 +50,8 @@ struct WorkspaceSection: Decodable, Identifiable {
     let search: SectionSearch?
     let pagination: SectionPagination?
     let rootKeys: [String]?
+    /// Root key that is false when the server could not read everything this section asks for.
+    let completeKey: String?
     let owner: String?
 }
 
@@ -73,6 +75,8 @@ struct MessagesContract: Decodable {
     let sendConstants: [String: String]
     let recipientField: String
     let textField: String
+    /// Id chosen by the app; the server stores a repeated id only once, so an unconfirmed message can be sent again.
+    let idField: String
     let maxMessageLength: Int
     let counterparts: [String: CounterpartFields]
 }
@@ -153,13 +157,14 @@ struct WorkspaceContract {
         }
     }
     private func validateConversations(_ services: Set<String>) throws {
+        let sendFields: Set<String> = [messages.recipientField, messages.textField, messages.idField]
         guard services.contains(assistant.service), Self.safePath(assistant.path),
               (1...4000).contains(assistant.maxMessageLength), (2...200).contains(assistant.maxTranscript),
               services.contains(messages.service), Self.safePath(messages.historyPath), Self.safePath(messages.sendPath),
               Self.safeName(messages.recipientQuery), Self.safeName(messages.recipientField), Self.safeName(messages.textField),
-              messages.recipientField != messages.textField,
-              messages.sendConstants.allSatisfy({ Self.safeName($0.key) && $0.key != messages.recipientField &&
-                  $0.key != messages.textField && $0.value.range(of: "^[A-Za-z0-9_.-]{1,64}$", options: .regularExpression) != nil }),
+              Self.safeName(messages.idField), sendFields.count == 3,
+              messages.sendConstants.allSatisfy({ Self.safeName($0.key) && !sendFields.contains($0.key) &&
+                  $0.value.range(of: "^[A-Za-z0-9_.-]{1,64}$", options: .regularExpression) != nil }),
               (1...10000).contains(messages.maxMessageLength),
               Set(messages.counterparts.keys) == [Role.patient.rawValue, Role.doctor.rawValue],
               messages.counterparts.values.allSatisfy({ Self.safeName($0.id) && Self.safeName($0.name) }) else {
@@ -196,6 +201,9 @@ struct WorkspaceContract {
                       summary.allSatisfy({ Self.safeName($0.key) && Self.safeField($0.path) }) else { throw MobileFailure.configuration }
             }
             if let owner = section.owner, !Self.safeName(owner) { throw MobileFailure.configuration }
+            if let key = section.completeKey {
+                guard section.items != nil, Self.safeField(key) else { throw MobileFailure.configuration }
+            }
             if let keys = section.rootKeys, !keys.allSatisfy(Self.safeName) { throw MobileFailure.configuration }
             if let pagination = section.pagination {
                 guard section.items != nil, Self.safeField(pagination.cursorKey), Self.safeName(pagination.queryKey) else {
@@ -219,12 +227,12 @@ struct WorkspaceContract {
 /// Shared workspace copy. Every key the views use is declared below and checked at load time.
 enum WorkspaceUIText: String, CaseIterable {
     case sections, loading, empty, failed, denied, retry, loadMore, search, searchHint, websiteOnly, readOnly, unknown, yes, no, close
-    case moreFailed, truncated
+    case moreFailed, truncated, incomplete
 }
 enum PrivacyText: String, CaseIterable {
     case title, exportBody, export, exporting, exported, save, saved, saveFailed, discard, exportFailed, rateLimited, denied
     case erasureBody, erase, confirmTitle, confirmBody, confirm, keep, erasing, reviewRequired, inProgress, requestChanged
-    case interrupted
+    case interrupted, closing
     case retryRequired, erased, erasureFailed
 }
 enum AssistantText: String, CaseIterable {
@@ -232,7 +240,7 @@ enum AssistantText: String, CaseIterable {
     case rejected, failed, stopped, remaining, denied
 }
 enum MessageText: String, CaseIterable {
-    case title, contacts, noContacts, history, noHistory, placeholder, send, sending, sent, unconfirmed, tooLong, refresh, back
+    case title, contacts, noContacts, history, noHistory, placeholder, send, sending, sent, unconfirmed, tooLong, refresh, back, suspended
 }
 
 struct WorkspaceCopy {

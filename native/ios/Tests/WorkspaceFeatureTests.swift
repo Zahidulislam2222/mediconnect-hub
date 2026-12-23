@@ -74,7 +74,7 @@ private func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).map { S
         if slowHistory { try await Task.sleep(nanoseconds: 2_000_000_000) }
         return []
     }
-    func send(identity: Identity, contact: CareContact, text: String) async throws {
+    func send(identity: Identity, contact: CareContact, text: String, messageId: String) async throws {
         sends += 1
         try await Task.sleep(nanoseconds: 200_000_000)
     }
@@ -314,6 +314,38 @@ final class WorkspaceFeatureTests: XCTestCase {
         XCTAssertEqual(expired, 1)
     }
 
+    @MainActor func testInvalidCursorReadsTheFirstPageOnce() async throws {
+        let contract = try contract()
+        let owner = identity()
+        WorkspaceStubProtocol.respond { request in
+            if stubQuery(request)["startKey"] != nil {
+                return .init(status: 400, body: Data(#"{"code": "INVALID_CURSOR", "error": "Text"}"#.utf8), headers: [:])
+            }
+            return .init(status: 200, body: Data(#"{"transactions": [{"billId": "b1"}], "lastEvaluatedKey": {"billId": "b1"}}"#.utf8), headers: [:])
+        }
+        let store = WorkspaceRecordStore(service: WorkspaceRecordsAPI(transport: try transport(), contract: contract,
+            fetch: { SessionAccess(identity: owner, token: "t") }), maxItems: contract.maxItems)
+        let billing = try XCTUnwrap(contract.sections["billing"])
+        store.open(owner); store.load(billing); await store.task(billing.id)?.value
+        store.load(billing, more: true); await store.task(billing.id)?.value // the refused page starts the reload
+        await store.task(billing.id)?.value
+        XCTAssertEqual(store.state(billing.id).phase, .loaded); XCTAssertFalse(store.state(billing.id).moreFailed)
+        XCTAssertEqual(store.state(billing.id).page.records.map(\.id), ["b1"])
+        XCTAssertEqual(WorkspaceStubProtocol.drain().map { stubQuery($0)["startKey"] != nil }, [false, true, false])
+        store.close()
+    }
+
+    func testIncompleteAuditLogIsReported() throws {
+        let contract = try contract()
+        let audit = try XCTUnwrap(contract.sections["admin-audit"])
+        for (body, incomplete) in [(#"{"logs": [{"action": "A"}], "complete": false}"#, true),
+                                   (#"{"logs": [{"action": "A"}], "complete": true}"#, false), (#"{"logs": []}"#, false)] {
+            let page = try WorkspaceRecordDecoder.decode(Data(body.utf8), section: audit, identity: identity(.admin), maxItems: 10)
+            XCTAssertEqual(page.incomplete, incomplete, body)
+        }
+        XCTAssertNil(audit.request?.query?["region"]) // the server derives the region from the sign-in
+    }
+
     @MainActor func testStoreCapsTotalRowsAndRejectsRepeatedRowsAcrossPages() async throws {
         let contract = try contract()
         let owner = identity()
@@ -527,13 +559,27 @@ final class WorkspaceFeatureTests: XCTestCase {
         XCTAssertTrue(model.send("  Test message ")); await model.operation?.value
         let send = try XCTUnwrap(WorkspaceStubProtocol.drain().first)
         let body = try json(send)
-        // Backend ChatWsEventBody: {type: "message", recipientId, content} (communication-service /chat/ws-event).
-        XCTAssertEqual(body as? [String: String], ["type": "message", "recipientId": "doc-1", "content": "Test message"])
+        // Backend ChatWsEventBody: {type: "message", recipientId, content, messageId} (communication-service /chat/ws-event).
+        var sent = try XCTUnwrap(body as? [String: String])
+        let firstId = try XCTUnwrap(sent.removeValue(forKey: "messageId"))
+        XCTAssertNotNil(firstId.range(of: "^[A-Za-z0-9_-]{8,64}$", options: .regularExpression))
+        XCTAssertEqual(sent, ["type": "message", "recipientId": "doc-1", "content": "Test message"])
         XCTAssertEqual(contract.messages.sendConstants, ["type": "message"])
         XCTAssertEqual(model.step, .sent)
         WorkspaceStubProtocol.respond { _ in .init(status: 502, body: Data("{}".utf8), headers: [:]) }
         model.send("Second"); await model.operation?.value
-        XCTAssertEqual(model.step, .unconfirmed); XCTAssertEqual(WorkspaceStubProtocol.drain().count, 1)
+        XCTAssertEqual(model.step, .unconfirmed)
+        let lost = WorkspaceStubProtocol.drain(); XCTAssertEqual(lost.count, 1)
+        let lostId = try XCTUnwrap(json(try XCTUnwrap(lost.first))["messageId"] as? String)
+        XCTAssertNotEqual(lostId, firstId)
+        // The same text sent again keeps its id, so the server cannot store it twice; another text gets its own id.
+        model.send("Second"); await model.operation?.value
+        XCTAssertEqual(try json(try XCTUnwrap(WorkspaceStubProtocol.drain().first))["messageId"] as? String, lostId)
+        model.send("Other"); await model.operation?.value
+        XCTAssertNotEqual(try json(try XCTUnwrap(WorkspaceStubProtocol.drain().first))["messageId"] as? String, lostId)
+        WorkspaceStubProtocol.respond { _ in .init(status: 403, body: Data(#"{"error": "ACCOUNT_SUSPENDED", "message": "Text"}"#.utf8), headers: [:]) }
+        model.send("Third"); await model.operation?.value
+        XCTAssertEqual(model.step, .suspended); XCTAssertEqual(WorkspaceStubProtocol.drain().count, 1)
         // A history that mixes in another person's conversation is refused as a whole.
         let foreign = Data(#"[{"senderId": "doc-1", "recipientId": "test-patient", "text": "Hello"}, {"senderId": "intruder", "recipientId": "test-patient", "text": "Other"}]"#.utf8)
         XCTAssertThrowsError(try CareMessageDecoder.history(foreign, identity: owner, contact: CareContact(id: "doc-1", name: nil), maxItems: 10))

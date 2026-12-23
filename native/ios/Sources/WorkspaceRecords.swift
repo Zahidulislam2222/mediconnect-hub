@@ -26,6 +26,8 @@ struct WorkspacePage: Equatable {
     var cursor: String?
     /// The server returned more rows than the display cap; paging stops so no row is silently skipped.
     var truncated = false
+    /// The server itself says it could not read everything.
+    var incomplete = false
 }
 
 enum WorkspaceValue {
@@ -125,6 +127,7 @@ enum WorkspaceRecordDecoder {
                                                     status: WorkspaceValue.first(row, items.status)))
             }
             page.truncated = rows.count > maxItems
+            if let key = section.completeKey, let complete = WorkspaceValue.lookup(object, key) as? Bool { page.incomplete = !complete }
             if let pagination = section.pagination, !page.truncated {
                 page.cursor = WorkspaceValue.cursor(WorkspaceValue.lookup(object, pagination.cursorKey))
             }
@@ -237,13 +240,20 @@ struct SectionState: Equatable {
                 let truncated = page.truncated || page.records.count > room || (records.count >= maxItems && page.cursor != nil)
                 states[section.id] = SectionState(phase: .loaded,
                     page: WorkspacePage(records: records, summary: more ? previousSummary : page.summary,
-                                        cursor: truncated ? nil : page.cursor, truncated: truncated),
+                                        cursor: truncated ? nil : page.cursor, truncated: truncated,
+                                        incomplete: page.incomplete || (more && current.page.incomplete)),
                     search: term)
             } catch is CancellationError { return }
             catch {
                 guard let self, generation == currentGeneration, !Task.isCancelled else { return }
                 let status = (error as? HTTPFailure)?.status
                 if error.endsSession { unauthorized?(); return }
+                if more, (error as? HTTPFailure)?.code == ServerCode.invalidCursor {
+                    // The list changed under its cursor: the server asks for the first page again (a read, asked once).
+                    states[section.id] = SectionState(search: term)
+                    load(section, search: term)
+                    return
+                }
                 if more, status != 403 {
                     // Keep what is already on screen; only the extra page failed.
                     var kept = current; kept.loadingMore = false; kept.moreFailed = true

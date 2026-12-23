@@ -47,6 +47,10 @@ class WorkspaceContractGateTests(unittest.TestCase):
     def test_dotted_row_owner_fails(self):
         self.assertTrue(self.mutated(lambda c: section(c, "billing")["items"].update(owner="patient.id")))
 
+    def test_unsafe_or_misplaced_complete_key_fails(self):
+        self.assertTrue(self.mutated(lambda c: section(c, "admin-audit").update(completeKey="a/b")))
+        self.assertTrue(self.mutated(lambda c: section(c, "doctor-profile").update(completeKey="complete")))
+
     def test_get_with_body_fails(self):
         self.assertTrue(self.mutated(lambda c: section(c, "billing")["request"].update(body={"a": "b"})))
 

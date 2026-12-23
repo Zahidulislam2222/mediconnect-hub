@@ -146,6 +146,7 @@ struct RecordSectionView: View {
             }
             if state.moreFailed { Text(copy.ui(.moreFailed)).foregroundStyle(content.color("error")) }
             if state.page.truncated { Text(WorkspaceCopy.fill(copy.ui(.truncated), ["max": store.maxItems])).font(.footnote) }
+            if state.page.incomplete { Text(copy.ui(.incomplete)).foregroundStyle(content.color("error")) }
             if state.page.cursor != nil {
                 Button(copy.ui(.loadMore)) { store.load(section, more: true) }
                     .buttonStyle(.bordered).disabled(state.loadingMore)
@@ -323,6 +324,7 @@ struct CareMessagesView: View {
         case .sent: return .sent
         case .unconfirmed: return .unconfirmed
         case .tooLong: return .tooLong
+        case .suspended: return .suspended
         default: return nil
         }
     }

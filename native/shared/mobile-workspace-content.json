@@ -16,7 +16,8 @@
     "no": "No",
     "close": "Close",
     "moreFailed": "More items could not be loaded. Try again.",
-    "truncated": "Only the first {max} items are shown here. Use the website to see the rest."
+    "truncated": "Only the first {max} items are shown here. Use the website to see the rest.",
+    "incomplete": "This list is not complete. The server could not read every entry."
   },
   "sections": {
     "patient-dashboard": "Dashboard",
@@ -74,6 +75,7 @@
     "outstandingBalance": "Outstanding balance",
     "planId": "Plan",
     "status": "Status",
+    "verificationStatus": "Verification",
     "discountPercent": "Discount (%)",
     "cancelAtPeriodEnd": "Ends at period end",
     "cycleEnd": "Current period ends",
@@ -117,6 +119,7 @@
     "reviewRequired": "Request received. The privacy team will review it before anything is erased.",
     "inProgress": "Your erasure request is already being processed.",
     "interrupted": "The app closed before your erasure request was confirmed. Sign in again to check it; if the request was received, your account may already be erased.",
+    "closing": "This account is being deleted or was deleted, so nothing can be changed. You have been signed out.",
     "requestChanged": "Your request changed while it was being sent. Open this screen again to check its status.",
     "retryRequired": "Erasure started but did not finish. It will continue; check again later.",
     "erased": "Your account was erased, apart from records the law requires us to keep. You are now signed out.",
@@ -155,6 +158,7 @@
     "unconfirmed": "The message was not confirmed. Refresh before sending it again.",
     "tooLong": "Messages must be {max} characters or fewer.",
     "refresh": "Refresh",
-    "back": "All conversations"
+    "back": "All conversations",
+    "suspended": "Your account is suspended, so your message was not sent. You can still read your messages. Contact support for help."
   }
 }

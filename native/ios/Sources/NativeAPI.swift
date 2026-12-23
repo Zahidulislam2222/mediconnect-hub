@@ -9,6 +9,21 @@ enum NativeHTTPMethod: String {
     case get = "GET", post = "POST", put = "PUT", delete = "DELETE"
 }
 
+/// The service's refusal code: `code`, or `error` when that is itself a code. Text for people is never retained.
+enum ServerCode {
+    static let accountClosing = "ACCOUNT_CLOSING"
+    static let accountSuspended = "ACCOUNT_SUSPENDED"
+    static let invalidCursor = "INVALID_CURSOR"
+
+    static func decode(_ data: Data) -> String? {
+        guard NativeFailureOutcome.hasUnambiguousJSONStructure(data),
+              let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        return [value["code"] as? String, value["error"] as? String].compactMap { $0 }.first {
+            $0.count <= 64 && $0.range(of: "^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$", options: .regularExpression) != nil
+        }
+    }
+}
+
 // Fixed backend wire outcomes; arbitrary server text is never retained in failures.
 enum NativeFailureOutcome {
     case erasureInProgress, erasureRequestChanged, erasureRetryRequired, exportIncomplete
@@ -29,7 +44,7 @@ enum NativeFailureOutcome {
 
     // Foundation supplies value/escape validation. Reject syntax it can normalize
     // away before decoding: duplicate top-level keys and trailing commas.
-    private static func hasUnambiguousJSONStructure(_ data: Data) -> Bool {
+    fileprivate static func hasUnambiguousJSONStructure(_ data: Data) -> Bool {
         guard String(data: data, encoding: .utf8) != nil else { return false }
         let bytes = Array(data)
         var depth = 0
@@ -149,7 +164,8 @@ final class NativeAPI {
         try Task.checkCancellation()
         if !successful {
             throw HTTPFailure(status: response.statusCode,
-                              outcome: NativeFailureOutcome.decode(status: response.statusCode, data: data))
+                              outcome: NativeFailureOutcome.decode(status: response.statusCode, data: data),
+                              code: ServerCode.decode(data))
         }
         return NativeResponse(body: data, status: response.statusCode,
                               exportIntegrity: response.value(forHTTPHeaderField: "X-Export-Integrity"))

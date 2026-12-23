@@ -50,7 +50,8 @@ def check(contract, copy, services, web_routes):
     messages = contract["messages"]
     if messages["service"] not in services or not all(safe_path(messages[k]) for k in ("historyPath", "sendPath")):
         errors.append("messages contract")
-    if set(messages["counterparts"]) != {"patient", "doctor"} or messages["recipientField"] == messages["textField"]:
+    if set(messages["counterparts"]) != {"patient", "doctor"} \
+            or len({messages["recipientField"], messages["textField"], messages["idField"]}) != 3 or not safe_name(messages["idField"]):
         errors.append("messages counterparts/fields")
     if not all(SAFE_NAME.fullmatch(k) and SAFE_VALUE.fullmatch(v) for k, v in messages["sendConstants"].items()):
         errors.append("messages send constants")
@@ -91,6 +92,8 @@ def check(contract, copy, services, web_routes):
             fields = items["listKeys"] + items["id"] + items["title"] + items["detail"] + items["date"] + items["status"]
             if not items["title"] or not all(safe_field(f) for f in fields) or not safe_name(items.get("owner", "x")):
                 errors.append(f"{sid}: item fields")
+        if "completeKey" in section and (not items or not safe_field(section["completeKey"])):
+            errors.append(f"{sid}: complete key")
         for field in section.get("summary", []):
             if field["key"] not in copy["summary"] or not safe_field(field["path"]):
                 errors.append(f"{sid}: summary {field['key']}")

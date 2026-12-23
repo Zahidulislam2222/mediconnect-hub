@@ -29,7 +29,7 @@ def main():
         assert all(isinstance(value, str) and value for value in content[group].values())
     assert set(content["settings"]) == {"title", "open", "phone", "address", "save", "discard", "close", "reload", "invalid", "unset", "emailReadOnly", "enabled", "disabled"}
     assert set(content["settingsPreferences"]) == {"email", "sms", "promotional"}
-    assert set(content["settingsStatus"]) == {"CLOSED", "LOADING", "EDITING", "SAVING", "SAVED", "LOAD_FAILED", "SAVE_UNCERTAIN", "DENIED", "MISSING"}
+    assert set(content["settingsStatus"]) == {"CLOSED", "LOADING", "EDITING", "SAVING", "SAVED", "LOAD_FAILED", "SAVE_UNCERTAIN", "DENIED", "MISSING", "SUSPENDED"}
     assert set(content["residency"]) == {"US", "EU"}
     assert set(content["roles"]) == {"patient", "doctor", "staff", "admin"}
     assert all(re.fullmatch(r"#[0-9A-Fa-f]{6}", value) for value in content["theme"].values())

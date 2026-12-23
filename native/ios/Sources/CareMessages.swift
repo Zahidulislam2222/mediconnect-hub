@@ -64,7 +64,7 @@ enum CareMessageDecoder {
 @MainActor protocol CareMessageService {
     func contacts(identity: Identity) async throws -> [CareContact]
     func history(identity: Identity, contact: CareContact) async throws -> [CareMessage]
-    func send(identity: Identity, contact: CareContact, text: String) async throws
+    func send(identity: Identity, contact: CareContact, text: String, messageId: String) async throws
 }
 
 @MainActor final class CareMessagesAPI: CareMessageService {
@@ -102,7 +102,7 @@ enum CareMessageDecoder {
         try Task.checkCancellation()
         return try CareMessageDecoder.history(data, identity: identity, contact: contact, maxItems: maxItems)
     }
-    func send(identity: Identity, contact: CareContact, text: String) async throws {
+    func send(identity: Identity, contact: CareContact, text: String, messageId: String) async throws {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard CareMessageDecoder.validRecipient(contact.id), !message.isEmpty,
               message.utf16.count <= contract.maxMessageLength else { throw MobileFailure.forbidden }
@@ -111,12 +111,13 @@ enum CareMessageDecoder {
         for (key, value) in contract.sendConstants { body[key] = value }
         body[contract.recipientField] = contact.id
         body[contract.textField] = message
+        body[contract.idField] = messageId
         _ = try await transport.request(access: session, service: contract.service, path: contract.sendPath, body: body, method: .post)
         try Task.checkCancellation()
     }
 }
 
-enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, sending, sent, unconfirmed, tooLong }
+enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, sending, sent, unconfirmed, tooLong, suspended }
 
 @MainActor final class CareMessages: ObservableObject {
     @Published private(set) var contacts: [CareContact] = []
@@ -127,6 +128,8 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
     /// account and contact ids are kept, never the text, so the same person is told to check before sending again.
     @Published private(set) var interrupted = false
     private var interruptedSend: (subject: String, contact: String)?
+    /// The last message without a success answer: sending the same text again repeats its id. Dropped on close.
+    private var pendingSend: (contact: String, text: String, messageId: String)?
     private let service: CareMessageService?
     let maxMessageLength: Int
     private var identity: Identity?
@@ -148,7 +151,7 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
         if step == .sending, let subject = identity?.subject, let contact = selected?.id {
             interruptedSend = (subject: subject, contact: contact)
         }
-        generation += 1; operation?.cancel(); operation = nil
+        generation += 1; operation?.cancel(); operation = nil; pendingSend = nil
         identity = nil; contacts = []; selected = nil; history = []; step = .idle; interrupted = false
     }
     /// Signing out clears everything, including the note about an interrupted send.
@@ -192,9 +195,14 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
         guard let identity, let service, let contact = selected, !busy, !message.isEmpty else { return false }
         // UTF-16 code units, the same unit the assistant and web clients count (JavaScript string length).
         guard message.utf16.count <= maxMessageLength else { step = .tooLong; return false }
+        let messageId: String
+        if let pending = pendingSend, pending.contact == contact.id, pending.text == message { messageId = pending.messageId }
+        else { messageId = UUID().uuidString.lowercased() }
+        pendingSend = (contact: contact.id, text: message, messageId: messageId)
         run(.sending, failure: .unconfirmed) { [weak self] in
-            try await service.send(identity: identity, contact: contact, text: message)
+            try await service.send(identity: identity, contact: contact, text: message, messageId: messageId)
             try Task.checkCancellation()
+            self?.pendingSend = nil
             // The server accepted it: an interruption from here on must not report an unconfirmed send.
             self?.step = .loading
             let messages = try? await service.history(identity: identity, contact: contact)
@@ -218,6 +226,7 @@ enum CareMessagesStep: Equatable { case idle, loading, loaded, failed, denied, s
             catch {
                 guard let self, current == generation, !Task.isCancelled else { return }
                 if error.endsSession { step = failure; unauthorized?(); return }
+                if (error as? HTTPFailure)?.code == ServerCode.accountSuspended { step = .suspended; return }
                 switch (error as? HTTPFailure)?.status {
                 case .some(403): step = .denied
                 default: step = failure

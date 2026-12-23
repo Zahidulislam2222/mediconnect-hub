@@ -155,6 +155,20 @@ final class NativeMethodsTransportTests: XCTestCase {
             }
         }
     }
+    func testRefusalCodeIsKeptWithoutTheServersText() {
+        let cases: [(String, String?)] = [
+            (#"{"code":"ACCOUNT_CLOSING","error":"Text"}"#, ServerCode.accountClosing),
+            (#"{"error":"ACCOUNT_SUSPENDED","message":"Text"}"#, ServerCode.accountSuspended),
+            (#"{"code":"INVALID_CURSOR"}"#, ServerCode.invalidCursor),
+            (#"{"error":"Only a text for people."}"#, nil),
+            (#"{"message":"SLOT_NOT_AVAILABLE"}"#, nil),
+            (#"{"code":7}"#, nil),
+            (#"["BILL_NOT_PAYABLE"]"#, nil),
+            (#"{"code":"INVALID_CURSOR"} trailing"#, nil),
+            ("not-json", nil)
+        ]
+        for (body, code) in cases { XCTAssertEqual(ServerCode.decode(Data(body.utf8)), code, body) }
+    }
     func testOversizedErrorBodiesPreserveStatusWithoutOutcome() async throws {
         for region in ["US", "EU"] {
             for suffix in ["", "/length"] {

@@ -24,6 +24,7 @@
     "sendConstants": { "type": "message" },
     "recipientField": "recipientId",
     "textField": "content",
+    "idField": "messageId",
     "maxMessageLength": 2000,
     "counterparts": {
       "patient": { "id": "doctorId", "name": "doctorName" },
@@ -98,7 +99,7 @@
       "summary": [
         { "key": "name", "path": "name" }, { "key": "email", "path": "email" },
         { "key": "specialization", "path": "specialization" }, { "key": "licenseNumber", "path": "licenseNumber" },
-        { "key": "consultationFee", "path": "consultationFee" }
+        { "key": "consultationFee", "path": "consultationFee" }, { "key": "verificationStatus", "path": "verificationStatus" }
       ]
     },
     {
@@ -177,7 +178,7 @@
       "items": { "listKeys": ["pendingClosures"], "id": ["doctorId", "id"], "title": ["name"], "detail": ["specialization", "email"], "date": [], "status": [] }
     },
     {
-      "id": "admin-audit", "route": "/admin/audit-logs", "kind": "list",
+      "id": "admin-audit", "route": "/admin/audit-logs", "kind": "list", "completeKey": "complete",
       "request": { "service": "admin", "method": "GET", "path": "/api/v1/admin/audit/logs", "query": { "limit": "50" } },
       "items": { "listKeys": ["logs"], "id": [], "title": ["action"], "detail": ["actorId", "details"], "date": ["timestamp"], "status": ["region"] },
       "pagination": { "cursorKey": "lastEvaluatedKey", "queryKey": "start_key" }

@@ -19,6 +19,8 @@ final class WorkspaceModel: ObservableObject {
     @Published private(set) var erasureNotice = false
     /// The app closed while an erasure request was in flight, so its outcome is unknown.
     @Published private(set) var erasureInterrupted = false
+    /// The server refused a change because this account is being erased or is erased, and the app signed out.
+    @Published private(set) var closingNotice = false
     let residency: String
     let content: MobileContent?
     let policies: MobilePolicies?
@@ -118,11 +120,17 @@ final class WorkspaceModel: ObservableObject {
         records.unauthorized = expire; assistant.unauthorized = expire; messages.unauthorized = expire
         privacy.unauthorized = expire
         privacy.erased = { [weak self] in self?.completeErasure() }
+        settings?.accountClosing = { [weak self] in self?.endClosingAccount() }
     }
 
     private func completeErasure() {
         signOut()
         erasureNotice = true
+    }
+
+    private func endClosingAccount() {
+        signOut()
+        closingNotice = true
     }
 
     private func expireSession() {
@@ -186,7 +194,7 @@ final class WorkspaceModel: ObservableObject {
     }
     func signIn(email: String, password: String) {
         guard !busy, !email.isEmpty, !password.isEmpty, let auth else { return }
-        erasureNotice = false; erasureInterrupted = false
+        erasureNotice = false; erasureInterrupted = false; closingNotice = false
         requiresExplicitSignIn = true
         run(message: "signInFailed") { [weak self] in
             await auth.signOut()

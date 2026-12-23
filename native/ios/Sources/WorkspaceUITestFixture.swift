@@ -68,7 +68,7 @@ import SwiftUI
         let data = try JSONSerialization.data(withJSONObject: rows)
         return try CareMessageDecoder.history(data, identity: identity, contact: contact, maxItems: 50)
     }
-    func send(identity: Identity, contact: CareContact, text: String) async throws { sent.append(text) }
+    func send(identity: Identity, contact: CareContact, text: String, messageId: String) async throws { sent.append(text) }
 }
 
 @MainActor struct WorkspaceUITestFixture: View {

@@ -10,9 +10,12 @@ struct AppointmentPage { let items: [Appointment]; let next: String? }
 struct HTTPFailure: Error {
     let status: Int?
     let outcome: NativeFailureOutcome?
-    init(status: Int?, outcome: NativeFailureOutcome? = nil) {
+    /// The service's machine-readable refusal code, never its text.
+    let code: String?
+    init(status: Int?, outcome: NativeFailureOutcome? = nil, code: String? = nil) {
         self.status = status
         self.outcome = outcome
+        self.code = code
     }
 }
 
