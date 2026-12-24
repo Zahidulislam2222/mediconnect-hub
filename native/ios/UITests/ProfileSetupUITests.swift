@@ -11,8 +11,8 @@ final class ProfileSetupUITests: XCTestCase {
         XCTAssertTrue(element.isHittable)
     }
     private func submit(_ app: XCUIApplication) {
-        app.textFields["Full name"].tap(); app.textFields["Full name"].typeText("Test person")
-        app.textFields["Email"].tap(); app.textFields["Email"].typeText("test-user@example.test")
+        app.textFields["Full name"].tapAndType("Test person")
+        app.textFields["Email"].tapAndType("test-user@example.test")
         let consent = app.switches.firstMatch; reveal(consent, in: app)
         XCTAssertEqual(consent.value as? String, "0"); XCTAssertFalse(app.buttons["Save profile"].isEnabled)
         consent.tap(); reveal(app.buttons["Save profile"], in: app); app.buttons["Save profile"].tap()

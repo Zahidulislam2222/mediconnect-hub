@@ -72,7 +72,7 @@ final class WorkspaceUITests: XCTestCase {
         let app = launch("doctor", large: true)
         open("clinical-drugs", in: app)
         let field = app.textFields[NativeUITestProtocol.workspaceSearchPrefix + "clinical-drugs"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText("aspirin\n")
+        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tapAndType("aspirin\n")
         expectText("Synthetic clinical-drugs", in: app)
         back(app)
         open("patient-queue", in: app)
@@ -105,7 +105,7 @@ final class WorkspaceUITests: XCTestCase {
         expectText("Synthetic greeting", in: app)
         let input = app.textFields[NativeUITestProtocol.assistantInput].exists
             ? app.textFields[NativeUITestProtocol.assistantInput] : app.textViews[NativeUITestProtocol.assistantInput]
-        XCTAssertTrue(input.waitForExistence(timeout: 5)); input.tap(); input.typeText("Where is my bill?")
+        XCTAssertTrue(input.waitForExistence(timeout: 5)); input.tapAndType("Where is my bill?")
         tapButton(try text(copy, "assistant", "send"), in: app)
         expectText("Synthetic assistant reply", in: app)
         expectText("Where is my bill?", in: app)
@@ -121,7 +121,7 @@ final class WorkspaceUITests: XCTestCase {
         expectText("Synthetic hello", in: app)
         let input = app.textFields[NativeUITestProtocol.messagesInput].exists
             ? app.textFields[NativeUITestProtocol.messagesInput] : app.textViews[NativeUITestProtocol.messagesInput]
-        XCTAssertTrue(input.waitForExistence(timeout: 5)); input.tap(); input.typeText("Synthetic follow-up")
+        XCTAssertTrue(input.waitForExistence(timeout: 5)); input.tapAndType("Synthetic follow-up")
         tapButton(try text(copy, "messages", "send"), in: app)
         expectText("Synthetic follow-up", in: app)
         expectText(try text(copy, "messages", "sent"), in: app)
