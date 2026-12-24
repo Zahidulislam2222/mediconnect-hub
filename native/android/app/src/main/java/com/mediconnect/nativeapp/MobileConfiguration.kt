@@ -19,8 +19,22 @@ data class ProfileContract(val service: String, val readPath: String, val append
 data class CancellationContract(val path: String, val cancellableStatuses: Set<String>, val cancelledStatuses: Set<String>, val maxLookupPages: Int)
 
 data class PatientSettingsContract(val updatePath: String, val maxNameLength: Int)
+data class PatientExportContract(val path: String, val collections: Set<String>, val ownerCollection: String, val maxJsonDepth: Int)
 
 class MobileContract(source: JSONObject, policy: JSONObject) {
+    val patientExport = source.getJSONObject("patientExport").let { row ->
+        val path = row.get("path"); val depth = row.get("maxJsonDepth"); val owner = row.get("ownerCollection")
+        require(path is String && path.matches(Regex("/[A-Za-z0-9/_-]+")) && !path.contains("//") && !path.endsWith('/'))
+        require(depth is Int && depth > 0 && owner is String)
+        val values = row.getJSONArray("collections")
+        val names = (0 until values.length()).map { index ->
+            val name = values.get(index)
+            require(name is String && name.matches(Regex("[A-Za-z][A-Za-z0-9]*")))
+            name
+        }
+        require(names.isNotEmpty() && names.toSet().size == names.size && owner in names)
+        PatientExportContract(path, names.toSet(), owner, depth)
+    }
     val patientSettings = source.getJSONObject("patientSettings").let { row ->
         val path = row.get("updatePath"); val limit = row.get("maxNameLength")
         require(path is String && path.matches(Regex("/[A-Za-z0-9/_-]+")) && !path.contains("//") && !path.endsWith('/'))
@@ -78,6 +92,19 @@ class MobileConfiguration(source: JSONObject, val residency: String) {
     val services = region.getJSONObject("services").let { services ->
         services.keys().asSequence().associateWith { secureBase(services.getString(it)) }
     }
+    /** Optional: Cognito identity pool for direct storage writes (avatar). Blank means the feature is unavailable. */
+    val identityPoolId: String? = region.optString("identityPoolId", "").takeIf { it.isNotEmpty() }?.also {
+        require(it.matches(Regex("[a-z]{2}-[a-z]+-[0-9]:[0-9a-f-]{36}")))
+    }
+    val patientStorage: StorageConfiguration? = region.optJSONObject("patientStorage")?.let { storage ->
+        val endpoint = storage.optString("endpoint", ""); val signingRegion = storage.optString("region", "")
+        if (endpoint.isEmpty() && signingRegion.isEmpty()) null
+        else StorageConfiguration(secureBase(endpoint).also { require(it.encodedPath == "/") },
+            signingRegion.also { require(it.matches(Regex("[a-z]{2}-[a-z]+-[0-9]"))) })
+    }
+    /** Optional public (publishable) payment key; secret keys never belong in the app. */
+    val paymentPublishableKey: String? = source.optJSONObject("payments")?.optString("publishableKey", "")
+        ?.takeIf { it.isNotEmpty() }?.also { require(it.matches(Regex("pk_(test|live)_[A-Za-z0-9]{10,200}"))) }
 
     init {
         require(residency == "US" || residency == "EU")
