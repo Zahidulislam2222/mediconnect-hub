@@ -33,7 +33,7 @@ struct JourneyWelcome: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 Text(journey.brand).font(.title2.weight(.medium))
-                Button(journey.login, action: signIn).buttonStyle(.borderedProminent)
+                Button(journey.login, action: signIn).buttonStyle(content.prominent)
                 NavigationLink(journey.editorial.knowledgeLink) {
                     JourneyLibrary(journey: journey, content: content, kind: .knowledge)
                 }
@@ -58,11 +58,11 @@ struct JourneyWelcome: View {
                         Text(role.number + " · " + role.label)
                         Text(role.title).font(.title2)
                         Text(role.body)
-                        Button(role.action) { demo.role = role.id; demoPresented = true }.buttonStyle(.borderedProminent)
+                        Button(role.action) { demo.role = role.id; demoPresented = true }.buttonStyle(content.prominent)
                     }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
                         .background(content.color("surface"), in: RoundedRectangle(cornerRadius: 24))
                 }
-                Button(journey.login, action: signIn).buttonStyle(.borderedProminent)
+                Button(journey.login, action: signIn).buttonStyle(content.prominent)
             }
             .padding(24).frame(maxWidth: .infinity, alignment: .leading)
         }

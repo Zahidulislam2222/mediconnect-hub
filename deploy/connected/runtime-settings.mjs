@@ -56,6 +56,7 @@ export function validatePublicSettings(input) {
     if (/sk_(?:test|live)_|-----BEGIN [A-Z ]*PRIVATE KEY-----/u.test(raw)) throw new Error('Secret material is forbidden in public configuration');
     if (name.includes('_URL')) origin(raw, name.includes('_WS_URL'));
     if (name.includes('_TIMEOUT_MS') && (!Number.isSafeInteger(Number(raw)) || Number(raw) <= 0 || Number(raw) > 2 ** 31 - 1)) throw new Error(`Invalid public timeout: ${name}`);
+    if (name === 'VITE_SIGN_UP' && !['open', 'closed'].includes(raw)) throw new Error(`Invalid public configuration: ${name}`);
     result[name] = raw;
   }
   for (const label of ['US', 'EU']) {

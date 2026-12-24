@@ -43,7 +43,7 @@ struct ChallengeResponseView: View {
                 }.disabled(busy || SignInChallenge.response(input, value: response) == nil || (input == .totpSetup && setup == nil))
             }
             Button(content.text("cancel")) { response = ""; revealSetup = false; cancel() }
-        }.textFieldStyle(.roundedBorder).buttonStyle(.borderedProminent).disabled(busy)
+        }.textFieldStyle(.roundedBorder).buttonStyle(content.prominent).disabled(busy)
             .onChange(of: choices) { _ in response = "" }
             .onChange(of: setup) { _ in response = ""; revealSetup = false }
             .onChange(of: phase) { value in if value != .active { response = ""; revealSetup = false } }

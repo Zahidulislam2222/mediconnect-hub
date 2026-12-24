@@ -43,6 +43,7 @@ final class WorkspaceModel: ObservableObject {
     private var expiry: Task<Void, Never>?
     private var generation = 0
     var configured: Bool { auth != nil && api != nil }
+    let signUpOpen: Bool
 
     // A non-sensitive logout latch. Credentials remain managed by Amplify/Keychain.
     private var requiresExplicitSignIn: Bool {
@@ -61,12 +62,14 @@ final class WorkspaceModel: ObservableObject {
         var cancellationService: AppointmentCancellationAPI?
         var cancellationPolicy: CancellationContract?
         var features = WorkspaceFeatureSet()
+        var signUpOpen = false
         let services = (try? JSONDecoder().decode(ConfigurationDocument.self, from: BundledAssets.data("mobile-config")))
             .map { Set($0.regions.values.flatMap { $0.services.keys }) } ?? []
         features.contract = try? WorkspaceContract(data: BundledAssets.data("mobile-workspace"), services: services)
         features.copy = try? WorkspaceCopy(data: BundledAssets.data("mobile-workspace-content"))
         do {
             let config = try MobileConfiguration(data: BundledAssets.data("mobile-config"), residency: residency)
+            signUpOpen = config.signUpOpen
             let contract = try MobileContract(data: BundledAssets.data("mobile-contract"), policy: BundledAssets.data("session-policy"))
             let session = try CognitoSession(config: config, contract: contract)
             auth = session
@@ -90,14 +93,15 @@ final class WorkspaceModel: ObservableObject {
         self.init(residency: residency, content: content, policies: policies, auth: auth, api: api,
                   profileService: profileService, cancellationService: cancellationService,
                   cancellationPolicy: cancellationPolicy, signInLatch: StoredSignInLatch(defaults: .standard), settings: settingsEditor,
-                  workspace: features)
+                  workspace: features, signUpOpen: signUpOpen)
     }
 
     // Tests inject services into the same production model without configuring the SDK.
     init(residency: String, content: MobileContent?, policies: MobilePolicies?, auth: WorkspaceSession?,
          api: WorkspaceAppointments?, profileService: ProfileService?, cancellationService: CancellationService?,
          cancellationPolicy: CancellationContract?, signInLatch: ExplicitSignInLatch, settings: PatientSettingsEditor? = nil,
-         workspace: WorkspaceFeatureSet = WorkspaceFeatureSet()) {
+         workspace: WorkspaceFeatureSet = WorkspaceFeatureSet(), signUpOpen: Bool = true) {
+        self.signUpOpen = signUpOpen
         self.residency = residency; self.content = content; self.policies = policies
         workspaceContract = workspace.contract; workspaceCopy = workspace.copy
         records = WorkspaceRecordStore(service: workspace.records, maxItems: workspace.contract?.maxItems ?? 1)
@@ -171,7 +175,7 @@ final class WorkspaceModel: ObservableObject {
         } else { clear(visible: false) }
     }
     func openRegistration() {
-        guard configured, policies != nil else { return }
+        guard configured, signUpOpen, policies != nil else { return }
         requiresExplicitSignIn = true
         recovery.close(); clear(); registration.open()
     }

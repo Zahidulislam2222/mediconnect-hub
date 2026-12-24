@@ -119,6 +119,7 @@ class WorkspaceModel @JvmOverloads constructor(
 
     fun openRegistration() {
         val runtime = runtime ?: return
+        if (!runtime.signUpOpen) return
         runtime.requiresExplicitSignIn = true
         recovery.close(); reset(); registration.open()
     }

@@ -102,6 +102,8 @@ class MobileConfiguration(source: JSONObject, val residency: String) {
         else StorageConfiguration(secureBase(endpoint).also { require(it.encodedPath == "/") },
             signingRegion.also { require(it.matches(Regex("[a-z]{2}-[a-z]+-[0-9]"))) })
     }
+    /** False when the user pools take no public registration, so the app offers none. Without a value it is closed. */
+    val signUpOpen: Boolean = source.optString("signUp", "closed").also { require(it == "open" || it == "closed") } == "open"
     /** Optional public (publishable) payment key; secret keys never belong in the app. */
     val paymentPublishableKey: String? = source.optJSONObject("payments")?.optString("publishableKey", "")
         ?.takeIf { it.isNotEmpty() }?.also { require(it.matches(Regex("pk_(test|live)_[A-Za-z0-9]{10,200}"))) }

@@ -42,6 +42,7 @@ class WorkspaceModelLifetimeTest {
 
     private inner class Fake : WorkspaceServices, SignInSession, ProfileService, WorkspaceAppointments {
         override val sessions: SignInSession get() = this
+        override val signUpOpen = true
         override val profiles: ProfileService get() = this
         override val appointments: WorkspaceAppointments get() = this
         override val contract = MobileContract(read("mobile-contract.json"), read("session-policy.json"))

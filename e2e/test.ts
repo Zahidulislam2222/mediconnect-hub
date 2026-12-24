@@ -69,4 +69,4 @@ export const test = base.extend<{ networkGuard: NetworkGuard; networkIsolation: 
 });
 
 export { expect };
-export type { APIRequestContext, Locator, Page } from '@playwright/test';
+export type { APIRequestContext, Locator, Page, WebSocketRoute } from '@playwright/test';

@@ -1,10 +1,13 @@
 import React from "react";
+import { Link } from "react-router-dom";
 import { User, Building2, ArrowRight, Loader2, Globe } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { publicSiteRoutes } from "@/config/public-site-routing";
+import { signUpContent, signUpOpen } from "@/lib/sign-up-policy";
 
 type Region = "US" | "EU";
 
@@ -123,15 +126,20 @@ export const LoginCard: React.FC<LoginCardProps> = ({
           </form>
 
           <div className="mt-6 text-center text-sm text-muted-foreground">
-            Don't have an account?{" "}
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => setAuthStep("signup")}
-              className="text-primary font-semibold hover:text-primary/80 transition-colors"
-            >
-              Create one now
-            </button>
+            {signUpOpen() ? <>
+              Don't have an account?{" "}
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => setAuthStep("signup")}
+                className="text-primary font-semibold hover:text-primary/80 transition-colors"
+              >
+                Create one now
+              </button>
+            </> : <>
+              {signUpContent.byInvitation}{" "}
+              <Link to={publicSiteRoutes.contact} className="text-primary font-semibold hover:text-primary/80 transition-colors">{signUpContent.askForInvitation}</Link>
+            </>}
           </div>
         </CardContent>
       </Card>

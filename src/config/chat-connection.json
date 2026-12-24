@@ -1,0 +1,8 @@
+{
+  "retrySeconds": [1, 5, 15, 60],
+  "refusedRetrySeconds": 300,
+  "retrySpread": 0.3,
+  "stableSeconds": 60,
+  "watchSeconds": 30,
+  "quietSeconds": 660
+}

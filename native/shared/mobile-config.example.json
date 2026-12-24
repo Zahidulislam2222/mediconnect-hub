@@ -1,6 +1,7 @@
 {
   "requestTimeoutSeconds": 30,
   "maxResponseBytes": 1048576,
+  "signUp": "open",
   "payments": { "publishableKey": "" },
   "regions": {
     "US": {

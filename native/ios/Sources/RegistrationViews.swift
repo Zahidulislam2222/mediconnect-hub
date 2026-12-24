@@ -96,6 +96,6 @@ struct RegistrationView: View {
             }
             if model.state.busy { ProgressView(content.text("loading")) }
             Button(content.text("backToSignIn")) { name = ""; email = ""; password = ""; code = ""; model.close() }
-        }.textFieldStyle(.roundedBorder).buttonStyle(.borderedProminent)
+        }.textFieldStyle(.roundedBorder).buttonStyle(content.prominent)
     }
 }

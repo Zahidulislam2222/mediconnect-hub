@@ -15,7 +15,7 @@ vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('@/lib/chatbot', () => ({ chatbotApi: { sendMessage: vi.fn() } }));
 vi.mock('@/lib/secure-storage', () => ({ SESSION_CLEARED_EVENT: 'test-session-cleared', getUser: () => null, setUser: vi.fn(), markAuthenticated: vi.fn(), clearAllSensitive: vi.fn() }));
-vi.mock('@/config/env', () => ({ publicEnv: (name: string) => `test-${name.toLowerCase()}`, isStaticShowcaseBuild: false, optionalCmsUrl: () => undefined }));
+vi.mock('@/config/env', () => ({ publicEnv: (name: string) => `test-${name.toLowerCase()}`, isStaticShowcaseBuild: false, optionalCmsUrl: () => undefined, signUpSetting: () => 'open' }));
 
 import { MemoryRouter } from 'react-router-dom';
 import { ChatWidget } from '@/components/chat/ChatWidget';

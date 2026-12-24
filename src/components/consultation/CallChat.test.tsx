@@ -1,5 +1,6 @@
 // The chat beside a call: stored by the messages service, looked for again at an interval, and never lost silently.
 import type * as ApiModule from '@/lib/api';
+import type { PushedMessage } from '@/hooks/use-chat-connection';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CallChat } from '@/components/consultation/CallChat';
@@ -9,6 +10,9 @@ import { HttpResponseError, MutationOutcomeUnknownError } from '@/lib/api';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
+/** The live connection of the page: what the service announces, as the page hears it. */
+const live = vi.hoisted(() => ({ handlers: undefined as undefined | { onMessage: (message: PushedMessage) => void; onOpen: () => Promise<boolean> } }));
+vi.mock('@/hooks/use-chat-connection', () => ({ useChatConnection: (_user: string, handlers: typeof live.handlers) => { live.handlers = handlers; return 'live'; } }));
 let history: () => unknown;
 const visits = [{ appointmentId: 'other', patientId: 'pat-9', doctorId: 'doc-9' }, { appointmentId: 'apt-1', patientId: 'pat-1', doctorId: 'doc-1' }];
 beforeEach(() => {
@@ -43,6 +47,30 @@ it.each([['a refusal', new HttpResponseError('no', 403, 'no'), copy.notSent], ['
   fireEvent.click(screen.getByRole('button', { name: copy.tryAgain })); await settle();
   expect(screen.queryByRole('alert')).toBeNull(); expect(screen.getAllByText('important')).toHaveLength(1);
   expect(mocks.post.mock.calls[1][1].messageId).toBe(mocks.post.mock.calls[0][1].messageId);
+});
+const announce = (senderId = 'doc-1') => act(async () => { live.handlers!.onMessage({ type: 'message', senderId, timestamp: '2026-12-24T02:30:00Z' }); await vi.advanceTimersByTimeAsync(0); });
+const looks = () => mocks.get.mock.calls.filter(([path]) => path.startsWith('/chat/history')).length;
+it('shows a line as soon as it is announced, without waiting for the next look, and asks nothing when somebody else wrote', async () => {
+  await open(); const before = looks();
+  history = () => [{ messageId: 'm1', senderId: 'doc-1', text: 'right now', timestamp: '2026-12-24T02:30:00Z' }];
+  await announce('doc-9'); expect(looks()).toBe(before);
+  await announce(); expect(screen.getByText('right now')).toBeInTheDocument(); expect(looks()).toBe(before + 1);
+  await later(settings.refreshSeconds - 1); expect(looks()).toBe(before + 1);
+  await later(1); expect(looks()).toBe(before + 2);
+});
+it('looks once more when a line is announced while an older answer is on its way, and after the connection came back', async () => {
+  await open(); let answer!: (value: unknown) => void;
+  history = () => new Promise(resolve => { answer = resolve; }); await announce(); await announce(); await announce(); const during = looks();
+  history = () => [{ messageId: 'm1', senderId: 'doc-1', text: 'just missed', timestamp: '2026-12-24T02:30:00Z' }];
+  await act(async () => { answer([]); await vi.advanceTimersByTimeAsync(0); });
+  expect(looks()).toBe(during + 1); expect(screen.getByText('just missed')).toBeInTheDocument();
+  await act(async () => { void live.handlers!.onOpen(); await vi.advanceTimersByTimeAsync(0); }); expect(looks()).toBe(during + 2);
+});
+it('does not let announcements undo a pause the service asked for, nor ask again after a refusal', async () => {
+  await open(); history = () => { throw new HttpResponseError('slow down', 429); }; await later(); const before = looks();
+  await announce(); await later(settings.tooManyRequestsSeconds - 1); expect(looks()).toBe(before);
+  history = () => { throw new HttpResponseError('no', 403); }; await later(1); expect(looks()).toBe(before + 1);
+  await announce(); await later(300); expect(looks()).toBe(before + 1);
 });
 it('drops the doubt when the history has the line', async () => {
   mocks.post.mockRejectedValueOnce(new MutationOutcomeUnknownError()); await open(); await write('arrived');

@@ -21,7 +21,7 @@ import { accountClosingState, isAccountClosing } from "@/lib/account-state";
 import { configureSignIn } from "@/lib/configure-sign-in";
 import { endIdentitySession } from "@/lib/end-identity-session";
 import { refusalReason, wantsCredentialUpload } from "@/lib/credential-status";
-import { missingPasswordRules, signUpContent } from "@/lib/sign-up-policy";
+import { missingPasswordRules, signUpContent, signUpOpen } from "@/lib/sign-up-policy";
 import { birthDateContent, isBirthDate } from "@/lib/birth-date";
 import { signInContent } from "@/lib/sign-in-recovery";
 import { confirmOwnProfile, ownProfilePath, readOwnProfile } from "@/lib/own-profile";
@@ -38,6 +38,7 @@ import { forgetSignedInClient, getSignedInClient, rememberSignedInClient } from 
 import { LoginCard } from "@/components/auth/LoginCard";
 import { SignupCard } from "@/components/auth/SignupCard";
 import { ConfirmSignup } from "@/components/auth/ConfirmSignup";
+import { FirstPassword } from "@/components/auth/FirstPassword";
 import { MfaManager } from "@/components/auth/MfaManager";
 import { PasswordReset } from "@/components/auth/PasswordReset";
 import { IdentityVerification } from "@/components/auth/IdentityVerification";
@@ -51,7 +52,7 @@ const checkRefusal = (error: unknown) => rejectionReason(error)
 /** The check was sent and no service answered: it may still be running, so it neither failed nor succeeded. */
 const isUnanswered = (error: unknown) => error instanceof MutationOutcomeUnknownError && !error.reply?.code;
 
-type AuthStep = "login" | "signup" | "confirm-signup" | "mfa-setup" | "mfa-verify" | "identity" | "diploma-upload" | "forgot-password" | "reset-password";
+type AuthStep = "login" | "signup" | "confirm-signup" | "mfa-setup" | "mfa-verify" | "identity" | "diploma-upload" | "forgot-password" | "reset-password" | "new-password";
 type Region = "US" | "EU";
 /** ok: routed; needs-terms: no profile and no terms acceptance for this account; signout: definite failure;
  * retry-later: the service is still starting; replaced: this person was cleared from the page meanwhile. */
@@ -475,9 +476,18 @@ export default function Auth() {
         (error: unknown) => (error as { name?: string } | null)?.name !== 'UserUnAuthenticatedException');
       if (leftover) await endSession();
       sessionClient.current = Amplify.getConfig();
-      const { isSignedIn, nextStep } = await signIn({ username: email, password });
+      await followSignIn(await signIn({ username: email, password }));
+    } catch (error: any) {
+      toast({ variant: "destructive", title: "Login Failed", description: error.message });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /** Opens the step the sign-in service asks for next. */
+  const followSignIn = async ({ isSignedIn, nextStep }: Pick<Awaited<ReturnType<typeof signIn>>, 'isSignedIn' | 'nextStep'>) => {
       if (isSignedIn) {
-        await checkSession(true);
+        if (await checkSession(true) !== 'ok') { setAuthStep("login"); setNewPassword(""); }
       } else if (nextStep.signInStep === 'CONTINUE_SIGN_IN_WITH_TOTP_SETUP') {
         const setupKey = nextStep.totpSetupDetails?.sharedSecret;
         setMfaSetupKey(setupKey || "");
@@ -486,9 +496,25 @@ export default function Auth() {
         setAuthStep("mfa-verify");
       } else if (nextStep.signInStep === 'CONFIRM_SIGN_UP') {
         setAuthStep("confirm-signup");
+      } else if (nextStep.signInStep === 'CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED') {
+        // The first sign-in of an invited person, with the temporary password.
+        setNewPassword("");
+        setAuthStep("new-password");
+      } else {
+        toast({ variant: "destructive", title: signUpContent.unknownStepTitle, description: signUpContent.unknownStepDescription });
       }
+  };
+
+  const handleFirstPassword = async () => {
+    if (!acceptsPassword(newPassword)) return;
+    setLoading(true);
+    try {
+      const next = await confirmSignIn({ challengeResponse: newPassword });
+      setPassword(""); setNewPassword("");
+      await followSignIn(next);
     } catch (error: any) {
-      toast({ variant: "destructive", title: "Login Failed", description: error.message });
+      toast({ variant: "destructive", title: signUpContent.firstPasswordFailedTitle, description: signUpContent.firstPasswordFailedDescription });
+      setPassword(""); setNewPassword(""); setAuthStep("login");
     } finally {
       setLoading(false);
     }
@@ -847,7 +873,7 @@ export default function Auth() {
             <LoginCard userType={userType} setUserType={chooseUserType} selectedRegion={selectedRegion} setSelectedRegion={chooseRegion} email={email} setEmail={setEmail} password={password} setPassword={setPassword} loading={loading} handleLogin={handleLogin} setAuthStep={setAuthStep} />
           )}
 
-          {!isStaticShowcaseBuild && authStep === "signup" && (
+          {!isStaticShowcaseBuild && authStep === "signup" && signUpOpen() && (
             <SignupCard userType={userType} setUserType={chooseUserType} selectedRegion={selectedRegion} setSelectedRegion={chooseRegion} name={name} setName={setName} email={email} setEmail={setEmail} password={password} setPassword={setPassword} birthDate={birthDate} setBirthDate={setBirthDate} loading={loading} handleSignUp={handleSignUp} setAuthStep={setAuthStep} />
           )}
 
@@ -861,6 +887,10 @@ export default function Auth() {
 
           {(authStep === "forgot-password" || authStep === "reset-password") && (
             <PasswordReset authStep={authStep} email={email} setEmail={setEmail} otpValue={otpValue} setOtpValue={setOtpValue} newPassword={newPassword} setNewPassword={setNewPassword} loading={loading} handleForgotPassword={handleForgotPassword} handleResetSubmit={handleResetSubmit} setAuthStep={setAuthStep} />
+          )}
+
+          {authStep === "new-password" && (
+            <FirstPassword value={newPassword} onChange={setNewPassword} loading={loading} onSubmit={handleFirstPassword} />
           )}
 
           {authStep === "identity" && (

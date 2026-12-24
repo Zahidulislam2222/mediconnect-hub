@@ -10,28 +10,26 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { api, HttpResponseError, isTransientFailure, serviceMessage } from "@/lib/api";
-import { authorizedSocketUrl } from '@/lib/socket-ticket';
 import { buildChatMessagePayload, chatMessageText, newMessageId, CHAT_MESSAGE_MAX_LENGTH, MESSAGE_ID_REUSED, type ChatMessagePayload } from "@/lib/chat-contract";
 import { messagesContent as copy, withContactName } from "@/lib/messages-content";
 import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { useChatConnection } from "@/hooks/use-chat-connection";
 import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
 
 interface Contact { id: string; name: string; avatar: string; detail: string }
-interface Message { sentDuringRead?: number; messageId?: string; senderId: string; text?: string; timestamp: string; resource?: { payload?: Array<{ contentString?: unknown }> } }
+interface Message { arrivedLater?: true; messageId?: string; senderId: string; text?: string; timestamp: string; resource?: { payload?: Array<{ contentString?: unknown }> } }
 /** A message of this page that the service has not confirmed; it stays with its own recipient until sent or removed. */
 interface Outgoing { payload: ChatMessagePayload; startedAt: number; state: 'sending' | 'failed' | 'unconfirmed' }
 type Loading = 'loading' | 'ready' | 'failed';
-/**
- * open = the socket is up, but nothing has been pushed yet. The service keeps a message without pushing it when its push
- * address is not configured and does not tell the page, so only a pushed message proves that updates are live (D-31).
- */
-type Connection = 'connecting' | 'open' | 'live' | 'offline';
 
+const inOrder = (messages: Message[]) => messages.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 const isUnauthorized = (error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     return message.includes('401') || message.includes('The user is not authenticated');
 };
+
+const keyOf = (message: Message) => message.messageId ?? `${message.senderId} ${message.timestamp}`;
 
 export default function Messages() {
     const navigate = useNavigate();
@@ -49,12 +47,10 @@ export default function Messages() {
     const [messages, setMessages] = useState<Message[]>([]);
     const [historyState, setHistoryState] = useState<Loading>('ready');
     const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
-    const [connection, setConnection] = useState<Connection>('offline');
     const [inputMessage, setInputMessage] = useState("");
     // The open conversation, read by work that finishes after the user switched contact (T7-22 reviews 1-2).
     const selectedRecipientRef = useRef<string | null>(null);
     const historyRequest = useRef(0);
-    const pushSeen = useRef(false);
 
     // Derived, so no render can show the previous contact's name over the new conversation (T7-23).
     const activeContact = contacts.find(contact => contact.id === selectedRecipientId) ?? null;
@@ -117,59 +113,37 @@ export default function Messages() {
         void loadContacts();
     }, [loadContacts]);
 
-    // --- 2. LIVE UPDATES ---
+    // --- 2. HISTORY ---
     const userId = currentUser?.id;
-    useEffect(() => {
-        if (!userId || !selectedRecipientId) return;
-        let socket: WebSocket | null = null;
-        let cancelled = false;
-        setConnection('connecting');
-        const connect = async () => {
-            const url = await authorizedSocketUrl();
-            if (cancelled) return;
-            socket = new WebSocket(url);
-            socket.onopen = () => { if (!cancelled) setConnection(pushSeen.current ? 'live' : 'open'); };
-            socket.onclose = () => { if (!cancelled) setConnection('offline'); };
-            socket.onmessage = event => {
-                try {
-                    const data = JSON.parse(event.data);
-                    if (cancelled || data.type !== "message") return;
-                    pushSeen.current = true;
-                    setConnection('live');
-                    // Only messages of the conversation on screen are shown.
-                    if (data.senderId !== selectedRecipientId) return;
-                    setMessages(previous => previous.some(m => m.timestamp === data.timestamp && m.text === data.text) ? previous : [...previous, data]);
-                } catch { /* An unreadable event changes nothing. */ }
-            };
-        };
-        connect().catch(() => { if (!cancelled) setConnection('offline'); });
-        return () => {
-            cancelled = true;
-            if (socket && socket.readyState <= WebSocket.OPEN) socket.close();
-        };
-    }, [userId, selectedRecipientId]);
-
-    // --- 3. HISTORY ---
-    /** Returns the loaded messages, or null when they could not be read or another conversation was opened. */
-    const loadHistory = useCallback(async (recipientId: string): Promise<Message[] | null> => {
+    /** Everything the service stored up to this time is on screen, in the conversation it belongs to. */
+    const checked = useRef<{ recipientId: string; at: string } | null>(null);
+    /** Returns the loaded messages, or null when they could not be read or another conversation was opened. `quiet`: a look the
+     * user did not ask for; it shows no loading line, and its failure leaves the conversation as it is. */
+    const loadHistory = useCallback(async (recipientId: string, quiet = false): Promise<Message[] | null> => {
         const request = ++historyRequest.current;
         const current = () => request === historyRequest.current && selectedRecipientRef.current === recipientId;
-        setHistoryState('loading');
+        if (!quiet) setHistoryState('loading');
         try {
             const answer = await api.get(`/chat/history?recipientId=${encodeURIComponent(recipientId)}`);
             if (!Array.isArray(answer)) throw new Error('INVALID_HISTORY');
             if (!current()) return null;
-            // A message sent while this read was under way may be missing from the answer; it stays on screen.
+            // A message just sent or announced may be missing from the answer; it stays on screen, in its place. The answer holds
+            // the latest messages only: one from before them goes, or the messages in between would be missing without a sign.
             const inAnswer = (sent: Message) => answer.some((message: Message) => message.messageId ? message.messageId === sent.messageId
                 : message.senderId === sent.senderId && message.text === sent.text);
-            setMessages(list => [...answer, ...list.filter(message => message.sentDuringRead === request && !inAnswer(message))]);
+            setMessages(list => {
+                const kept = list.filter(message => message.arrivedLater && !(message.timestamp < answer[0]?.timestamp) && !inAnswer(message));
+                return kept.length ? inOrder([...answer, ...kept]) : answer;
+            });
             // An unconfirmed message that the service does have is no longer in doubt.
             const stored = new Set(answer.map((message: Message) => message.messageId));
             setOutgoing(list => list.filter(item => item.state === 'sending' || !stored.has(item.payload.messageId)));
+            // What came later is asked for from here. A message sent or announced since then says nothing about the ones before it.
+            checked.current = { recipientId, at: answer.reduce((latest: string, message: Message) => message.timestamp > latest ? message.timestamp : latest, new Date(0).toISOString()) };
             setHistoryState('ready');
             return answer;
         } catch {
-            if (current()) setHistoryState('failed');
+            if (current() && !quiet) setHistoryState('failed');
             return null;
         }
     }, []);
@@ -178,7 +152,59 @@ export default function Messages() {
         return () => { historyRequest.current++; };
     }, [selectedRecipientId, loadHistory]);
 
+    const shown = useRef(messages);
+    shown.current = messages;
+    /** Reads only what came after the last complete answer, and leaves the list alone when there is nothing. False: it could not be read. */
+    const readMissed = useCallback(async (recipientId: string): Promise<boolean> => {
+        const request = historyRequest.current;
+        let since = checked.current?.recipientId === recipientId ? checked.current.at : new Date(0).toISOString();
+        try {
+            // One answer holds a limited number of messages; the service says when more follow, even if this page is known already.
+            const known = new Set(shown.current.map(keyOf));
+            for (let more = true; more;) {
+                const answer = await api.get(`/chat/history?recipientId=${encodeURIComponent(recipientId)}&since=${encodeURIComponent(since)}`);
+                // Another conversation or a complete read has replaced the list; that read answers for itself.
+                if (selectedRecipientRef.current !== recipientId || historyRequest.current !== request) return true;
+                if (!Array.isArray(answer?.messages) || typeof answer.checkedAt !== 'string') throw new Error('INVALID_HISTORY');
+                const missed: Message[] = answer.messages.filter((message: Message) => !known.has(keyOf(message)));
+                more = answer.more === true;
+                if (more && !(answer.checkedAt > since)) throw new Error('INVALID_HISTORY');
+                since = answer.checkedAt;
+                // Kept at once: a later page that fails is asked for again from here.
+                checked.current = { recipientId, at: since };
+                if (!missed.length) continue;
+                missed.forEach(message => known.add(keyOf(message)));
+                setMessages(list => {
+                    const present = new Set(list.map(keyOf));
+                    const added = missed.filter(message => !present.has(keyOf(message)));
+                    return added.length ? inOrder([...list, ...added.map(message => ({ ...message, arrivedLater: true as const }))]) : list;
+                });
+                setOutgoing(list => list.filter(item => item.state === 'sending' || !missed.some(message => message.messageId === item.payload.messageId)));
+            }
+            return true;
+        } catch { return false; }
+    }, []);
+
     useEffect(() => { messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' }); }, [messages, outgoing]);
+
+    // --- 3. LIVE UPDATES ---
+    const connection = useChatConnection(userId, {
+        // Whatever arrived while there was no connection is read once it stands. That replaces a read under way, which may have
+        // been answered before the last message, so the loading line is then kept until the new answer.
+        onOpen: async () => {
+            const recipient = selectedRecipientRef.current;
+            if (!recipient) return true;
+            if (historyState === 'ready') return readMissed(recipient);
+            return await loadHistory(recipient, historyState !== 'loading') !== null;
+        },
+        onMessage: data => {
+            // Only messages of the conversation on screen are shown.
+            if (data.senderId !== selectedRecipientRef.current) return;
+            // A history answer that was on its way already may lack it, so it is kept like a message sent meanwhile.
+            setMessages(shown => shown.some(message => message.messageId && data.messageId ? message.messageId === data.messageId
+                : message.timestamp === data.timestamp && message.text === data.text) ? shown : inOrder([...shown, { ...data, arrivedLater: true as const }]));
+        },
+    });
 
     // --- 4. SENDING ---
     const nameOf = (recipientId: string) => contacts.find(contact => contact.id === recipientId)?.name || copy.unknownContact;
@@ -198,7 +224,7 @@ export default function Messages() {
             if (selectedRecipientRef.current === payload.recipientId && userId) {
                 // A repeated send can already be in the history that was read in between.
                 setMessages(list => list.some(message => message.messageId === id) ? list
-                    : [...list, { sentDuringRead: historyRequest.current, messageId: id, senderId: userId, text: payload.content, timestamp: answer?.timestamp ?? new Date(startedAt).toISOString() }]);
+                    : inOrder([...list, { arrivedLater: true as const, messageId: id, senderId: userId, text: payload.content, timestamp: answer?.timestamp ?? new Date(startedAt).toISOString() }]));
             }
         } catch (error) {
             // The id already belongs to a different message, so nothing was stored: send once more under a new id.

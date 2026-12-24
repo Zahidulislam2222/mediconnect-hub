@@ -70,6 +70,7 @@ export const PUBLIC_ENV_NAMES = [
   "VITE_S3_EHR_RECORDS_BUCKET_US",
   "VITE_S3_PATIENT_DATA_BUCKET_EU",
   "VITE_S3_PATIENT_DATA_BUCKET_US",
+  "VITE_SIGN_UP",
   "VITE_STAFF_SERVICE_URL_EU",
   "VITE_STAFF_SERVICE_URL_EU_BACKUP",
   "VITE_STAFF_SERVICE_URL_US",
@@ -135,6 +136,7 @@ const rawPublicEnvironment: Record<PublicEnvironmentName, unknown> = {
   VITE_S3_EHR_RECORDS_BUCKET_US: import.meta.env.VITE_S3_EHR_RECORDS_BUCKET_US,
   VITE_S3_PATIENT_DATA_BUCKET_EU: import.meta.env.VITE_S3_PATIENT_DATA_BUCKET_EU,
   VITE_S3_PATIENT_DATA_BUCKET_US: import.meta.env.VITE_S3_PATIENT_DATA_BUCKET_US,
+  VITE_SIGN_UP: import.meta.env.VITE_SIGN_UP,
   VITE_STAFF_SERVICE_URL_EU: import.meta.env.VITE_STAFF_SERVICE_URL_EU,
   VITE_STAFF_SERVICE_URL_EU_BACKUP: import.meta.env.VITE_STAFF_SERVICE_URL_EU_BACKUP,
   VITE_STAFF_SERVICE_URL_US: import.meta.env.VITE_STAFF_SERVICE_URL_US,
@@ -163,6 +165,13 @@ export function publicEnv(name: PublicEnvironmentName): string {
     throw new Error(`Missing or invalid public configuration: ${name}`);
   }
   return parsed.data;
+}
+
+/** Whether people can register themselves. Must match the user pools. A connected build needs the value; local work without one is open. */
+export function signUpSetting(): 'open' | 'closed' {
+  const result = z.enum(['open', 'closed']).safeParse(rawPublicEnvironment.VITE_SIGN_UP || 'open');
+  if (!result.success) throw new Error('Invalid public configuration: VITE_SIGN_UP');
+  return result.data;
 }
 
 /** Backup service endpoints are optional; nonblank configuration is still validated. */

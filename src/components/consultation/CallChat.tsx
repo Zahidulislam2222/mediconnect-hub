@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useChatConnection } from "@/hooks/use-chat-connection";
 import settings from "@/config/call-chat.json";
 import copy from "@/content/call-chat.json";
 import { api, HttpResponseError, isTransientFailure } from "@/lib/api";
@@ -21,8 +22,8 @@ function withNew(shown: StoredMessage[], more: StoredMessage[]) {
 }
 
 /**
- * The chat beside a video call. It uses the same service as the Messages page, so every line is stored, and it asks for new
- * lines at an interval: it does not depend on the live connection, which can be missing (T7-26). `visible`: the person sees
+ * The chat beside a video call. It uses the same service as the Messages page, so every line is stored. It asks for new lines
+ * as soon as the live connection announces one, and at an interval as well, because that connection can be missing (T7-26). `visible`: the person sees
  * the chat now; `onArrival` names how many lines of the other person came in since the chat was opened.
  */
 export function CallChat({ appointmentId, userId, isDoctor, visible = true, onArrival }: {
@@ -36,6 +37,8 @@ export function CallChat({ appointmentId, userId, isDoctor, visible = true, onAr
   const log = useRef<HTMLDivElement>(null);
   const arrival = useRef(onArrival);
   arrival.current = onArrival;
+  const lookNow = useRef<(senderId?: string) => void>(() => undefined);
+  useChatConnection(userId, { onMessage: message => lookNow.current(message.senderId), onOpen: async () => { lookNow.current(); return true; } });
 
   useEffect(() => {
     let gone = false;
@@ -44,8 +47,14 @@ export function CallChat({ appointmentId, userId, isDoctor, visible = true, onAr
     let since: string | null = null; // The service's own time of its last answer.
     const seen = new Set<string>();
     let opened = false;
+    let looking = false;
+    let paused = false; // The service asked for fewer requests: only the interval counts.
+    let announced = false; // Something was announced while an older answer was on its way.
     const look = async () => {
       let wait = settings.refreshSeconds;
+      looking = true;
+      announced = false;
+      paused = false;
       try {
         if (!person) {
           const answer = await api.get(`/appointments?${isDoctor ? "doctorId" : "patientId"}=${encodeURIComponent(userId)}`);
@@ -72,16 +81,27 @@ export function CallChat({ appointmentId, userId, isDoctor, visible = true, onAr
         setOutgoing(list => list.some(item => stored.has(item.payload.messageId)) ? list.filter(item => !stored.has(item.payload.messageId)) : list);
         setProblem(null);
       } catch (error) {
-        if (error instanceof HttpResponseError && error.status === TOO_MANY_REQUESTS) wait = settings.tooManyRequestsSeconds;
+        if (error instanceof HttpResponseError && error.status === TOO_MANY_REQUESTS) { wait = settings.tooManyRequestsSeconds; paused = true; }
         // Without a care link the service refuses every look and records it, so asking again helps nobody.
         const refused = error instanceof HttpResponseError && error.status === REFUSED;
         if (!gone) setProblem(person && !refused ? "refreshFailed" : "unavailable");
-        if (refused) return;
+        if (refused) { lookNow.current = () => undefined; return; }
+        announced = false; // A service in trouble is asked at the interval only.
       }
-      if (!gone) timer = setTimeout(() => void look(), wait * 1000);
+      looking = false;
+      if (gone) return;
+      if (announced) void look();
+      else timer = setTimeout(() => void look(), wait * 1000);
+    };
+    lookNow.current = senderId => {
+      if (paused || (senderId && person && senderId !== person)) return; // Somebody else wrote.
+      announced = true;
+      if (looking) return;
+      clearTimeout(timer);
+      void look();
     };
     void look();
-    return () => { gone = true; clearTimeout(timer); };
+    return () => { gone = true; clearTimeout(timer); lookNow.current = () => undefined; };
   }, [appointmentId, userId, isDoctor]);
 
   // Only the chat scrolls: scrollIntoView would also move the page with the call's own buttons. Somebody who reads older
