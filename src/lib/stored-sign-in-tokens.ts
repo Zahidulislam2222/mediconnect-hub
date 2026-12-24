@@ -10,6 +10,18 @@ export function storedRefreshToken(clientId: string): string | null {
     return localStorage.getItem(`${prefix}.${localStorage.getItem(`${prefix}.LastAuthUser`)}.refreshToken`);
   } catch { return null; }
 }
+/**
+ * What another tab did to the session of this app client. The browser sends the storage event only to the other tabs, and
+ * may send it late, so the stored state decides and not the event.
+ */
+export function changeElsewhere(event: StorageEvent, clientId: string | undefined): 'ended' | 'person' | null {
+  if (event.storageArea !== localStorage || !clientId) return null;
+  const match = event.key === null ? null : TOKEN_KEY.exec(event.key);
+  const cleared = event.key === null;
+  if (!cleared && (match?.[1] !== clientId || (match[2] !== 'refreshToken' && match[2] !== 'LastAuthUser'))) return null;
+  if (storedRefreshToken(clientId) === null) return 'ended';
+  return cleared || match?.[2] === 'LastAuthUser' ? 'person' : null;
+}
 /** Takes the stored session of this app client out of the browser and returns its refresh token. */
 export function takeStoredSession(clientId: string): string | null {
   const refreshToken = storedRefreshToken(clientId);

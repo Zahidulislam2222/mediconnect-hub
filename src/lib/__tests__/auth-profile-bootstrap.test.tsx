@@ -1,5 +1,5 @@
 import { SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type * as RouterModule from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,7 +30,7 @@ vi.mock('aws-amplify/auth', () => ({
   resetPassword: vi.fn(), confirmResetPassword: vi.fn(),
 }));
 vi.mock('@/lib/api', () => ({
-  api: { get: mocks.get, post: mocks.post }, HttpResponseError: mocks.HttpResponseError,
+  api: { get: mocks.get, post: mocks.post }, HttpResponseError: mocks.HttpResponseError, MutationOutcomeUnknownError: class extends Error {}, isRejection: () => false, rejectionReason: () => undefined,
   isTransientFailure: (error: unknown) => error instanceof mocks.TransientError,
 }));
 vi.mock('@/config/session-recovery.json', () => ({ default: { profileReadRetryDelaysMs: [0] } }));
@@ -53,7 +53,11 @@ vi.mock('@/components/auth/MfaManager', () => ({
     <button type="button" onClick={handleMfaVerifyCode}>Test verify code</button>,
 }));
 vi.mock('@/components/auth/PasswordReset', () => ({ PasswordReset: () => null }));
-vi.mock('@/components/auth/IdentityVerification', () => ({ IdentityVerification: () => null }));
+vi.mock('@/components/auth/IdentityVerification', () => ({
+  IdentityVerification: ({ gender, setGender, verificationStatus, handleSubmitIdentity }: { gender: string; setGender: (value: string) => void; verificationStatus: string; handleSubmitIdentity: () => void }) =>
+    <div><p>Test identity step: {gender}, {verificationStatus}</p><button type="button" onClick={() => setGender('male')}>Test choose</button>
+      <button type="button" onClick={handleSubmitIdentity}>Test send pictures</button></div>,
+}));
 vi.mock('@/components/auth/CredentialUpload', () => ({ CredentialUpload: () => null }));
 
 const TEST_EMAIL = 'test-user@example.test';
@@ -64,7 +68,7 @@ const OWN_PROFILE = { patientId: 'test-user', doctorId: 'test-user',
 
 function signedInAs(role: 'patient' | 'doctor') {
   mocks.fetchSession.mockResolvedValue({ tokens: { idToken: {
-    payload: { sub: 'test-user', email: TEST_EMAIL, name: 'Test person', 'cognito:groups': [role] },
+    payload: { sub: 'test-user', email: TEST_EMAIL, name: 'Test person', 'cognito:groups': [role], exp: Math.floor(Date.now() / 1000) + 60 },
     toString: () => 'test-token',
   } } });
 }
@@ -262,12 +266,56 @@ describe.each(['patient', 'doctor'] as const)('Profile bootstrap for %s', role =
     await screen.findByRole('dialog');
     expect(mocks.post).not.toHaveBeenCalled(); expect(mocks.signOut).toHaveBeenCalledTimes(1);
   });
-  it('ends a reloaded session whose service is still starting, with a message', async () => {
+  it('a slow service does not end a session that was there before: the home page of the role offers another try', async () => {
     mocks.get.mockRejectedValue(new mocks.TransientError('TEST_TIMEOUT'));
     await openWithSession(role);
-    await waitFor(() => expect(mocks.signOut).toHaveBeenCalledTimes(1));
-    expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Service is starting' }));
-    expect(mocks.setUser).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith(sessionAccess.home[role], { replace: true }));
+    expect(mocks.signOut).not.toHaveBeenCalled(); expect(mocks.setUser).not.toHaveBeenCalled();
+  });
+  it('a limited profile service does not end it either', async () => {
+    mocks.get.mockRejectedValue(new mocks.HttpResponseError('TEST_LIMIT', 429));
+    await openWithSession(role);
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith(sessionAccess.home[role], { replace: true }));
+    expect(mocks.signOut).not.toHaveBeenCalled();
+  });
+  describe('when the session ends in another tab', () => {
+    const ended = () => act(async () => { window.dispatchEvent(new Event(SESSION_CLEARED_EVENT)); });
+    const unverified = { ...OWN_PROFILE, isIdentityVerified: false, verificationStatus: 'NONE' };
+    it('the identity step goes, with the choice and the result of that person', async () => {
+      mocks.get.mockResolvedValue(unverified); await openWithSession(role);
+      await screen.findByText('Test identity step: unknown, idle');
+      mocks.post.mockRejectedValue(new mocks.HttpResponseError('TEST_REFUSED', 400));
+      fireEvent.click(screen.getByText('Test choose')); fireEvent.click(screen.getByText('Test send pictures'));
+      await screen.findByText('Test identity step: male, failed');
+      await ended();
+      expect(screen.queryByText(/Test identity step/)).toBeNull();
+      // The next person signs in on the same page.
+      mocks.currentUser.mockRejectedValueOnce(noSession()).mockResolvedValue({ userId: 'test-user' });
+      fireEvent.submit(screen.getByRole('form', { name: 'Test sign-in' }));
+      expect(await screen.findByText('Test identity step: unknown, idle')).toBeInTheDocument();
+    });
+    it('an answer to the pictures that comes later opens nothing', async () => {
+      mocks.get.mockResolvedValue(unverified); await openWithSession(role); await screen.findByText(/Test identity step/);
+      let answer: (value: unknown) => void = () => {}; mocks.post.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+      fireEvent.click(screen.getByText('Test send pictures')); await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+      await ended(); mocks.toast.mockClear();
+      await act(async () => { answer({ verified: true }); });
+      expect(mocks.toast).not.toHaveBeenCalled(); expect(screen.getByRole('form', { name: 'Test sign-in' })).toBeInTheDocument();
+    });
+    it.each([['somebody else', 'other-user', 0], ['the same person', 'test-user', 1]])('a first sign-in is not registered with the session of %s', async (_who, stored, ended_) => {
+      let refuse: (error: unknown) => void = () => {}; mocks.get.mockImplementation(() => new Promise((_resolve, reject) => { refuse = reject; }));
+      await loginPending(role); await ended(); mocks.signOut.mockClear();
+      mocks.currentUser.mockResolvedValue({ userId: stored });
+      await act(async () => { refuse(new mocks.HttpResponseError('TEST_NOT_FOUND', 404)); });
+      await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Sign-in not completed' })));
+      expect(mocks.post).not.toHaveBeenCalled(); expect(mocks.setUser).not.toHaveBeenCalled(); expect(mocks.signOut).toHaveBeenCalledTimes(ended_);
+    });
+    it('a profile that is read later is not taken over and ends nobody else\'s session', async () => {
+      let answer: (value: unknown) => void = () => {}; mocks.get.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+      await openWithSession(role); await ended();
+      await act(async () => { answer(OWN_PROFILE); });
+      expect(mocks.setUser).not.toHaveBeenCalled(); expect(mocks.navigate).not.toHaveBeenCalled(); expect(mocks.signOut).not.toHaveBeenCalled();
+    });
   });
   it('ends a reloaded session after a definite refusal without a sign-in message', async () => {
     mocks.get.mockRejectedValue(new mocks.HttpResponseError('TEST_FORBIDDEN', 403));

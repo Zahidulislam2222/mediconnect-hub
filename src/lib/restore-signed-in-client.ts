@@ -6,13 +6,14 @@ import { endIdentitySession, refuseLateRefresh } from './end-identity-session';
 import { clearAllSensitive } from './secure-storage';
 import { idleSignOutMs } from './session-policy';
 import { clientIdFor, forgetSignedInClient, getSignedInClient, isRememberedSessionIdle } from './signed-in-client';
-import { removeStoredTokens } from './stored-sign-in-tokens';
+import { changeElsewhere, removeStoredTokens } from './stored-sign-in-tokens';
 
 /**
  * Restores the app client of the remembered sign-in before Amplify reads its stored tokens (T8-90), and forgets the
  * marker when that client's session signs out. A sign-out under another client (a sign-in page re-pointed Amplify)
  * leaves the remembered session alone, because its tokens are still stored. Tokens of any other client are removed: no
- * page can use, refresh or sign out those. Returns the listener's unsubscribe.
+ * page can use, refresh or sign out those. A sign-out or another person's sign-in in one tab makes every other tab forget its
+ * person, on public pages too, where the assistant's conversation would stay. Returns the listeners' unsubscribe.
  */
 export function restoreSignedInClient(): () => void {
   refuseLateRefresh();
@@ -29,7 +30,12 @@ export function restoreSignedInClient(): () => void {
     configureSignIn(getAwsConfig());
   }
   removeStoredTokens(Amplify.getConfig().Auth?.Cognito?.userPoolClientId);
-  return Hub.listen('auth', ({ payload }) => {
+  const onStorage = (event: StorageEvent) => {
+    // Only this tab's memory goes; an accepted sign-up in the shared storage belongs to whoever signs in there.
+    if (changeElsewhere(event, Amplify.getConfig().Auth?.Cognito?.userPoolClientId)) clearAllSensitive({ keepPendingAcceptance: true });
+  };
+  window.addEventListener('storage', onStorage);
+  const stopListening = Hub.listen('auth', ({ payload }) => {
     if (payload.event !== 'signedOut') return;
     const current = getSignedInClient();
     if (!current) { removeStoredTokens(); return; }
@@ -37,6 +43,7 @@ export function restoreSignedInClient(): () => void {
     try { rememberedClientId = clientIdFor(current); } catch { forgetSignedInClient(); removeStoredTokens(); return; }
     if (Amplify.getConfig().Auth?.Cognito?.userPoolClientId === rememberedClientId) { forgetSignedInClient(); removeStoredTokens(); }
   });
+  return () => { window.removeEventListener('storage', onStorage); stopListening(); };
 }
 
 /**

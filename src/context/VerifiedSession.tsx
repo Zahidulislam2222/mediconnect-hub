@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
+import { Amplify } from 'aws-amplify';
 import { fetchAuthSession } from 'aws-amplify/auth';
 import { Hub } from 'aws-amplify/utils';
 import { Button } from '@/components/ui/button';
@@ -10,6 +11,7 @@ import { confirmOwnProfile, isOwnProfileConfirmed, readOwnProfile } from '@/lib/
 import { isProfileMissing, verifyOwnProfile } from '@/lib/profile-bootstrap';
 import { clearAllSensitive, getUser, SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
 import { forgetOtherPerson, signInAs } from '@/lib/signed-in-person';
+import { changeElsewhere } from '@/lib/stored-sign-in-tokens';
 import { identityFromToken, sessionAccess, type SessionIdentity, type SessionRefusal } from '@/lib/session-identity';
 
 const SessionContext = createContext<SessionIdentity | null>(null);
@@ -33,6 +35,7 @@ export function VerifiedSession({ children }: { children: ReactNode }) {
     let mounted = true;
     let generation = 0;
     let expiry: ReturnType<typeof setTimeout> | undefined;
+    let mayBeNew = false; // For "try again": the last check was about a person who came from another tab.
     const invalidate = () => {
       generation++;
       clearTimeout(expiry);
@@ -46,7 +49,9 @@ export function VerifiedSession({ children }: { children: ReactNode }) {
       await endIdentitySession();
       invalidate(); clearAllSensitive();
     };
-    const refresh = async () => {
+    /** `elsewhere`: another tab changed the person and may still be creating the profile, so that session is not ended here. */
+    const refresh = async (elsewhere = false) => {
+      mayBeNew = elsewhere;
       let current = ++generation;
       const stale = () => !mounted || generation !== current;
       try {
@@ -78,7 +83,7 @@ export function VerifiedSession({ children }: { children: ReactNode }) {
       } catch (error) {
         if (stale()) return;
         const code = error instanceof Error ? error.message : '';
-        if (isUnanswered(error)) { setIdentity(null); setView('unavailable'); }
+        if (isUnanswered(error) || (elsewhere && isProfileMissing(error))) { setIdentity(null); setView('unavailable'); }
         else if (code === 'MFA_REQUIRED') void refuse('mfa');
         else if (code === 'AMBIGUOUS_ROLE') void refuse('account-roles');
         else if (isProfileMissing(error)) void refuse('profile-missing');
@@ -86,14 +91,22 @@ export function VerifiedSession({ children }: { children: ReactNode }) {
         else { invalidate(); clearAllSensitive(); }
       }
     };
-    check.current = () => { setView('checking'); void refresh(); };
+    check.current = () => { setView('checking'); void refresh(mayBeNew); };
     window.addEventListener(SESSION_CLEARED_EVENT, invalidate);
     const unsubscribe = Hub.listen('auth', ({ payload }) => {
       if (endsSession(payload)) { invalidate(); clearAllSensitive(); }
       if (payload.event === 'signedIn' || payload.event === 'tokenRefresh' || isRefusedLateRefresh(payload)) void refresh();
     });
+    // A sign-out in one tab ends the pages of all tabs, also a running video call (public pages: restore-signed-in-client.ts).
+    const onStorage = (event: StorageEvent) => {
+      const change = changeElsewhere(event, Amplify.getConfig().Auth?.Cognito?.userPoolClientId);
+      if (change === 'ended') { invalidate(); clearAllSensitive({ keepPendingAcceptance: true }); }
+      if (change === 'person') { clearAllSensitive({ keepPendingAcceptance: true }); setView('checking'); void refresh(true); }
+    };
+    window.addEventListener('storage', onStorage);
     void refresh();
     return () => {
+      window.removeEventListener('storage', onStorage);
       mounted = false; generation++; clearTimeout(expiry); unsubscribe();
       window.removeEventListener(SESSION_CLEARED_EVENT, invalidate);
     };

@@ -101,6 +101,19 @@ test('a sign-out that the service refuses ends in this browser and says so', asy
   expect(revokes).toBe(sessionLimits.signOutAttempts);
   expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.endsWith('Token')))).toEqual([]);
 });
+test('a sign-out in one tab ends the pages of the other tabs', async ({ page }) => {
+  await openSignedIn(page, { role: 'patient' });
+  await page.goto('/consultation');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  const other = await page.context().newPage();
+  await openSignedIn(other, { role: 'patient' });
+  await other.goto('/patient-dashboard');
+  await expect(other.getByRole('main')).toBeVisible();
+  expect(pathOf(page.url())).toBe('/consultation');
+  await other.locator('button').filter({ has: other.locator('svg.lucide-log-out') }).first().click();
+  await expect.poll(() => pathOf(other.url())).toBe('/auth');
+  await expect.poll(() => pathOf(page.url())).toBe('/auth');
+});
 test('"Sign out" on the screen of an unavailable account ends the session', async ({ page }) => {
   await openSignedIn(page, { role: 'patient', reply: ({ path }) => path.startsWith('/patients/') ? { status: 503, body: { error: 'down' } } : undefined });
   await page.goto('/patient-dashboard');

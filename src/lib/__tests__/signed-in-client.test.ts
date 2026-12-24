@@ -28,6 +28,8 @@ let getAwsConfig: typeof import('@/aws-config')['getAwsConfig'];
 let restoreSignedInClient: typeof import('@/lib/restore-signed-in-client')['restoreSignedInClient'];
 let endIdleSession: typeof import('@/lib/restore-signed-in-client')['endIdleSession'];
 let marker: Marker;
+/** Listeners of the window outlive a test unless they are removed. */
+let stops: (() => void)[] = [];
 
 const ENV_NAMES = ['VITE_COGNITO_USER_POOL_ID', 'VITE_COGNITO_IDENTITY_POOL_ID', 'VITE_S3_PATIENT_DATA_BUCKET',
   'VITE_AWS_REGION', 'VITE_COGNITO_CLIENT_PATIENT', 'VITE_COGNITO_CLIENT_DOCTOR', 'VITE_COGNITO_CLIENT_ADMIN',
@@ -45,7 +47,9 @@ async function load(unset: string[] = []) {
   ({ SIGNED_IN_CLIENT_KEY, clientIdFor, forgetSignedInClient, getSignedInClient, rememberSignedInClient, usesIdentityPool }
     = marker = await import('@/lib/signed-in-client'));
   ({ getAwsConfig } = await import('@/aws-config'));
-  ({ restoreSignedInClient, endIdleSession } = await import('@/lib/restore-signed-in-client'));
+  const restore = await import('@/lib/restore-signed-in-client');
+  endIdleSession = restore.endIdleSession;
+  restoreSignedInClient = () => { const stop = restore.restoreSignedInClient(); stops.push(stop); return stop; };
 }
 
 beforeEach(async () => {
@@ -53,7 +57,7 @@ beforeEach(async () => {
   mocks.config = {}; mocks.listeners = []; mocks.signOut.mockReset(); mocks.signOut.mockResolvedValue(undefined);
   await load();
 });
-afterEach(() => { vi.unstubAllEnvs(); localStorage.clear(); });
+afterEach(() => { stops.forEach(stop => stop()); stops = []; vi.unstubAllEnvs(); localStorage.clear(); });
 
 describe('signed-in client marker', () => {
   it('remembers, reads and forgets only kind and region', () => {
@@ -146,6 +150,22 @@ describe('restoring the client on page load', () => {
     restoreSignedInClient();
     mocks.listeners.forEach(listener => listener({ payload: { event: 'tokenRefresh' } }));
     expect(getSignedInClient()).not.toBeNull();
+  });
+
+  it('a sign-out or another person in another tab clears this tab on every page, and an accepted sign-up stays', () => {
+    const stop = restoreSignedInClient(), cleared = vi.fn();
+    window.addEventListener('mediconnect:session-cleared', cleared);
+    const prefix = 'CognitoIdentityServiceProvider.test-client-patient-us';
+    const elsewhere = (name: string) => window.dispatchEvent(new StorageEvent('storage', { key: `${prefix}.${name}`, storageArea: localStorage }));
+    localStorage.setItem('pending_consent', 'kept');
+    localStorage.setItem(`${prefix}.LastAuthUser`, 'b'); localStorage.setItem(`${prefix}.b.refreshToken`, 'token');
+    elsewhere('b.refreshToken'); elsewhere('b.accessToken'); expect(cleared).not.toHaveBeenCalled();
+    elsewhere('LastAuthUser'); expect(cleared).toHaveBeenCalledTimes(1);
+    localStorage.removeItem(`${prefix}.b.refreshToken`);
+    elsewhere('b.refreshToken'); expect(cleared).toHaveBeenCalledTimes(2);
+    expect(localStorage.getItem('pending_consent')).toBe('kept');
+    stop(); elsewhere('b.refreshToken'); expect(cleared).toHaveBeenCalledTimes(2);
+    window.removeEventListener('mediconnect:session-cleared', cleared);
   });
 });
 

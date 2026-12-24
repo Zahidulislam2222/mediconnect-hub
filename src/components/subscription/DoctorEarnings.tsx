@@ -65,7 +65,8 @@ export function DoctorEarnings() {
     const [rateLoading, setRateLoading] = useState(false);
     const mounted = useRef(true);
 
-    const loadData = useCallback(async () => {
+    /** `keep`: the card is known to be right, so a failed read leaves it. */
+    const loadData = useCallback(async ({ keep = false } = {}) => {
         try {
             const [tierAnswer, earningsAnswer] = await Promise.all([
                 doctorSubscriptionApi.getTier(),
@@ -79,7 +80,7 @@ export function DoctorEarnings() {
         } catch (error) {
             // Includes a 404 from a service that does not offer these routes yet: no toast, an honest card instead.
             // A 403 is the service's answer to a doctor who is not verified yet; trying again would not help.
-            if (mounted.current) setLoad({ state: isRejection(error) && error.status === 403 ? 'not-approved' : 'unavailable' });
+            if (mounted.current && !keep) setLoad({ state: isRejection(error) && error.status === 403 ? 'not-approved' : 'unavailable' });
         }
     }, []);
 
@@ -100,7 +101,9 @@ export function DoctorEarnings() {
             const answer = z.object({ newRate: amount }).parse(await doctorSubscriptionApi.updateRate(rate));
             if (answer.newRate !== rate) throw new Error('RATE_RESPONSE_MISMATCH');
             toast({ title: copy.rateUpdatedTitle, description: copy.rateUpdatedTemplate.replace('{amount}', formatMoney(rate)) });
-            await loadData();
+            if (!mounted.current) return;
+            setLoad(card => card.state === 'ready' ? { ...card, tier: { ...card.tier, consultationFee: answer.newRate } } : card);
+            await loadData({ keep: true });
         } catch (error) {
             toast(isRejection(error)
                 ? { title: copy.rateRejectedTitle, description: rejectionReason(error) ?? copy.rateRejectedDescription, variant: 'destructive' }
@@ -135,6 +138,7 @@ export function DoctorEarnings() {
                 </CardHeader>
                 <CardContent>
                     <p className="text-sm text-muted-foreground">{notApproved ? copy.earningsNotApprovedDescription : copy.earningsUnavailableDescription}</p>
+                    {!notApproved && <Button variant="outline" size="sm" className="mt-3 rounded-xl" onClick={() => { setLoad({ state: 'loading' }); void loadData(); }}>{copy.retry}</Button>}
                 </CardContent>
             </Card>
         );

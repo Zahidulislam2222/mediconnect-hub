@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Amplify } from 'aws-amplify';
 import { VerifiedSession, VerifiedRole } from '@/context/VerifiedSession';
-import { clearAllSensitive, getUser, setUser } from '@/lib/secure-storage';
+import { sessionAccess } from '@/lib/session-identity';
+import { clearAllSensitive, getUser, SESSION_CLEARED_EVENT, setUser } from '@/lib/secure-storage';
 import { confirmOwnProfile } from '@/lib/own-profile';
 import { HttpResponseError, MutationOutcomeUnknownError } from '@/lib/api';
 import { noteUnconfirmedBooking, unconfirmedBooking } from '@/lib/unconfirmed-booking';
@@ -71,6 +73,45 @@ describe('Identity-provider session boundary', () => {
     mocks.session.mockResolvedValue({});
     await failure(Object.assign(new Error('SESSION_ENDED'), { name: 'SessionEndedException' }));
     await screen.findByText('Authentication required'); expect(unconfirmedBooking()).toBeNull();
+  });
+  describe('another tab of the same browser', () => {
+    const CLIENT = 'CognitoIdentityServiceProvider.testclient', TOKEN = `${CLIENT}.test-user.refreshToken`;
+    const elsewhere = (key: string | null, storageArea = localStorage) => act(async () => { window.dispatchEvent(new StorageEvent('storage', { key, storageArea })); });
+    beforeEach(async () => {
+      Amplify.configure({ Auth: { Cognito: { userPoolId: 'us-east-1_TESTPOOL', userPoolClientId: 'testclient' } } });
+      localStorage.setItem(`${CLIENT}.LastAuthUser`, 'test-user'); localStorage.setItem(TOKEN, 'refresh');
+      mocks.session.mockResolvedValue(session(['admin'])); view(); await screen.findByText('Private administration');
+    });
+    afterEach(() => { Amplify.configure({}); });
+    it.each([[TOKEN], [null]])('a sign-out there ends the page here at once (%s)', async key => {
+      localStorage.clear(); localStorage.setItem('pending_consent', 'kept');
+      const left = vi.fn(); window.addEventListener(SESSION_CLEARED_EVENT, left);
+      await elsewhere(key);
+      expect(screen.getByText('Authentication required')).toBeInTheDocument(); expect(getUser()).toBeNull();
+      expect(left).toHaveBeenCalled(); window.removeEventListener(SESSION_CLEARED_EVENT, left);
+      expect(localStorage.getItem('pending_consent')).toBe('kept');
+    });
+    it('a renewed token, another app client, another key or another storage changes nothing', async () => {
+      localStorage.setItem(TOKEN, 'renewed'); await elsewhere(TOKEN);
+      localStorage.clear();
+      await elsewhere('CognitoIdentityServiceProvider.other.test-user.refreshToken'); await elsewhere('userRegion'); await elsewhere(TOKEN, sessionStorage);
+      expect(screen.getByText('Private administration')).toBeInTheDocument(); expect(mocks.session).toHaveBeenCalledTimes(1);
+    });
+    it('another person signing in there is checked here', async () => {
+      localStorage.setItem(`${CLIENT}.LastAuthUser`, 'other'); localStorage.setItem(`${CLIENT}.other.refreshToken`, 'refresh');
+      mocks.session.mockResolvedValue(session(['patient'])); await elsewhere(`${CLIENT}.LastAuthUser`);
+      await screen.findByText('Patient route');
+    });
+    it('a new person whose profile is still being created there keeps the session and the accepted sign-up', async () => {
+      localStorage.setItem('pending_consent', 'kept');
+      localStorage.setItem(`${CLIENT}.LastAuthUser`, 'other'); localStorage.setItem(`${CLIENT}.other.refreshToken`, 'refresh');
+      mocks.session.mockResolvedValue(session(['patient'])); mocks.get.mockRejectedValue(new HttpResponseError('404_NOT_FOUND', 404));
+      await elsewhere(`${CLIENT}.LastAuthUser`);
+      expect(await screen.findByText(sessionAccess.unavailableTitle)).toBeInTheDocument();
+      await act(async () => { fireEvent.click(screen.getByText(sessionAccess.retryLabel)); });
+      expect(await screen.findByText(sessionAccess.unavailableTitle)).toBeInTheDocument();
+      expect(localStorage.getItem(`${CLIENT}.other.refreshToken`)).toBe('refresh'); expect(localStorage.getItem('pending_consent')).toBe('kept');
+    });
   });
   it('takes the page of the person before away while the profile of the new person is read', async () => {
     mocks.session.mockResolvedValue(session(['patient']));

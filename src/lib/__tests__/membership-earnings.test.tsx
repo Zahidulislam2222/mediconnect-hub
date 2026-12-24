@@ -218,6 +218,23 @@ describe('doctor earnings', () => {
     expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: copy.rateInvalidTitle }));
   });
 
+  it('shows a saved rate even when reading the card again fails (D-58)', async () => {
+    serve({ payouts: [], summary: null }); await renderEarnings();
+    fireEvent.change(await screen.findByLabelText(copy.rateLabel), { target: { value: '70' } });
+    mocks.put.mockImplementation(async () => { serve(new HttpResponseError('DOWN', 503)); return { newRate: 70 }; });
+    fireEvent.click(screen.getByRole('button', { name: copy.rateSubmit }));
+    expect(await screen.findByText('$70.00')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: copy.rateSubmit })).toBeDisabled());
+    expect(screen.queryByText(copy.earningsUnavailableTitle)).toBeNull();
+  });
+
+  it('the unavailable card can be tried again', async () => {
+    serve(new HttpResponseError('DOWN', 503)); await renderEarnings();
+    const retry = await screen.findByRole('button', { name: copy.retry });
+    serve({ payouts: [], summary: null }); fireEvent.click(retry);
+    expect(await screen.findByText('$60.00')).toBeInTheDocument();
+  });
+
   it('confirms a rate change only when the service echoes the new rate', async () => {
     serve({ payouts: [], summary: null });
     mocks.put.mockResolvedValueOnce({ message: 'Rate updated', newRate: 70 });

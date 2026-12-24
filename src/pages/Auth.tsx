@@ -29,7 +29,7 @@ import { identityFromToken, isUnusableSession, sessionAccess, sessionRefusalNoti
 import { isProfileMissing, verifyOwnProfile } from "@/lib/profile-bootstrap";
 import { publicEnv, isProductionBuild, isStaticShowcaseBuild } from "@/config/env";
 import { ShowcaseSignInNotice } from "@/components/auth/ShowcaseSignInNotice";
-import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { getUser, clearAllSensitive, SESSION_CLEARED_EVENT } from "@/lib/secure-storage";
 import { forgetOtherPerson, signInAs, storeOwnProfile } from "@/lib/signed-in-person";
 import { getAwsConfig, getRegionalResources } from "../aws-config";
 import { forgetSignedInClient, getSignedInClient, rememberSignedInClient } from "@/lib/signed-in-client";
@@ -43,9 +43,10 @@ import { PasswordReset } from "@/components/auth/PasswordReset";
 import { IdentityVerification } from "@/components/auth/IdentityVerification";
 import { CredentialUpload } from "@/components/auth/CredentialUpload";
 
+const TOO_MANY_REQUESTS = 429;
 /** Why an identity or diploma check was refused; the hourly limit of these checks (429) says when to try again. */
 const checkRefusal = (error: unknown) => rejectionReason(error)
-  ?? (error instanceof HttpResponseError && error.status === 429 ? error.serverReason : undefined);
+  ?? (error instanceof HttpResponseError && error.status === TOO_MANY_REQUESTS ? error.serverReason : undefined);
 
 /** The check was sent and no service answered: it may still be running, so it neither failed nor succeeded. */
 const isUnanswered = (error: unknown) => error instanceof MutationOutcomeUnknownError && !error.reply?.code;
@@ -53,8 +54,8 @@ const isUnanswered = (error: unknown) => error instanceof MutationOutcomeUnknown
 type AuthStep = "login" | "signup" | "confirm-signup" | "mfa-setup" | "mfa-verify" | "identity" | "diploma-upload" | "forgot-password" | "reset-password";
 type Region = "US" | "EU";
 /** ok: routed; needs-terms: no profile and no terms acceptance for this account; signout: definite failure;
- * retry-later: the service is still starting. Every outcome except ok ends the session. */
-type VerifyOutcome = 'ok' | 'needs-terms' | 'signout' | 'retry-later';
+ * retry-later: the service is still starting; replaced: this person was cleared from the page meanwhile. */
+type VerifyOutcome = 'ok' | 'needs-terms' | 'signout' | 'retry-later' | 'replaced';
 
 interface PatientProfile {
   patientId?: string;
@@ -159,6 +160,20 @@ export default function Auth() {
     if (portalFirst) void checkPortalSession(); else void checkSession();
   }, [portalFirst]);
 
+  // Counts the persons of this page: an answer for a session that ended meanwhile, perhaps in another tab, is ignored.
+  const person = useRef(0);
+  // Nothing that person chose, sent or was told stays on this page.
+  useEffect(() => {
+    const forget = () => {
+      person.current++;
+      setSelfieImage(null); setIdImage(null); setDiplomaFile(null); setGender("unknown");
+      setVerificationStatus("idle"); setStatusMessage(""); setDiplomaUnanswered(false); setUploadReason(null);
+      setAuthStep(step => step === 'identity' || step === 'diploma-upload' ? 'login' : step);
+    };
+    window.addEventListener(SESSION_CLEARED_EVENT, forget);
+    return () => window.removeEventListener(SESSION_CLEARED_EVENT, forget);
+  }, []);
+
   /** Sends a usable admin or staff session to its own home page; otherwise forgets it and looks for a normal session. */
   async function checkPortalSession() {
     try {
@@ -230,8 +245,8 @@ export default function Auth() {
   };
 
   /**
-   * Loads the signed-in account and routes it. Any outcome other than ok ends the session, so a half-finished
-   * sign-in is never left on a shared device (dashboards accept any Cognito session). A missing terms acceptance
+   * Loads the signed-in account and routes it. Any outcome other than ok ends the session (except a slow service for a session
+   * that was there before), so a half-finished sign-in is never left on a shared device (dashboards accept any Cognito session). A missing terms acceptance
    * opens the terms dialog after sign-out (T8-32); a service that is still starting gets its own message (T8-34).
    * Returns the outcome so callers can reset their step.
    */
@@ -258,6 +273,21 @@ export default function Auth() {
       const token = session.tokens?.idToken?.toString();
       if (!token) throw new Error('SESSION_WITHOUT_TOKEN');
       const outcome = await strictVerifyAndRedirect(user.userId, token, isFreshLogin);
+      if (outcome === 'replaced') {
+        if (isFreshLogin) {
+          // The person sees the sign-in form again, so their own session must not stay behind; somebody else's is left alone.
+          if ((await getCurrentUser().catch(() => null))?.userId === user.userId) await endSession();
+          toast({ variant: "destructive", title: signInContent.notCompletedTitle, description: signInContent.notCompletedDescription });
+        }
+        return outcome;
+      }
+      if (outcome === 'retry-later' && !isFreshLogin) {
+        // Nobody signed in just now, so a slow service ends nothing: this session may be in a call in another tab. The home
+        // page of the role says that the account cannot be read and offers another try or a sign-out.
+        const { role } = identityFromToken(session.tokens?.idToken?.payload);
+        if (mounted.current) navigate(sessionAccess.home[role], { replace: true });
+        return outcome;
+      }
       if (outcome !== 'ok') {
         await endSession();
         if (outcome === 'needs-terms') {
@@ -284,6 +314,7 @@ export default function Auth() {
   }
 
   const strictVerifyAndRedirect = async (userId: string, token: string, isFreshLogin: boolean = false): Promise<VerifyOutcome> => {
+    const asked = person.current;
     try {
       let profile: PatientProfile | DoctorProfile | null = null;
       let roleKey = "";
@@ -309,6 +340,8 @@ export default function Auth() {
       } catch (error) {
         // Only an explicit missing-profile response permits registration.
         if (!isProfileMissing(error) || !isFreshLogin) throw error;
+        // The session may belong to somebody else by now: nobody is registered or asked for terms with it.
+        if (asked !== person.current) return 'replaced';
         if (!tokenEmail) return 'signout';
         const consentDetails = getPendingAcceptance(tokenEmail);
         if (!consentDetails) {
@@ -334,6 +367,7 @@ export default function Auth() {
         verifyOwnProfile(data, userId, role);
       }
       verifyOwnProfile(data, userId, role);
+      if (asked !== person.current) return 'replaced';
       // Before the profile is confirmed, because clearing forgets that too. A fresh sign-in also ends a finished sign-up.
       forgetOtherPerson(userId, { always: isFreshLogin });
       // The date typed at sign-up is not stored in the browser, so a reload before the first sign-in loses it.
@@ -386,7 +420,8 @@ export default function Auth() {
 
     } catch (e) {
       console.error("Verification Error", errorName(e));
-      return isTransientFailure(e) ? 'retry-later' : 'signout';
+      if (asked !== person.current) return 'replaced';
+      return isTransientFailure(e) || (!isFreshLogin && e instanceof HttpResponseError && e.status === TOO_MANY_REQUESTS) ? 'retry-later' : 'signout';
     }
   };
 
@@ -415,8 +450,10 @@ export default function Auth() {
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, type: 'selfie' | 'id') => {
     if (e.target.files?.[0]) {
       setImageProcessing(true);
+      const asked = person.current;
       try {
         const base64 = await processImage(e.target.files[0]);
+        if (asked !== person.current) return;
         type === 'selfie' ? setSelfieImage(base64) : setIdImage(base64);
       } catch (err) {
         toast({ variant: "destructive", title: "Image Error", description: "File too large." });
@@ -549,29 +586,33 @@ export default function Auth() {
   };
 
   const identityConfirmed = () => {
+    const asked = person.current;
     setVerificationStatus("success");
     const known = getUser<{ id: string }>();
     if (known) storeOwnProfile(known.id, { isIdentityVerified: true });
     toast({ title: "Verified", description: "Biometrics match." });
-    setTimeout(() => { userType === 'provider' ? setAuthStep("diploma-upload") : navigate("/patient-dashboard"); }, 1500);
+    setTimeout(() => { if (asked !== person.current) return; userType === 'provider' ? setAuthStep("diploma-upload") : navigate("/patient-dashboard"); }, 1500);
   };
 
   /** Looks whether a check that gave no answer in time has succeeded since; sending the photos again would use up a try. */
   const checkIdentityResult = async () => {
+    const asked = person.current;
     setLoading(true);
     try {
       const { userId } = await getCurrentUser();
       const profile: any = await api.get(ownProfilePath(userType === 'provider' ? 'doctor' : 'patient', userId));
+      if (asked !== person.current) return;
       if (profile?.isIdentityVerified || profile?.identityStatus === 'VERIFIED') identityConfirmed();
       else setStatusMessage(signInContent.identityStillUnknown);
     } catch {
-      setStatusMessage(signInContent.identityStillUnknown);
+      if (asked === person.current) setStatusMessage(signInContent.identityStillUnknown);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSubmitIdentity = async () => {
+    const asked = person.current;
     setLoading(true);
     setVerificationStatus("verifying");
     setStatusMessage("");
@@ -585,6 +626,7 @@ export default function Auth() {
         : `/patients/${user.userId}/verify-identity`; 
 
       const data = await api.post(endpoint, payload);
+      if (asked !== person.current) return;
 
       if (data.verified) {
         identityConfirmed();
@@ -593,6 +635,7 @@ export default function Auth() {
         toast({ variant: "destructive", title: "Verification Failed", description: data.message });
       }
     } catch (error) { 
+      if (asked !== person.current) return;
       if (isUnanswered(error)) {
         setVerificationStatus("unknown");
         setStatusMessage(signInContent.identityUnknownDescription);
@@ -612,6 +655,7 @@ export default function Auth() {
 
   const handleDiplomaUpload = async () => {
     if (!diplomaFile) return;
+    const asked = person.current;
     setDiplomaUnanswered(false);
 
     // 🟢 SECURITY FIX 1: Strict File Type & Size Validation (Max 5MB)
@@ -666,6 +710,7 @@ export default function Auth() {
         expectedName: profile?.name || getUser()?.name || '' 
       });
 
+      if (asked !== person.current) return;
       if (response.verified) {
         toast({ title: "AI Verified", description: "Credentials accepted. Awaiting final officer approval." });
         navigate("/doctor-dashboard");
@@ -673,6 +718,7 @@ export default function Auth() {
         toast({ variant: "destructive", title: "Verification Failed", description: response.message });
       }
     } catch (error: any) {
+      if (asked !== person.current) return;
       if (isUnanswered(error)) {
         setDiplomaUnanswered(true);
         return;
