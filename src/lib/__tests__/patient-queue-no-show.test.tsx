@@ -197,6 +197,9 @@ describe('patient queue', () => {
 });
 
 describe('daily summary', () => {
+  // A visit of some minutes ago belongs to yesterday just after midnight, so these run at noon.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date(new Date().setHours(12, 0, 0, 0)) }); });
+  afterEach(() => { vi.useRealTimers(); });
   it('counts cancelled, no-show and doctor-missed appointments, each with its label', () => {
     const history = [
       appointment({ appointmentId: 'a', status: 'COMPLETED', patientName: 'Done Patient' }),
