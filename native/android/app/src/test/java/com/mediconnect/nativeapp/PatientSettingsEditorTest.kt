@@ -37,6 +37,15 @@ class PatientSettingsEditorTest {
             model.close()
         }
     }
+    @Test fun aSuspendedAccountKeepsItsReadableSettingsAndSaysWhyNothingWasSaved() = runBlocking {
+        val service = Fake(own); val model = PatientSettingsEditor(service, 200, this)
+        model.open(identity); yield(); model.edit(PatientSettingsDraft(own).copy(name = "Changed"))
+        service.write = { throw ApiFailure(403, code = ServerCodes.ACCOUNT_SUSPENDED) }
+        model.save(); yield()
+        assertEquals(SettingsStep.SUSPENDED, model.state.value.step); assertEquals(own, model.state.value.snapshot); assertFalse(model.state.value.editable)
+        model.reload(); yield(); assertEquals(SettingsStep.EDITING, model.state.value.step)
+        model.close()
+    }
     @Test fun discardRestoresServerSnapshotAndInvalidNameNeverWrites() = runBlocking {
         val service = Fake(own); val model = PatientSettingsEditor(service, 200, this)
         model.open(identity); yield(); model.edit(PatientSettingsDraft(own).copy(name = " ")); model.save()

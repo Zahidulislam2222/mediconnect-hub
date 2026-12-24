@@ -12,7 +12,7 @@ class NativeJourneyTest {
         assertEquals(source.getJSONObject("hero").getString("title"), journey.hero.title)
         assertEquals(source.getJSONArray("stages").length(), journey.chapters.size)
         assertEquals(source.getJSONObject("media").getString("poster").substringAfterLast('/'), journey.poster)
-        assertTrue(journey.notice.contains("Fictional"))
+        assertEquals(source.getString("notice"), journey.notice)
     }
     @Test fun rejectsRemoteOrTraversingMedia() {
         for (path in listOf("", "https://example.test/poster.webp", "/media/journey/../poster.webp", "/media/journey/a.webp?x=1")) {

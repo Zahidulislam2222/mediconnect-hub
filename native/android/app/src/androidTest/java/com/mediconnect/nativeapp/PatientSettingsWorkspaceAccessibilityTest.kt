@@ -13,8 +13,6 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -74,18 +72,16 @@ class PatientSettingsWorkspaceAccessibilityTest {
         assertTrue("Control extends right of viewport", item.right <= viewport.right)
         return node
     }
-    private fun imeVisible(): Boolean = ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
     @Test fun narrowDoubleTextWorkspaceKeepsSettingsReachableWithRealKeyboard() {
         show()
         reveal(hasText(label("open")) and hasClickAction()).performClick()
         val name = reveal(hasText(content.text("fullName")) and hasSetTextAction())
         name.performClick().performTextReplacement("Changed Patient")
-        compose.runOnIdle { keyboard?.show() }
-        compose.waitUntil(5000) { imeVisible() }
+        RealKeyboard.show(compose, { view }) { keyboard?.show() }
         reveal(hasText(label("phone")) and hasSetTextAction()).performTextInput("test-phone")
         reveal(hasText(label("address")) and hasSetTextAction()).performTextInput("Test address")
         reveal(hasContentDescription(content.label("settingsPreferences", "sms"))).performClick()
-        assertTrue("Keyboard must remain visible while reaching Save", imeVisible())
+        assertTrue("Keyboard must remain visible while reaching Save", RealKeyboard.visible(view))
         reveal(hasText(label("save")) and hasClickAction()).performClick()
         compose.runOnIdle {
             assertEquals(1, writes); assertEquals(SettingsStep.SAVED, editor.state.value.step)

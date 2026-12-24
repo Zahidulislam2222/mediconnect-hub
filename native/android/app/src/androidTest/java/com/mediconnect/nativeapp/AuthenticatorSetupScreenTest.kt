@@ -70,13 +70,8 @@ class AuthenticatorSetupScreenTest {
         compose.onNodeWithText(content.text("code")).performScrollTo().performTextInput("123456")
         compose.onNodeWithText(content.text("code")).assertTextContains("123456")
         val window = compose.activity.window
-        compose.runOnUiThread {
+        RealKeyboard.show(compose, { window.decorView }) {
             WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.ime())
-        }
-        compose.waitUntil(5000) {
-            compose.runOnUiThread {
-                ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
-            }
         }
         val matcher = hasText(content.text("verify")) and hasClickAction()
         val list = compose.onNode(hasScrollToIndexAction()).performScrollToNode(matcher)

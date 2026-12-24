@@ -18,6 +18,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -34,20 +35,24 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun JourneyWelcome(journey: NativeJourney, onSignIn: () -> Unit) {
+fun JourneyWelcome(journey: NativeJourney, site: PublicSite? = null, onSignIn: () -> Unit) {
     var library by rememberSaveable { mutableStateOf<EditorialKind?>(null) }
+    var publicPage by rememberSaveable { mutableStateOf<String?>(null) }
+    val page = site?.pages?.firstOrNull { it.id == publicPage }
     var demoVisible by remember { mutableStateOf(false) }
     var demoState by remember(journey) { mutableStateOf(journey.demo.initialState()) }
     val kind = library
     if (demoVisible) JourneyDemoWorkspace(journey, demoState, { demoState = it }) { demoVisible = false }
     else if (kind != null) JourneyLibrary(journey, kind) { library = null }
-    else JourneyHome(journey, onSignIn, { library = it }) { role ->
+    else if (page != null && site != null) PublicPageScreen(page, site) { publicPage = null }
+    else JourneyHome(journey, onSignIn, { library = it }, site, { publicPage = it }) { role ->
         demoState = demoState.copy(role = role); demoVisible = true
     }
 }
 
 @Composable
-private fun JourneyHome(journey: NativeJourney, onSignIn: () -> Unit, onLibrary: (EditorialKind) -> Unit, onDemo: (DemoRole) -> Unit) {
+private fun JourneyHome(journey: NativeJourney, onSignIn: () -> Unit, onLibrary: (EditorialKind) -> Unit,
+                        site: PublicSite?, onPage: (String) -> Unit, onDemo: (DemoRole) -> Unit) {
     Scaffold { inset ->
         LazyColumn(Modifier.fillMaxSize().padding(inset), contentPadding = PaddingValues(24.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -84,6 +89,11 @@ private fun JourneyHome(journey: NativeJourney, onSignIn: () -> Unit, onLibrary:
                         Text(role.body)
                         Button(onClick = { onDemo(role.id) }) { Text(role.action) }
                     }
+                }
+            }
+            if (site != null) item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    site.pages.forEach { page -> TextButton(onClick = { onPage(page.id) }) { Text(site.labels.getValue(page.id)) } }
                 }
             }
             item { Button(onClick = onSignIn) { Text(journey.login) } }

@@ -16,7 +16,11 @@ import kotlin.coroutines.resumeWithException
 
 data class Appointment(val id: String, val time: Instant?, val person: String?, val status: String?)
 data class AppointmentPage(val items: List<Appointment>, val next: String?)
-class ApiFailure(val status: Int? = null, val outcome: NativeFailureOutcome? = null) : IOException("REQUEST_UNAVAILABLE")
+/** [code] is the service's machine-readable refusal code, never its text. No [status] means no definite answer arrived. */
+class ApiFailure(val status: Int? = null, val outcome: NativeFailureOutcome? = null, val code: String? = null) : IOException("REQUEST_UNAVAILABLE") {
+    /** Only a 4xx proves that the service did not do what was asked. */
+    val refused get() = status in 400..499
+}
 
 object AppointmentDecoder {
     fun decode(body: String, identity: Identity, contract: MobileContract): AppointmentPage {
@@ -44,8 +48,8 @@ object AppointmentDecoder {
 }
 
 class AppointmentsApi(config: MobileConfiguration, private val contract: MobileContract,
-                      sessions: SessionProvider, client: OkHttpClient) : WorkspaceAppointments {
-    private val transport = NativeApi(config, sessions, client)
+                      sessions: SessionProvider, client: OkHttpClient, onAccountClosing: (String) -> Unit = {}) : WorkspaceAppointments {
+    private val transport = NativeApi(config, sessions, client, onAccountClosing)
     override suspend fun load(identity: Identity, cursor: String?): AppointmentPage {
         val subjectKey = contract.appointmentQueries[identity.role] ?: throw ApiFailure(403)
         val query = mutableMapOf(subjectKey to identity.subject)

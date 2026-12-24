@@ -10,7 +10,7 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import kotlin.coroutines.coroutineContext
 
-enum class SettingsStep { CLOSED, LOADING, EDITING, SAVING, SAVED, LOAD_FAILED, SAVE_UNCERTAIN, DENIED, MISSING }
+enum class SettingsStep { CLOSED, LOADING, EDITING, SAVING, SAVED, LOAD_FAILED, SAVE_UNCERTAIN, DENIED, MISSING, SUSPENDED }
 data class SettingsState(val step: SettingsStep = SettingsStep.CLOSED, val snapshot: PatientSettingsSnapshot? = null,
                          val draft: PatientSettingsDraft? = null, val invalid: Boolean = false) {
     val busy get() = step == SettingsStep.LOADING || step == SettingsStep.SAVING
@@ -82,8 +82,11 @@ class PatientSettingsEditor(private val service: PatientSettingsService, private
                 mutable.value = SettingsState(SettingsStep.SAVED, saved, PatientSettingsDraft(saved))
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                if (current == generation) mutable.value = if (failure is ApiFailure && failure.status in setOf(401, 403))
-                    SettingsState(SettingsStep.DENIED) else before.copy(step = SettingsStep.SAVE_UNCERTAIN)
+                if (current == generation) mutable.value = when {
+                    (failure as? ApiFailure)?.code == ServerCodes.ACCOUNT_SUSPENDED -> before.copy(step = SettingsStep.SUSPENDED)
+                    failure is ApiFailure && failure.status in setOf(401, 403) -> SettingsState(SettingsStep.DENIED)
+                    else -> before.copy(step = SettingsStep.SAVE_UNCERTAIN)
+                }
             }
         }
     }

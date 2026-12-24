@@ -1,6 +1,8 @@
 package com.mediconnect.nativeapp
 
 import com.amplifyframework.auth.result.AuthSignInResult
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 interface SignInSession : SessionProvider, PasswordRecoveryService, RegistrationService {
     suspend fun signIn(email: String, password: String): AuthSignInResult
@@ -16,8 +18,15 @@ interface WorkspaceAppointments : CancellationService {
 interface WorkspaceServices {
     val sessions: SignInSession
     val patientSettings: PatientSettingsService? get() = null
+    val patientExport: PatientExportService? get() = null
+    val catalog: WorkspaceCatalog? get() = null
+    val workspace: WorkspaceGateway? get() = null
+    val features: FeatureTransport? get() = null
+    val avatarStorage: AvatarStorage? get() = null
     val profiles: ProfileService
     val appointments: WorkspaceAppointments
     val contract: MobileContract
+    /** Subjects whose account the server reported as closing or erased (code ACCOUNT_CLOSING). */
+    val accountClosing: Flow<String> get() = emptyFlow()
     var requiresExplicitSignIn: Boolean
 }
