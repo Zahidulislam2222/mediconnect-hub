@@ -8,7 +8,12 @@
 
 import React, { useState, useRef } from 'react';
 import { usePaymentLifetime } from '@/hooks/use-payment-lifetime';
+import { Link } from 'react-router-dom';
 import paymentCopy from '@/content/payment';
+import { isRejection, refusalSentence } from '@/lib/api';
+import { doubtPayment, hasUnconfirmedPayment, planConfirmed } from '@/lib/unconfirmed-payment';
+import { cardInputProblem } from '@/lib/card-input-error';
+import { birthDateContent, birthDateSettingsLink } from '@/lib/birth-date';
 import { CardElement, useStripe, useElements } from '@stripe/react-stripe-js';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -25,6 +30,8 @@ interface SubscriptionCheckoutProps {
 }
 
 const TERMS_VERSION = paymentCopy.termsVersion;
+/** The service's code when the profile has no date of birth (protocol constant). */
+const AGE_UNVERIFIED = 'AGE_UNVERIFIED';
 
 export function SubscriptionCheckout({ planId, isOpen, onClose }: SubscriptionCheckoutProps) {
     const stripe = useStripe();
@@ -37,6 +44,7 @@ export function SubscriptionCheckout({ planId, isOpen, onClose }: SubscriptionCh
     const attemptLocked = useRef(false);
     const paymentAttempt = useRef<{ planId: PlanId; clientSecret: string } | null>(null);
     const [pendingConfirmation, setPendingConfirmation] = useState(false);
+    const [refusal, setRefusal] = useState<{ text: string; birthDateMissing: boolean } | null>(null);
     const lifetime = usePaymentLifetime();
     const [consentBilling, setConsentBilling] = useState(false);
     const [consentData, setConsentData] = useState(false);
@@ -59,6 +67,7 @@ export function SubscriptionCheckout({ planId, isOpen, onClose }: SubscriptionCh
         submitting.current = true;
 
         setLoading(true);
+        setRefusal(null);
         try {
             // Once mutation starts, uncertainty must not permit a new subscription.
             attemptLocked.current = true;
@@ -71,23 +80,36 @@ export function SubscriptionCheckout({ planId, isOpen, onClose }: SubscriptionCh
                 }
                 paymentAttempt.current = { planId, clientSecret: result.clientSecret };
             }
-            if (signal.aborted) return;
 
             // Step 2: Confirm payment with Stripe Elements
+            const doubt = doubtPayment(planId, paymentAttempt.current.clientSecret);
             const { error, paymentIntent } = await stripe.confirmCardPayment(paymentAttempt.current.clientSecret, {
                 payment_method: { card: cardElement },
             });
 
+            const problem = cardInputProblem(error, paymentCopy.cardInvalidReason);
+            const declined = error?.payment_intent?.status === 'requires_payment_method';
+            // Definite answers, also when the window was left meanwhile.
+            if (declined) doubt.unpaid();
+            else if (problem) doubt.notCharged();
             if (signal.aborted) return;
+            if (problem) {
+                attemptLocked.current = false;
+                setPendingConfirmation(false);
+                const description = hasUnconfirmedPayment() ? `${problem} ${paymentCopy.earlierUnknown}` : paymentCopy.cardInvalidTemplate.replace('{reason}', problem);
+                toast({ title: paymentCopy.cardInvalidTitle, description, variant: 'destructive' });
+                return;
+            }
             if (error) {
                 // A confirmed decline permits card correction on this same intent only.
-                if (error.payment_intent?.status === 'requires_payment_method') {
+                if (declined) {
                     attemptLocked.current = false;
                     setPendingConfirmation(false);
                 }
                 toast({
                     title: attemptLocked.current ? paymentCopy.unknownTitle : paymentCopy.failedTitle,
-                    description: attemptLocked.current ? paymentCopy.unknownDescription : paymentCopy.failedDescription,
+                    description: attemptLocked.current ? paymentCopy.unknownDescription
+                        : hasUnconfirmedPayment() ? `${paymentCopy.failedDescription} ${paymentCopy.earlierUnknown}` : paymentCopy.failedDescription,
                     variant: 'destructive',
                 });
                 return;
@@ -104,14 +126,29 @@ export function SubscriptionCheckout({ planId, isOpen, onClose }: SubscriptionCh
                 return;
             }
             const active = refreshed.status === 'active' && refreshed.planId === planId;
+            if (active) planConfirmed(planId);
             toast({ title: active ? paymentCopy.subscriptionActiveTitle : paymentCopy.subscriptionPendingTitle,
                 description: active ? paymentCopy.subscriptionActiveDescription : paymentCopy.subscriptionPendingDescription });
             if (!signal.aborted) onClose();
         } catch (err: any) {
+            const refused = isRejection(err) && !paymentAttempt.current;
             if (signal.aborted) return;
+            // Refused before any payment existed: nothing was started or charged, so the person may correct it and retry.
+            if (refused) {
+                attemptLocked.current = false;
+                setPendingConfirmation(false);
+                const reason = refusalSentence(err);
+                const text = hasUnconfirmedPayment() ? [reason, paymentCopy.earlierUnknown].filter(Boolean).join(' ') : reason ?? paymentCopy.subscriptionRefusedDescription;
+                setRefusal({ text, birthDateMissing: err.code === AGE_UNVERIFIED || err.serverReason === AGE_UNVERIFIED });
+                toast({ title: paymentCopy.subscriptionRefusedTitle, description: text, variant: 'destructive' });
+                return;
+            }
+            // Without an open payment no card was sent: only the start of the subscription is unknown.
+            const noCardSent = !paymentAttempt.current;
             toast({
-                title: paymentCopy.unknownTitle,
-                description: paymentCopy.unknownDescription,
+                title: noCardSent ? paymentCopy.subscriptionUnknownTitle : paymentCopy.unknownTitle,
+                description: !noCardSent ? paymentCopy.unknownDescription
+                    : hasUnconfirmedPayment() ? paymentCopy.earlierUnknown : paymentCopy.subscriptionUnknownDescription,
                 variant: 'destructive',
             });
         } finally {
@@ -129,6 +166,11 @@ export function SubscriptionCheckout({ planId, isOpen, onClose }: SubscriptionCh
                         ${plan.price}/month - {plan.discountPercent}% off every visit
                     </DialogDescription>
                 </DialogHeader>
+
+                {refusal && <div role="alert" className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm">
+                    <p>{refusal.text}</p>
+                    {refusal.birthDateMissing && <Link to={birthDateSettingsLink} className="text-primary underline">{birthDateContent.addLink}</Link>}
+                </div>}
 
                 <form onSubmit={handleSubmit} className="space-y-4 mt-2">
                     {/* Stripe Card Element — PCI-DSS compliant iframe */}
@@ -197,7 +239,7 @@ export function SubscriptionCheckout({ planId, isOpen, onClose }: SubscriptionCh
                         className="w-full rounded-xl bg-accent text-accent-foreground"
                         disabled={loading || pendingConfirmation || !stripe || !allConsented || (isEU && !consentRetention)}
                     >
-                        {pendingConfirmation && !loading ? paymentCopy.subscriptionPendingTitle : loading ? (
+                        {pendingConfirmation && !loading ? (paymentAttempt.current ? paymentCopy.subscriptionPendingTitle : paymentCopy.subscriptionUnknownTitle) : loading ? (
                             <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Processing...</>
                         ) : (
                             <><Lock className="mr-2 h-4 w-4" /> Subscribe - ${plan.price}/month</>

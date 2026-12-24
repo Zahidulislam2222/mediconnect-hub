@@ -7,6 +7,7 @@
 
 import React, { useState, useRef, useLayoutEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import { useSignOut } from '@/hooks/use-sign-out';
 import { Elements } from '@stripe/react-stripe-js';
 import type { Stripe } from '@stripe/stripe-js';
 import { getPaymentClient } from '@/lib/payment-client';
@@ -19,14 +20,31 @@ import { Loader2, ExternalLink, Crown, AlertTriangle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useSubscription } from '@/context/SubscriptionContext';
 import { PlanCard } from '@/components/subscription/PlanCard';
+import { PlanChangeDialog } from '@/components/subscription/PlanChangeDialog';
 import { SubscriptionCheckout } from '@/components/subscription/SubscriptionCheckout';
 import { PLAN_DISPLAY, PlanId, subscriptionApi } from '@/lib/subscription';
+import { planChangeBlocked } from '@/lib/plan-change';
+import { DashboardLayout } from '@/components/layout/DashboardLayout';
+import { getUser } from '@/lib/secure-storage';
+import membershipCopy from '@/content/membership';
 
 
 export default function Subscription() {
     const [stripe, setStripe] = useState<Stripe | null>(null);
-    const { subscription, isLoading, refresh, isSubscribed, planName } = useSubscription();
+    const { subscription, isLoading, error, refresh, isSubscribed, planName } = useSubscription();
+    const user = getUser<{ name?: string; avatar?: string }>();
+    // Without a confirmed status a purchase could duplicate an existing subscription, so plan changes wait for it.
+    const statusUnknown = Boolean(error);
+    // Only a plan that runs, or ran until its last payment failed, is the person's plan. One whose first payment never
+    // succeeded has not started, and an ended one is over: both can be bought.
+    const status = subscription?.status;
+    const unpaid = status === 'incomplete';
+    const pastDue = status === 'past_due';
+    const currentPlanId = !subscription ? undefined : unpaid || status === 'cancelled' ? 'free' : subscription.planId;
+    const changeBlocked = planChangeBlocked(subscription);
     const { toast } = useToast();
+    // Decided when a plan is chosen: a member changes the running plan, anyone else buys one.
+    const [changing, setChanging] = useState(false);
     const [selectedPlan, setSelectedPlan] = useState<PlanId | null>(null);
     const [cancelLoading, setCancelLoading] = useState(false);
     const [portalLoading, setPortalLoading] = useState(false);
@@ -52,7 +70,7 @@ export default function Subscription() {
 
     const handleSelectPlan = async (planId: string) => {
         const signal = lifetime.current.signal;
-        if (selecting.current || managing.current || selectedPlan || signal.aborted) return;
+        if (statusUnknown || changeBlocked || selecting.current || managing.current || selectedPlan || signal.aborted) return;
         if (planId === 'free') { setSelectedPlan('free'); return; }
         selecting.current = signal;
         setSelectionLoading(true);
@@ -61,6 +79,7 @@ export default function Subscription() {
             if (signal.aborted) return;
             if (!client) throw new Error('PAYMENT_SERVICE_UNAVAILABLE');
             setStripe(client);
+            setChanging(isSubscribed);
             setSelectedPlan(planId as PlanId);
         } catch {
             if (!signal.aborted) toast({ title: paymentCopy.unavailableTitle, variant: 'destructive' });
@@ -117,15 +136,27 @@ export default function Subscription() {
         }
     };
 
-    if (isLoading) {
-        return (
+    const signOutHere = useSignOut();
+    const handleLogout = () => {
+        lifetime.current.abort();
+        return signOutHere();
+    };
+
+    return (
+        <DashboardLayout
+            title={membershipCopy.pageTitle}
+            subtitle={membershipCopy.pageSubtitle}
+            userRole="patient"
+            userName={user?.name || ''}
+            userAvatar={user?.avatar || ''}
+            onLogout={handleLogout}
+        >
+        {/* An open payment window stays: opened afresh it would forget what was sent and offer to pay again. */}
+        {isLoading && !selectedPlan ? (
             <div className="flex items-center justify-center min-h-[60vh]">
                 <Loader2 className="h-8 w-8 animate-spin text-primary" />
             </div>
-        );
-    }
-
-    return (
+        ) : (
         <div className="max-w-5xl mx-auto px-4 py-8 space-y-8">
             {/* Header */}
             <div className="text-center space-y-2">
@@ -137,6 +168,23 @@ export default function Subscription() {
                     Cancel anytime. No hidden fees.
                 </p>
             </div>
+
+            {statusUnknown && (
+                <Card role="alert" className="rounded-2xl border-destructive/30 bg-destructive/5">
+                    <CardContent className="p-4 sm:p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                        <div className="flex items-start gap-3">
+                            <AlertTriangle aria-hidden="true" className="h-5 w-5 text-destructive mt-0.5" />
+                            <div>
+                                <p className="font-display font-semibold text-foreground">{membershipCopy.statusUnavailableTitle}</p>
+                                <p className="text-sm text-muted-foreground">{membershipCopy.statusUnavailableDescription}</p>
+                            </div>
+                        </div>
+                        <Button variant="outline" size="sm" className="rounded-xl" onClick={() => { void refresh(); }}>
+                            {membershipCopy.retry}
+                        </Button>
+                    </CardContent>
+                </Card>
+            )}
 
             {/* Current plan banner */}
             {isSubscribed && (
@@ -152,7 +200,7 @@ export default function Subscription() {
                                 <p className="text-sm text-muted-foreground">
                                     {subscription?.discountPercent}% discount on all visits
                                     {subscription?.cancelAtPeriodEnd && (
-                                        <span className="text-amber-600 ml-2">
+                                        <span className="text-amber-700 ml-2">
                                             <AlertTriangle className="inline h-3.5 w-3.5 mr-1" />
                                             Cancels on {new Date(subscription.cycleEnd).toLocaleDateString()}
                                         </span>
@@ -187,18 +235,35 @@ export default function Subscription() {
                 </Card>
             )}
 
+            {(unpaid || pastDue) && (
+                <Card role="status" className="rounded-2xl border-destructive/30 bg-destructive/5">
+                    <CardContent className="p-4 sm:p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                        <div>
+                            <p className="font-display font-semibold text-foreground">{(unpaid ? membershipCopy.unpaidTitle : membershipCopy.pastDueTitle).replace('{plan}', planName)}</p>
+                            <p className="text-sm text-muted-foreground">{unpaid ? membershipCopy.unpaidDescription : membershipCopy.pastDueDescription}</p>
+                        </div>
+                        {pastDue && <Button variant="outline" size="sm" className="rounded-xl" onClick={handleManageBilling}
+                            disabled={portalLoading || selectionLoading || selectedPlan !== null}>{membershipCopy.manageBilling}</Button>}
+                    </CardContent>
+                </Card>
+            )}
+
             {/* Plan cards */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 {PLAN_DISPLAY.map((plan) => (
                     <PlanCard
                         key={plan.id}
                         plan={plan}
-                        currentPlanId={subscription?.planId}
+                        currentPlanId={currentPlanId}
+                        unpaid={unpaid && plan.id === subscription?.planId}
+                        changeBlocked={changeBlocked !== null}
                         onSelect={handleSelectPlan}
-                        isLoading={selectionLoading || cancelLoading || portalLoading || selectedPlan !== null}
+                        isLoading={statusUnknown || selectionLoading || cancelLoading || portalLoading || selectedPlan !== null}
                     />
                 ))}
             </div>
+
+            {changeBlocked && <p className="text-center text-sm text-muted-foreground">{changeBlocked}</p>}
 
             {selectionLoading && <p role="status" className="text-center text-muted-foreground">{paymentCopy.loadingTitle}</p>}
 
@@ -212,13 +277,17 @@ export default function Subscription() {
             {/* Checkout dialog — wrapped in Stripe Elements */}
             {selectedPlan && selectedPlan !== 'free' && (
                 <Elements stripe={stripe}>
-                    <SubscriptionCheckout
-                        planId={selectedPlan}
-                        isOpen={true}
-                        onClose={() => setSelectedPlan(null)}
-                    />
+                    {changing ? <PlanChangeDialog planId={selectedPlan} onClose={() => setSelectedPlan(null)} /> : (
+                        <SubscriptionCheckout
+                            planId={selectedPlan}
+                            isOpen={true}
+                            onClose={() => setSelectedPlan(null)}
+                        />
+                    )}
                 </Elements>
             )}
         </div>
+        )}
+        </DashboardLayout>
     );
 }

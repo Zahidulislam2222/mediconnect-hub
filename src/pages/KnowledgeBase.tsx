@@ -1,3 +1,4 @@
+import { errorName } from "@/lib/error-name";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { Search, Heart, TrendingUp, Brain, Syringe, Apple, Pill, Moon, ArrowRight, BookOpen, Activity, Loader2 } from "lucide-react";
@@ -10,7 +11,6 @@ import { cn } from "@/lib/utils";
 import { PublicHeader } from "@/components/PublicHeader";
 import { api } from "../lib/api";
 import { fetchCmsArticles } from "@/lib/cms-content";
-import { cmsContent } from "@/config/cms";
 import { CmsImage } from "@/components/CmsImage";
 import { clinicalArticleRouteId } from "@/lib/article-identity";
 import { publicEnv, optionalBackupUrl, requestTimeout } from "@/config/env";
@@ -144,7 +144,6 @@ export default function KnowledgeBase({ role = "patient" }: KnowledgeBaseProps) 
             category: item.legacyData?.category || item.category || "General",
             image: item._sourceCms ? item.coverImage : item.content?.[0]?.attachment?.url || item.coverImage || null,
             content: item.legacyData?.content || item.content || "",
-            readTime: item._sourceCms ? cmsContent.sourceLabel : "5 min",
             _sourceCms: item._sourceCms === true,
             _sourceRegion: item._sourceRegion || 'US',
           }));
@@ -163,7 +162,7 @@ export default function KnowledgeBase({ role = "patient" }: KnowledgeBaseProps) 
           setCategories(finalCategories);
         }
       } catch (error) {
-        console.error("Failed to fetch articles:", error);
+        console.error("Failed to fetch articles:", errorName(error));
       } finally {
         if (active) setIsLoading(false);
       }

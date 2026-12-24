@@ -40,8 +40,14 @@ describe('Pharmacy response and action safety', () => {
     expect(mocks.setUser).toHaveBeenCalledWith({ id: 'test-patient', name: 'Test Patient', avatar: undefined });
   });
 
-  it('preserves cached presentation fields while replacing stale identity fields', async () => {
-    mocks.getUser.mockReturnValue({ id: 'test-other', name: 'Test Old', avatar: 'test-old-avatar', theme: 'test-theme' });
+  it('mixes nothing of another person into the stored profile', async () => {
+    mocks.getUser.mockReturnValue({ id: 'test-other', name: 'Test Old', theme: 'test-theme' });
+    render(<MemoryRouter><Pharmacy /></MemoryRouter>);
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2)); await act(async () => {});
+    expect(mocks.setUser).not.toHaveBeenCalled(); expect(screen.queryByText('test-alpha')).not.toBeInTheDocument();
+  });
+  it('preserves cached presentation fields of the same person while replacing the stale ones', async () => {
+    mocks.getUser.mockReturnValue({ id: 'test-patient', name: 'Test Old', avatar: 'test-old-avatar', theme: 'test-theme' });
     await open();
     expect(mocks.setUser).toHaveBeenCalledWith({ id: 'test-patient', name: 'Test Patient', avatar: undefined, theme: 'test-theme' });
   });
@@ -75,6 +81,15 @@ describe('Pharmacy response and action safety', () => {
     expect(screen.getByRole('button', { name: /Refill/ })).toBeDisabled();
   });
 
+  it('pays a declined bill again, which carries the payment the service continues', async () => {
+    rows = [prescription('test-alpha', { paymentStatus: 'UNPAID' })];
+    mocks.get.mockImplementation(async (path: string) => path.startsWith('/prescription') ? { prescriptions: rows } : path.startsWith('/billing')
+      ? { currency: 'USD', transactions: [{ billId: 'test-bill', referenceId: 'test-alpha', patientId: 'test-patient', amount: 12.5, status: 'FAILED', paymentAttemptId: 'test-attempt', paymentIntentId: 'test-intent' }] } : {});
+    mocks.post.mockResolvedValue({ status: 'succeeded' });
+    await open(); fireEvent.click(screen.getByRole('button', { name: /Pay/ }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/billing/pay', { billId: 'test-bill', patientId: 'test-patient', paymentMethodId: 'test-method' }));
+  });
+
   it('offers payment for a refill awaiting its new bill and no pickup code before it is paid', async () => {
     rows = [prescription('test-alpha', { status: 'PENDING', paymentStatus: 'UNPAID' })];
     mocks.post.mockResolvedValue({ status: 'succeeded' });
@@ -82,6 +97,7 @@ describe('Pharmacy response and action safety', () => {
     expect(screen.queryByRole('button', { name: 'Pickup Code' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Pay/ }));
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ billId: 'test-bill' })));
+    expect(mocks.get).toHaveBeenCalledWith('/billing?patientId=test-patient&referenceId=test-alpha');
   });
 
   it('asks for the refill payment, not a pickup code, when a refill still carries a previous fill payment', async () => {

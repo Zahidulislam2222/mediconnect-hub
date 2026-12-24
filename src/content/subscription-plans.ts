@@ -18,14 +18,14 @@ export const subscriptionCatalogSchema = z.object({
   unknownPlanName: text,
 }).strict().superRefine(({ plans }, context) => {
   if (plans.some(plan => plan.id === 'free' && plan.price !== 0)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['plans'], message: 'Free protocol plan cannot have a charge' });
+    context.addIssue({ code: 'custom', path: ['plans'], message: 'Free protocol plan cannot have a charge' });
   }
   const ids = new Set(plans.map(plan => plan.id));
   if (ids.size !== SUBSCRIPTION_PLAN_IDS.length || SUBSCRIPTION_PLAN_IDS.some(id => !ids.has(id))) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['plans'], message: 'Catalog must contain every protocol plan exactly once' });
+    context.addIssue({ code: 'custom', path: ['plans'], message: 'Catalog must contain every protocol plan exactly once' });
   }
   if (plans.some(plan => plan.features.some(feature => /[{}]/.test(feature.split(discountPlaceholder).join(''))))) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['plans'], message: 'Unknown plan feature placeholder' });
+    context.addIssue({ code: 'custom', path: ['plans'], message: 'Unknown plan feature placeholder' });
   }
 });
 

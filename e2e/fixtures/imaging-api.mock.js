@@ -1,3 +1,7 @@
+export const isRejection = () => false;
+export const serviceMessage = () => undefined;
+export const rejectionReason = () => undefined;
+export class HttpResponseError extends Error {}
 window.__imageWrites = [];
 export const api = {
   get: async url => url.startsWith('/relationships') ? { connections: [] } : { name: 'Synthetic Patient' },

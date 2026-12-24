@@ -1,14 +1,14 @@
+import { errorName } from "@/lib/error-name";
 import { clinicalNumber } from '@/lib/clinical-inputs';
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { signOut, getCurrentUser, fetchAuthSession } from 'aws-amplify/auth';
+import { getCurrentUser, fetchAuthSession } from 'aws-amplify/auth';
 import {
   Heart, Activity, Droplets, Wind,
   Calendar, Brain, Pill,
   CreditCard,
-  Loader2,
-  Video,
-  MapPin
+  FileText,
+  Loader2
 } from "lucide-react";
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
@@ -16,9 +16,15 @@ import { VitalCard } from "@/components/dashboard/VitalCard";
 import { ActionButton } from "@/components/dashboard/ActionButton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api";
-import { getUser, setUser, clearAllSensitive } from "@/lib/secure-storage";
+import { JoinVisitButton } from "@/components/appointments/JoinVisitButton";
+import copy from "@/content/patient-dashboard.json";
+import { appointmentRouting } from "@/config/env";
+import { useSignOut } from "@/hooks/use-sign-out";
+import { api, rejectionReason } from "@/lib/api";
+import { appointmentActionContent } from "@/lib/appointment-content";
+import { isClosedAppointment, joinState } from "@/lib/appointment-policy";
+import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { storeOwnProfile } from "@/lib/signed-in-person";
 import { useToast } from "@/hooks/use-toast";
 
 // --- AUTH HELPER ---
@@ -27,7 +33,7 @@ const getAuthToken = async () => {
     const session = await fetchAuthSession();
     return session.tokens?.idToken?.toString() || "";
   } catch (e) {
-    console.error("Token error", e);
+    console.error("Token error", errorName(e));
     return "";
   }
 };
@@ -55,6 +61,9 @@ export default function PatientDashboard() {
   // Data State
   const [doctors, setDoctors] = useState<any[]>([]);
   const [appointments, setAppointments] = useState<any[]>([]);
+  const [appointmentsFailed, setAppointmentsFailed] = useState(false);
+  const signOut = useSignOut();
+  const checkingIn = useRef(false);
   const [billing, setBilling] = useState<any>(null);
   const [realVitals, setRealVitals] = useState<any>(null);
 
@@ -83,7 +92,7 @@ export default function PatientDashboard() {
         const docData: any = await api.get('/doctors');
         if (docData.doctors) setDoctors(docData.doctors);
         else if (Array.isArray(docData)) setDoctors(docData);
-      } catch (e) { console.warn("Doc Dir Error", e); }
+      } catch (e) { console.warn("Doc Dir Error", errorName(e)); }
 
       // 3. Fetch Patient Data Parallel
       const results = await Promise.allSettled([
@@ -104,8 +113,7 @@ export default function PatientDashboard() {
         if (userData) {
           setProfile(userData);
           // Update local storage so Header doesn't flicker next time
-          const currentLocal = getUser() || {};
-          setUser({ ...currentLocal, ...userData });
+          storeOwnProfile(userId, userData);
         }
       }
 
@@ -129,12 +137,11 @@ export default function PatientDashboard() {
             if (seenIds.has(a.appointmentId)) return false;
             seenIds.add(a.appointmentId);
             
-            const status = a.status || a.resource?.status;
-            if (['CANCELLED', 'COMPLETED', 'REJECTED', 'cancelled', 'fulfilled'].includes(status)) return false;
+            if (isClosedAppointment(a)) return false;
 
             const aptDate = new Date(timeSlot);
-            // Show if it hasn't happened yet, or started in the last 60 mins
-            return aptDate >= new Date(now.getTime() - 60 * 60000);
+            // Show if it hasn't happened yet, started in the last 60 mins, or can still be joined
+            return aptDate >= new Date(now.getTime() - 60 * 60000) || joinState(a) === 'open';
           })
           .sort((a: any, b: any) => {
             const tA = a.resource?.start || a.timeSlot;
@@ -154,6 +161,7 @@ export default function PatientDashboard() {
         const displayList = todayOnly.length > 0 ? todayOnly : allValid.slice(0, 3);
         setAppointments(displayList);
       }
+      setAppointmentsFailed(apptRes.status === 'rejected');
 
       // C. Billing
       if (billRes.status === 'fulfilled') {
@@ -164,11 +172,11 @@ export default function PatientDashboard() {
       // D. Vitals
       if (vitalRes.status === 'fulfilled') {
         const vData: any = vitalRes.value;
-        if (Array.isArray(vData) && vData.length > 0) setRealVitals(vData[0]);
+        if (vData?.vitals) setRealVitals(vData.vitals); // The service sends the newest reading here.
       }
 
     } catch (error: any) {
-        console.error("Load Error:", error);
+        console.error("Load Error:", errorName(error));
         const msg = error?.message || String(error);
         
         // ONLY log out if the backend explicitly says you are unauthorized/deleted
@@ -186,17 +194,18 @@ export default function PatientDashboard() {
 
   // --- LOGIC HELPERS ---
 
-  // 🟢 Handle Join Logic (Matches booking.controller.ts)
-  const handleJoin = async (apt: any) => {
+  /** Checks the patient in, then opens the visit. The booking service refuses any other field from a patient. */
+  const handleJoin = async (apt: { appointmentId: string }) => {
+    if (checkingIn.current) return;
+    checkingIn.current = true;
     try {
-      await api.put('/appointments', {
-        appointmentId: apt.appointmentId,
-        status: apt.status, // Keep status as is
-        patientArrived: true // Critical Signal for Doctor Dashboard
-      });
-    } catch (e) { console.error("Check-in error", e); }
-
-    navigate(`/consultation?appointmentId=${apt.appointmentId}&patientName=${encodeURIComponent(profile?.name || "Patient")}`);
+      await api.put(appointmentRouting.checkIn, { appointmentId: apt.appointmentId, patientArrived: true });
+      navigate(`${appointmentRouting.consultation}?${new URLSearchParams({ appointmentId: apt.appointmentId })}`);
+    } catch (error) {
+      toast({ variant: "destructive", title: appointmentActionContent.errorTitle, description: rejectionReason(error) ?? appointmentActionContent.checkInFailed });
+    } finally {
+      checkingIn.current = false;
+    }
   };
 
   // 🟢 Get Doctor Details (Matches Directory)
@@ -224,11 +233,7 @@ if (avatarUrl && !avatarUrl.startsWith('http')) {
       userRole="patient"
       userName={profile?.name || "Patient"}
       userAvatar={profile?.avatar || ""}
-      onLogout={async () => {
-        await signOut();
-        clearAllSensitive();
-        window.location.href = "/";
-      }}
+      onLogout={signOut}
     >
       <div className="space-y-6 animate-fade-in">
 
@@ -237,21 +242,16 @@ if (avatarUrl && !avatarUrl.startsWith('http')) {
 
           {/* Vitals Section */}
           <div className="lg:col-span-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div
-              className="cursor-pointer transition-transform hover:scale-[1.02]"
-              onClick={() => navigate(`/live-monitoring?patientId=${profile?.patientId}`)}
-            >
-              <VitalCard
-                title="Heart Rate"
-                value={clinicalNumber(realVitals?.heartRate) ?? "--"}
-                unit="bpm"
-                status="unassessed"
-                change=""
-                trend={[]}
-                icon={<Heart className="h-5 w-5" />}
-                color="red"
-              />
-            </div>
+            <VitalCard
+              title="Heart Rate"
+              value={clinicalNumber(realVitals?.heartRate) ?? "--"}
+              unit="bpm"
+              status="unassessed"
+              change=""
+              trend={[]}
+              icon={<Heart className="h-5 w-5" />}
+              color="red"
+            />
 
             <VitalCard title="Blood Pressure" value="--" unit="mmHg" status="unassessed" change="" trend={[]} icon={<Activity className="h-5 w-5" />} color="blue" />
             <VitalCard title="Blood Glucose" value="--" unit="mg/dL" status="unassessed" change="" trend={[]} icon={<Droplets className="h-5 w-5" />} color="purple" />
@@ -270,10 +270,10 @@ if (avatarUrl && !avatarUrl.startsWith('http')) {
                 <div className="flex justify-center py-4"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground/30" /></div>
               ) : (
                 <div>
-                  <div className="font-display text-3xl font-bold text-foreground mb-1">
-                    ${billing?.outstandingBalance?.toFixed(2) || "0.00"}
-                  </div>
-                  <p className="text-xs text-muted-foreground mb-4">Outstanding Balance</p>
+                  {typeof billing?.outstandingBalance === 'number' ? <>
+                    <div className="font-display text-3xl font-bold text-foreground mb-1">{`$${billing.outstandingBalance.toFixed(2)}`}</div>
+                    <p className="text-xs text-muted-foreground mb-4">{copy.balanceLabel}</p>
+                  </> : <p className="text-sm text-foreground mb-4">{copy.balanceFailed}</p>}
 
                   <button
                     onClick={() => navigate("/billing")}
@@ -307,11 +307,13 @@ if (avatarUrl && !avatarUrl.startsWith('http')) {
             <CardContent className="space-y-4 pt-1">
               {loading ? (
                 <div className="flex justify-center py-6"><Loader2 className="h-6 w-6 animate-spin" /></div>
+              ) : appointmentsFailed ? (
+                <p role="alert" className="py-10 text-center text-sm">{copy.appointmentsFailed}</p>
               ) : appointments.length === 0 ? (
                 <div className="text-center py-10 text-muted-foreground bg-muted/10 rounded-lg border border-dashed">
                   <Calendar className="h-10 w-10 mx-auto mb-3 opacity-20" />
-                  <p className="font-medium">Your schedule is currently clear.</p>
-                  <p className="text-xs">No upcoming appointments found.</p>
+                  <p className="font-medium">{copy.noAppointments}</p>
+                  <p className="text-xs">{copy.noAppointmentsDetail}</p>
                   <button onClick={() => navigate("/appointments")} className="text-primary text-sm font-semibold hover:underline mt-2">
                     Book a New Session &rarr;
                   </button>
@@ -322,10 +324,6 @@ if (avatarUrl && !avatarUrl.startsWith('http')) {
                   const dateObj = new Date(timeSlot);
                   const details = getDoctorDetails(apt);
                   
-                  // UI Logic
-                  const uiType = "Video Call"; // Default to Video for this platform
-                  const uiStatus = apt.status === 'COMPLETED' ? 'completed' : 'upcoming';
-
                   return (
                     <div
                       key={apt.appointmentId}
@@ -357,15 +355,8 @@ if (avatarUrl && !avatarUrl.startsWith('http')) {
                       </div>
 
                       {/* JOIN BUTTON */}
-                      <Button
-                        size="sm"
-                        onClick={() => handleJoin(apt)}
-                        className={`flex-shrink-0 rounded-xl w-full sm:w-auto ${uiStatus === 'completed' ? "opacity-50 cursor-not-allowed" : "bg-accent text-accent-foreground shadow-sm hover:shadow-md"}`}
-                        disabled={uiStatus === 'completed'}
-                      >
-                         <Video className="h-4 w-4 mr-2" />
-                         {uiStatus === 'completed' ? 'Completed' : 'Join Call'}
-                      </Button>
+                      <JoinVisitButton appointment={apt} label={copy.joinLabel} onJoin={() => handleJoin(apt)}
+                        className="flex-shrink-0 rounded-xl w-full sm:w-auto bg-accent text-accent-foreground shadow-sm hover:shadow-md" />
                     </div>
                   );
                 })
@@ -400,37 +391,14 @@ if (avatarUrl && !avatarUrl.startsWith('http')) {
                 onClick={() => navigate("/pharmacy")}
               />
               <ActionButton
-                icon={<Activity className="h-5 w-5" />}
-                label="Monitor"
-                description="Live Vitals"
-                onClick={() => navigate(`/live-monitoring?patientId=${profile?.patientId}`)}
+                icon={<FileText className="h-5 w-5" />}
+                label={copy.recordsLabel}
+                description={copy.recordsDescription}
+                onClick={() => navigate("/healthRecords")}
               />
             </CardContent>
           </Card>
         </div>
-
-        {/* 4. MARKETING BANNER */}
-        <Card className="bg-foreground text-background shadow-elevated border-0 overflow-hidden relative group cursor-pointer"
-          onClick={() => {
-            if (profile?.patientId) navigate(`/live-monitoring?patientId=${profile.patientId}`);
-          }}
-        >
-          <CardContent className="py-8 relative z-10">
-            <div className="absolute right-0 top-0 w-64 h-full opacity-10 transition-transform group-hover:scale-110 duration-700">
-              <svg viewBox="0 0 200 200" className="w-full h-full">
-                <path fill="currentColor" d="M100,10 L120,40 L160,40 L130,60 L140,100 L100,80 L60,100 L70,60 L40,40 L80,40 Z" />
-              </svg>
-            </div>
-            <div>
-              <h3 className="text-xl font-bold mb-2 flex items-center gap-2">
-                <Activity className="h-5 w-5 text-white/90" /> Monitor Your Health Real-Time
-              </h3>
-              <p className="text-white/90 text-sm max-w-lg leading-relaxed">
-                Connect your wearable device or use our live tracking tools to keep your heart rate and vitals monitored instantly on this dashboard.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
       </div>
     </DashboardLayout>
   );

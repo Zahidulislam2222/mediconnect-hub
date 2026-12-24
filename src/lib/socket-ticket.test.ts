@@ -11,7 +11,7 @@ describe('WebSocket connection tickets', () => {
     const ticket = 'a'.repeat(43);
     vi.mocked(api.post).mockResolvedValue({ ticket, region: 'EU' });
     const url = new URL(await authorizedSocketUrl());
-    expect(api.post).toHaveBeenCalledWith('/chat/socket-ticket', {});
+    expect(api.post).toHaveBeenCalledWith('/chat/socket-ticket', {}, { reads: true });
     expect(url.host).toBe('eu.example.invalid');
     expect([...url.searchParams.keys()]).toEqual(['ticket']);
     expect(url.searchParams.get('ticket')).toBe(ticket);

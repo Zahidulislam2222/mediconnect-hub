@@ -1,0 +1,8 @@
+{
+  "visitsToday": "Today's Visits",
+  "checkedIn": "Patients checked in",
+  "scheduleFailed": "Today's schedule could not be loaded. Use Refresh to try again.",
+  "noVisits": "No appointments remaining for today.",
+  "moreActions": "More actions for {patient}",
+  "viewRecord": "View Patient Record"
+}

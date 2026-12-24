@@ -13,7 +13,7 @@ type LibraryRequest = { kind: 'knowledge' | 'blog'; slug?: string };
 
 function editorialCard(article: EditorialArticle) {
   return { slug: article.id, title: article.title, summary: article.description,
-    category: article.category, audience: cmsContent.sourceLabel, minutes: null,
+    category: article.category, audience: cmsContent.sourceLabel,
     sections: [], cms: article };
 }
 
@@ -66,13 +66,12 @@ export default function Library({ kind }: { kind: "knowledge" | "blog" }) {
             {copy.back}
           </Link>
           <p className="jy-eyebrow">
-            {article.category} · {article.cms ? cmsContent.sourceLabel : `${article.minutes} ${c.labels.minutesRead}`}
+            {article.category} · {article.audience}
           </p>
           <h1>{article.title}</h1>
           <p className="jy-article-lead">{article.summary}</p>
           <p className="jy-editorial-note">{copy.disclaimer}</p>
           {article.cms ? <>
-            <p className="jy-eyebrow">{cmsContent.authorName} · {cmsContent.authorRole}</p>
             {!!article.cms.unavailableCoverCount && <p className="jy-editorial-note">{cmsContent.unavailableMediaLabel}</p>}
             {article.cms.coverImages.map(src => <CmsImage key={src} src={src} alt={article.title} />)}
             <CmsBlocks content={article.cms.content} />
@@ -152,7 +151,7 @@ export default function Library({ kind }: { kind: "knowledge" | "blog" }) {
             </div>
             <div className="jy-article-card-body">
               <span className="jy-eyebrow">
-                {item.category} · {item.cms ? cmsContent.sourceLabel : `${item.minutes} ${c.labels.minutes}`}
+                {item.category} · {item.audience}
               </span>
               <h2>{item.title}</h2>
               <p>{item.summary}</p>

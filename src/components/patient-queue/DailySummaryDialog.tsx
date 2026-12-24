@@ -2,6 +2,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { getInitials, getAptTime } from "./utils";
+import { queueText } from "@/lib/appointment-policy";
+
+// Every way an appointment ends without a visit, with the label the summary shows for it.
+const ENDED_WITHOUT_VISIT: Record<string, string> = {
+    CANCELLED: 'summaryCancelled',
+    CANCELLED_NO_SHOW: 'summaryNoShow',
+    CANCELLED_DOCTOR_FAULT: 'summaryDoctorFault',
+};
 
 interface Props {
     show: boolean;
@@ -10,15 +18,17 @@ interface Props {
 }
 
 export function DailySummaryDialog({ show, onOpenChange, fullHistory }: Props) {
-    const completed = fullHistory.filter(a => a.status === 'COMPLETED');
-    const cancelled = fullHistory.filter(a => a.status === 'CANCELLED');
+    const today = new Date().toDateString();
+    const endedToday = fullHistory.filter(a => new Date(getAptTime(a)).toDateString() === today);
+    const completed = endedToday.filter(a => a.status === 'COMPLETED');
+    const cancelled = endedToday.filter(a => Object.prototype.hasOwnProperty.call(ENDED_WITHOUT_VISIT, a.status));
 
     return (
         <Dialog open={show} onOpenChange={onOpenChange}>
             <DialogContent className="max-w-2xl bg-white max-h-[80vh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle>Daily Practice Summary</DialogTitle>
-                    <DialogDescription>Patients processed today ({new Date().toLocaleDateString()}).</DialogDescription>
+                    <DialogDescription>{queueText('summaryDescription', { date: new Date().toLocaleDateString() })}</DialogDescription>
                 </DialogHeader>
 
                 <div className="space-y-4">
@@ -37,14 +47,14 @@ export function DailySummaryDialog({ show, onOpenChange, fullHistory }: Props) {
                                                 <p className="text-xs text-muted-foreground">{new Date(getAptTime(apt)).toLocaleTimeString()}</p>
                                             </div>
                                         </div>
-                                        <Badge className="bg-emerald-200 text-emerald-800 border-none">Billed</Badge>
+                                        <Badge className="bg-emerald-200 text-emerald-800 border-none">{queueText('summaryCompleted')}</Badge>
                                     </div>
                                 ))}
                             </div>
 
                             {cancelled.length > 0 && (
                                 <>
-                                    <h4 className="font-semibold text-sm text-red-700 mt-4">Cancelled / No-Show</h4>
+                                    <h4 className="font-semibold text-sm text-red-700 mt-4">{queueText('summaryCancelledHeading', { count: cancelled.length })}</h4>
                                     <div className="space-y-2">
                                         {cancelled.map(apt => (
                                             <div key={apt.appointmentId} className="flex items-center justify-between p-3 border rounded-lg bg-red-50/50">
@@ -55,7 +65,7 @@ export function DailySummaryDialog({ show, onOpenChange, fullHistory }: Props) {
                                                         <p className="text-xs text-muted-foreground">{new Date(getAptTime(apt)).toLocaleTimeString()}</p>
                                                     </div>
                                                 </div>
-                                                <Badge variant="destructive">Cancelled</Badge>
+                                                <Badge variant="destructive">{queueText(ENDED_WITHOUT_VISIT[apt.status])}</Badge>
                                             </div>
                                         ))}
                                     </div>

@@ -1,6 +1,7 @@
+import { errorName } from "@/lib/error-name";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { signOut } from 'aws-amplify/auth';
+import { useSignOut } from '@/hooks/use-sign-out';
 import { fetchUserAttributes } from 'aws-amplify/auth';
 import {
   Clock,
@@ -12,11 +13,15 @@ import {
 } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { ListLoadError } from "@/components/ListLoadError";
+import copy from "@/content/staff-dashboard.json";
+import { controlLabels } from "@/lib/control-labels";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
+import { ANNOUNCEMENT_PRIORITIES, DEFAULT_ANNOUNCEMENT_PRIORITY, type AnnouncementPriority } from "@/lib/announcement-priority";
 import { getUser, clearAllSensitive } from "@/lib/secure-storage";
 
 interface Shift {
@@ -40,7 +45,7 @@ interface Announcement {
   announcementId: string;
   title: string;
   content: string;
-  priority: "Urgent" | "High" | "Medium" | "Low";
+  priority: AnnouncementPriority;
   createdAt: string;
 }
 
@@ -74,8 +79,10 @@ const shiftStatusColor: Record<string, string> = {
 
 const priorityColor: Record<string, string> = {
   Urgent: "bg-red-100 text-red-800 border-red-200",
+  Critical: "bg-red-100 text-red-800 border-red-200",
   High: "bg-orange-100 text-orange-800 border-orange-200",
   Medium: "bg-blue-100 text-blue-800 border-blue-200",
+  Normal: "bg-blue-100 text-blue-800 border-blue-200",
   Low: "bg-gray-100 text-gray-800 border-gray-200",
 };
 
@@ -86,14 +93,17 @@ const taskStatusColor: Record<string, string> = {
 
 export default function StaffDashboard() {
   const navigate = useNavigate();
+  const handleLogout = useSignOut();
   const { toast } = useToast();
 
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  // A list that could not be read must not look empty.
+  const [failed, setFailed] = useState({ shifts: false, tasks: false, announcements: false });
   const [showNewAnnouncement, setShowNewAnnouncement] = useState(false);
-  const [newAnnouncement, setNewAnnouncement] = useState({ title: "", content: "", priority: "Medium" as string });
+  const [newAnnouncement, setNewAnnouncement] = useState({ title: "", content: "", priority: DEFAULT_ANNOUNCEMENT_PRIORITY });
   const [isCreatingAnnouncement, setIsCreatingAnnouncement] = useState(false);
 
   const [staffProfile] = useState(() => {
@@ -118,6 +128,7 @@ export default function StaffDashboard() {
         api.get(`/tasks?assignedTo=${userId}`).catch(() => null),
         api.get(`/announcements`).catch(() => null),
       ]);
+      setFailed({ shifts: !shiftsData, tasks: !tasksData, announcements: !announcementsData });
 
       // Process shifts: filter to today only
       if (shiftsData) {
@@ -153,13 +164,14 @@ export default function StaffDashboard() {
         setAnnouncements(latest);
       }
     } catch (error: any) {
-      console.error("Staff Dashboard Load Error:", error);
+      console.error("Staff Dashboard Load Error:", errorName(error));
       const msg = error?.message || String(error);
 
       if (msg.includes("401")) {
         clearAllSensitive();
         navigate("/auth");
       } else {
+        setFailed({ shifts: true, tasks: true, announcements: true });
         toast({ variant: "destructive", title: "Error", description: msg });
       }
     } finally {
@@ -177,7 +189,7 @@ export default function StaffDashboard() {
       await api.post('/announcements', newAnnouncement);
       toast({ title: "Announcement Created", description: "Your announcement has been published." });
       setShowNewAnnouncement(false);
-      setNewAnnouncement({ title: "", content: "", priority: "Medium" });
+      setNewAnnouncement({ title: "", content: "", priority: DEFAULT_ANNOUNCEMENT_PRIORITY });
       loadDashboardData();
     } catch (error: any) {
       toast({ variant: "destructive", title: "Error", description: error?.message || "Failed to create announcement." });
@@ -195,6 +207,9 @@ export default function StaffDashboard() {
   const truncate = (text: string, maxLength: number) =>
     text.length > maxLength ? text.substring(0, maxLength) + "..." : text;
 
+  const loadError = (message: string) =>
+    <ListLoadError message={message} retryLabel={copy.retry} busy={isLoading} onRetry={() => void loadDashboardData()} />;
+
   const openTasksCount = tasks.filter((t) => t.status === "OPEN").length;
   const inProgressCount = tasks.filter((t) => t.status === "IN_PROGRESS").length;
 
@@ -205,11 +220,7 @@ export default function StaffDashboard() {
       userRole="staff"
       userName={staffProfile.name}
       userAvatar={staffProfile.avatar}
-      onLogout={async () => {
-        await signOut();
-        clearAllSensitive();
-        navigate("/auth");
-      }}
+      onLogout={handleLogout}
     >
       <div className="space-y-6 animate-fade-in pb-10">
 
@@ -223,7 +234,7 @@ export default function StaffDashboard() {
                 <div className="flex justify-between items-start">
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">Today's Shifts</p>
-                    <h3 className="text-2xl font-bold mt-2">{shifts.length}</h3>
+                    <h3 className="text-2xl font-bold mt-2">{failed.shifts ? copy.unknown : shifts.length}</h3>
                   </div>
                   <div className="p-2 bg-blue-50 rounded-lg">
                     <Calendar className="h-5 w-5 text-blue-600" />
@@ -241,10 +252,10 @@ export default function StaffDashboard() {
                 <div className="flex justify-between items-start">
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">Open Tasks</p>
-                    <h3 className="text-2xl font-bold mt-2">{openTasksCount}</h3>
+                    <h3 className="text-2xl font-bold mt-2">{failed.tasks ? copy.unknown : openTasksCount}</h3>
                   </div>
                   <div className="p-2 bg-orange-50 rounded-lg">
-                    <ClipboardList className="h-5 w-5 text-orange-600" />
+                    <ClipboardList className="h-5 w-5 text-orange-700" />
                   </div>
                 </div>
               )}
@@ -259,10 +270,10 @@ export default function StaffDashboard() {
                 <div className="flex justify-between items-start">
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">In Progress</p>
-                    <h3 className="text-2xl font-bold mt-2">{inProgressCount}</h3>
+                    <h3 className="text-2xl font-bold mt-2">{failed.tasks ? copy.unknown : inProgressCount}</h3>
                   </div>
                   <div className="p-2 bg-amber-50 rounded-lg">
-                    <Clock className="h-5 w-5 text-amber-600" />
+                    <Clock className="h-5 w-5 text-amber-700" />
                   </div>
                 </div>
               )}
@@ -277,7 +288,7 @@ export default function StaffDashboard() {
                 <div className="flex justify-between items-start">
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">Announcements</p>
-                    <h3 className="text-2xl font-bold mt-2">{announcements.length}</h3>
+                    <h3 className="text-2xl font-bold mt-2">{failed.announcements ? copy.unknown : announcements.length}</h3>
                   </div>
                   <div className="p-2 bg-purple-50 rounded-lg">
                     <Megaphone className="h-5 w-5 text-purple-600" />
@@ -305,7 +316,7 @@ export default function StaffDashboard() {
             <CardContent>
               {isLoading ? (
                 <SkeletonList />
-              ) : shifts.length === 0 ? (
+              ) : failed.shifts ? loadError(copy.shiftsFailed) : shifts.length === 0 ? (
                 <div className="text-center py-8 text-muted-foreground bg-muted/10 rounded-xl border border-dashed">
                   <Calendar className="h-10 w-10 mx-auto mb-2 opacity-20" />
                   <p className="text-sm">No shifts scheduled for today.</p>
@@ -343,7 +354,7 @@ export default function StaffDashboard() {
           <Card className="shadow-sm border-border/50">
             <CardHeader className="pb-2">
               <div className="flex items-center gap-2">
-                <ClipboardList className="h-5 w-5 text-orange-600" />
+                <ClipboardList className="h-5 w-5 text-orange-700" />
                 <div>
                   <CardTitle className="text-lg">My Tasks</CardTitle>
                   <CardDescription>Open and in-progress tasks</CardDescription>
@@ -353,7 +364,7 @@ export default function StaffDashboard() {
             <CardContent>
               {isLoading ? (
                 <SkeletonList />
-              ) : tasks.length === 0 ? (
+              ) : failed.tasks ? loadError(copy.tasksFailed) : tasks.length === 0 ? (
                 <div className="text-center py-8 text-muted-foreground bg-muted/10 rounded-xl border border-dashed">
                   <ClipboardList className="h-10 w-10 mx-auto mb-2 opacity-20" />
                   <p className="text-sm">No open tasks assigned to you.</p>
@@ -395,7 +406,7 @@ export default function StaffDashboard() {
           {/* Latest Announcements */}
           <Card className="shadow-sm border-border/50">
             <CardHeader className="pb-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Megaphone className="h-5 w-5 text-purple-600" />
                   <div>
@@ -412,11 +423,13 @@ export default function StaffDashboard() {
               {showNewAnnouncement && (
                 <div className="mb-4 p-3 border border-purple-200 rounded-lg bg-purple-50/30 space-y-2">
                   <Input
+                    aria-label={controlLabels.announcementTitle}
                     placeholder="Announcement title"
                     value={newAnnouncement.title}
                     onChange={(e) => setNewAnnouncement(prev => ({ ...prev, title: e.target.value }))}
                   />
                   <textarea
+                    aria-label={controlLabels.announcementContent}
                     placeholder="Content..."
                     value={newAnnouncement.content}
                     onChange={(e) => setNewAnnouncement(prev => ({ ...prev, content: e.target.value }))}
@@ -424,14 +437,12 @@ export default function StaffDashboard() {
                   />
                   <div className="flex items-center gap-2">
                     <select
+                      aria-label={controlLabels.announcementPriority}
                       value={newAnnouncement.priority}
-                      onChange={(e) => setNewAnnouncement(prev => ({ ...prev, priority: e.target.value }))}
+                      onChange={(e) => setNewAnnouncement(prev => ({ ...prev, priority: e.target.value as AnnouncementPriority }))}
                       className="text-sm border rounded-md p-1.5 bg-background"
                     >
-                      <option value="Low">Low</option>
-                      <option value="Medium">Medium</option>
-                      <option value="High">High</option>
-                      <option value="Urgent">Urgent</option>
+                      {ANNOUNCEMENT_PRIORITIES.map((priority) => <option key={priority} value={priority}>{priority}</option>)}
                     </select>
                     <Button size="sm" onClick={handleCreateAnnouncement} disabled={isCreatingAnnouncement}>
                       {isCreatingAnnouncement ? "Publishing..." : "Publish"}
@@ -441,7 +452,7 @@ export default function StaffDashboard() {
               )}
               {isLoading ? (
                 <SkeletonList />
-              ) : announcements.length === 0 ? (
+              ) : failed.announcements ? loadError(copy.announcementsFailed) : announcements.length === 0 ? (
                 <div className="text-center py-8 text-muted-foreground bg-muted/10 rounded-xl border border-dashed">
                   <Megaphone className="h-10 w-10 mx-auto mb-2 opacity-20" />
                   <p className="text-sm">No announcements at this time.</p>
@@ -459,7 +470,7 @@ export default function StaffDashboard() {
                           variant="outline"
                           className={priorityColor[announcement.priority] || ""}
                         >
-                          {announcement.priority === "Urgent" && (
+                          {announcement.priority === "Critical" && (
                             <AlertCircle className="h-3 w-3 mr-1" />
                           )}
                           {announcement.priority}
@@ -468,7 +479,7 @@ export default function StaffDashboard() {
                       <p className="text-xs text-muted-foreground">
                         {truncate(announcement.content, 100)}
                       </p>
-                      <p className="text-xs text-muted-foreground/60">
+                      <p className="text-xs text-muted-foreground">
                         {formatDate(announcement.createdAt)}
                       </p>
                     </div>

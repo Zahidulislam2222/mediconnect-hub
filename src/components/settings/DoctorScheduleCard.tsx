@@ -7,6 +7,9 @@ import {
     CardTitle, 
     CardDescription 
 } from "@/components/ui/card";
+import { bookingPolicy } from "@/lib/booking-content";
+import { labelFor } from "@/lib/control-labels";
+import { scheduleContent } from "@/lib/time-zone";
 import { Switch } from "@/components/ui/switch";
 
 interface ScheduleDay {
@@ -21,6 +24,9 @@ interface DoctorScheduleCardProps {
     DAYS: string[];
     TIME_OPTIONS: string[];
     userRole: "patient" | "doctor";
+    /** The zone the hours will be saved in, and the one they are stored in now. */
+    timeZone?: string;
+    savedTimeZone?: string;
 }
 
 export const DoctorScheduleCard: React.FC<DoctorScheduleCardProps> = ({
@@ -28,7 +34,9 @@ export const DoctorScheduleCard: React.FC<DoctorScheduleCardProps> = ({
     updateSchedule,
     DAYS,
     TIME_OPTIONS,
-    userRole
+    userRole,
+    timeZone,
+    savedTimeZone
 }) => {
     // SECURITY GATE: Prevent patient accounts from accessing scheduling infrastructure
     if (userRole !== "doctor") return null;
@@ -64,6 +72,7 @@ export const DoctorScheduleCard: React.FC<DoctorScheduleCardProps> = ({
                             {/* Day Selector */}
                             <div className="flex items-center gap-4 min-w-[140px]">
                                 <Switch
+                                    aria-label={labelFor('acceptsOn', day)}
                                     checked={schedule.active}
                                     onCheckedChange={(checked) => updateSchedule(day, 'active', checked)}
                                     className="data-[state=checked]:bg-primary"
@@ -80,7 +89,8 @@ export const DoctorScheduleCard: React.FC<DoctorScheduleCardProps> = ({
                                 <div className="flex items-center gap-3 flex-1 animate-in zoom-in-95 duration-300">
                                     <div className="relative flex-1">
                                         <select
-                                            className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all cursor-pointer hover:border-primary/50"
+                                            className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring transition-all cursor-pointer hover:border-primary/50"
+                                            aria-label={labelFor('startOn', day)}
                                             value={schedule.start}
                                             onChange={(e) => updateSchedule(day, 'start', e.target.value)}
                                         >
@@ -92,7 +102,8 @@ export const DoctorScheduleCard: React.FC<DoctorScheduleCardProps> = ({
                                     <span className="text-muted-foreground font-medium">to</span>
                                     <div className="relative flex-1">
                                         <select
-                                            className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all cursor-pointer hover:border-primary/50"
+                                            className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring transition-all cursor-pointer hover:border-primary/50"
+                                            aria-label={labelFor('endOn', day)}
                                             value={schedule.end}
                                             onChange={(e) => updateSchedule(day, 'end', e.target.value)}
                                         >
@@ -103,7 +114,7 @@ export const DoctorScheduleCard: React.FC<DoctorScheduleCardProps> = ({
                                     </div>
                                 </div>
                             ) : (
-                                <div className="flex-1 text-center sm:text-left text-xs text-muted-foreground uppercase font-bold tracking-widest pl-2 opacity-50">
+                                <div className="flex-1 text-center sm:text-left text-xs text-muted-foreground uppercase font-bold tracking-widest pl-2">
                                     Not accepting appointments
                                 </div>
                             )}
@@ -116,8 +127,9 @@ export const DoctorScheduleCard: React.FC<DoctorScheduleCardProps> = ({
                         <Clock className="h-3 w-3" />
                     </div>
                     <p className="text-[11px] text-blue-700 leading-relaxed">
-                        <strong>Note:</strong> Changes here update your public booking calendar immediately. 
-                        Slots are calculated in 30-minute intervals based on your local timezone.
+                        <strong>{scheduleContent.noteLabel}</strong> {scheduleContent.note.replace('{minutes}', String(bookingPolicy.slotMinutes)).replace('{zone}', timeZone ?? 'UTC')}
+                        {savedTimeZone && timeZone && savedTimeZone !== timeZone && <strong className="mt-1 block">
+                            {scheduleContent.zoneChange.replace('{saved}', savedTimeZone).replace('{zone}', timeZone)}</strong>}
                     </p>
                 </div>
             </CardContent>

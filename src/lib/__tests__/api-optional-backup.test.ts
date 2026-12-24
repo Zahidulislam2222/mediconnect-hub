@@ -50,4 +50,17 @@ describe('optional regional API backup configuration', () => {
     await expect(api.post('/patients', {})).rejects.toBeInstanceOf(MutationOutcomeUnknownError);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+  // T8-34: the sign-in page retries only what the API layer reports as transient.
+  it.each([
+    ['a 5xx read', () => fetchMock.mockResolvedValue(new Response('{}', { status: 503 })), 'get', true],
+    ['a transport failure on a read', () => fetchMock.mockRejectedValue(new TypeError('test transport failure')), 'get', true],
+    ['a write with an unknown outcome', () => fetchMock.mockRejectedValue(new TypeError('test transport failure')), 'post', true],
+    ['a 403 refusal', () => fetchMock.mockResolvedValue(new Response('{}', { status: 403 })), 'get', false],
+    ['a 404 missing profile', () => fetchMock.mockResolvedValue(new Response('{}', { status: 404 })), 'get', false],
+  ] as const)('classifies %s as transient=%s', async (_name, arrange, method, transient) => {
+    arrange();
+    const { api, isTransientFailure } = await import('../api');
+    const error = await (method === 'get' ? api.get('/patients/test-user') : api.post('/patients', {})).catch(e => e);
+    expect(isTransientFailure(error)).toBe(transient);
+  });
 });

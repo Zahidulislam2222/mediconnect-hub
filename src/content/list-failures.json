@@ -1,0 +1,20 @@
+{
+  "retry": "Load again",
+  "unknown": "Unknown",
+  "medicinesUnknown": "Medicines not loaded",
+  "prescriptions": "The prescriptions could not be loaded completely, so there may be medicines or refill requests that are not shown here. Do not decide on treatment from this list.",
+  "prescriptionPatients": "Your patient list could not be loaded completely, so patients may be missing here.",
+  "documents": "Your records could not be loaded, so it is unknown whether there are documents. Nothing has been deleted.",
+  "careRelationships": "Your care relationships and medicines could not be loaded, so it is unknown whether there are any.",
+  "patients": "Your patient list could not be loaded, so it is unknown which patients have records.",
+  "patientDetails": "Part of this patient's record could not be loaded. Documents, measurements or the date of birth may exist although they are not shown. Do not decide on treatment from this page.",
+  "patientDocuments": "It is unknown whether this patient has documents.",
+  "appointments": "Your appointments could not be loaded, so it is unknown whether you have any. Booked visits are still booked.",
+  "profile": "Your profile could not be loaded, so it cannot be changed now. Nothing in it has been deleted.",
+  "workingHours": "Your working hours could not be loaded. They are still in use, and saving this page does not change them.",
+  "reloadedTitle": "List loaded again",
+  "reloaded": "The list had changed, so it was loaded again from the start.",
+  "tasks": "The tasks could not be loaded, so it is unknown whether there are any.",
+  "shifts": "The shifts could not be loaded, so it is unknown whether any are planned.",
+  "directory": "The staff directory could not be loaded, so it is unknown who is listed."
+}

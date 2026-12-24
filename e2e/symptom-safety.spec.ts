@@ -70,12 +70,12 @@ for (const action of ['leave', 'sign out'] as const) test(`real symptom request 
   if (action === 'sign out') await expect(page.getByLabel('Test location')).toHaveText('/auth');
 });
 
-test('failed provider sign-out leaves input closed without a false assessment spinner', async ({ page }) => {
+// That a refused sign-out is named is tested with the real library in signed-in-access.spec.ts.
+test('a sign-out in which the library itself fails still leaves the page', async ({ page }) => {
   await open(page);
   await page.evaluate(() => { (window as unknown as AuthBridge).__failSymptomLogout = true; });
   await page.locator('button').filter({ has: page.locator('svg.lucide-log-out') }).click();
-  await expect(page.getByText(safety.logoutFailed, { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole('textbox')).toBeDisabled();
+  await expect(page.getByRole('textbox')).toHaveCount(0);
   await expect(page.getByText(safety.loadingLabel)).toHaveCount(0);
-  await expect(page.getByLabel('Test location')).toHaveText('/symptom-checker');
+  await expect(page.getByLabel('Test location')).toHaveText('/auth');
 });

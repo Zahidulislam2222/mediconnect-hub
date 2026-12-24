@@ -1,0 +1,18 @@
+{
+  "passwordIntro": "Your password needs:",
+  "passwordRules": {
+    "minLength": "at least {count} characters",
+    "uppercase": "an uppercase letter",
+    "lowercase": "a lowercase letter",
+    "number": "a number",
+    "symbol": "a symbol, such as ! or #"
+  },
+  "passwordRejectedTitle": "Password not accepted",
+  "passwordRejectedDescription": "It still needs: {rules}.",
+  "codeLabel": "Six-digit code from the email",
+  "resendCode": "Send a new code",
+  "resendingCode": "Sending…",
+  "resendCodeWait": "You can ask for another code in {seconds} seconds",
+  "codeRequested": "If this address has an account that still needs confirmation, a new code is on its way. Use the newest code and check your spam folder. If nothing arrives, wait a few minutes and try again.",
+  "codeRequestFailed": "A new code could not be requested. Check your connection and try again."
+}

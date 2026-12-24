@@ -24,6 +24,11 @@ vi.mock('../secure-storage', () => ({
 const SERVICE_URLS = {
   VITE_API_PRIMARY_TIMEOUT_MS: '25',
   VITE_API_BACKUP_TIMEOUT_MS: '25',
+  VITE_API_AI_TIMEOUT_MS: '500',
+  VITE_API_UPLOAD_TIMEOUT_MS: '900',
+  VITE_API_PAYMENT_TIMEOUT_MS: '700',
+  VITE_API_WRITE_TIMEOUT_MS: '600',
+  VITE_API_ERASURE_TIMEOUT_MS: '800',
   VITE_PATIENT_SERVICE_URL_US: 'https://patient.us.example.com',
   VITE_PATIENT_SERVICE_URL_EU: 'https://patient.eu.example.com',
   VITE_PATIENT_SERVICE_URL_US_BACKUP: 'https://patient.us.backup.example.com',
@@ -60,7 +65,7 @@ const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
 
 // Import AFTER mocking
-const { api, rejectionReason } = await import('../api');
+const { api, isTransientFailure, rejectionReason, serviceMessage } = await import('../api');
 
 describe('API Service URL Routing', () => {
   beforeEach(() => {
@@ -328,6 +333,25 @@ describe('API Failover', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the service\'s own code and text of a failed write, and still calls the outcome unknown', async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: 'Payment Failed', code: 'PAYMENT_UNAVAILABLE', message: 'Try later.' }) });
+    const error = await api.post('/appointments', {}).catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ code: 'OUTCOME_UNKNOWN', reply: { status: 503, code: 'PAYMENT_UNAVAILABLE', message: 'Try later.' } });
+    expect(isTransientFailure(error)).toBe(true); expect(serviceMessage(error)).toBe('Try later.');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a code in "error"', 503, { error: 'ASSISTANT_UNAVAILABLE', message: 'Call 112.' }, 'Call 112.'],
+    ['a gateway text without a code', 503, { message: 'Service Unavailable' }, undefined],
+    ['a refusal with a text', 403, { error: 'IDENTITY_NOT_VERIFIED', message: 'Call 911.' }, 'Call 911.'],
+    ['a refusal without a text', 403, { error: 'Forbidden' }, undefined],
+    ['a missing item with a text', 404, { message: 'Doctor is unavailable.' }, 'Doctor is unavailable.'],
+  ])('finds the text for the user in %s', async (_label, status, body, text) => {
+    mockFetch.mockResolvedValue({ ok: false, status, json: async () => body });
+    expect(serviceMessage(await api.post('/appointments', {}).catch((reason: unknown) => reason))).toBe(text);
+  });
+
   it.each(['post', 'put', 'delete'] as const)('never replays %s after a transport failure', async (method) => {
     mockFetch.mockRejectedValue(new TypeError('test network failure'));
     await expect(api[method]('/appointments', { id: 'test-appointment' })).rejects.toThrow();
@@ -396,11 +420,69 @@ describe('Full response deadlines and uncertain writes', () => {
     expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(true);
   });
 
+  it.each(['/chatbot/message', '/ai/symptom-check'])('gives %s the time a model needs, and no more', async path => {
+    mockFetch.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve({ ok: true, status: 200, json: async () => ({ reply: 'late' }) }), 400)));
+    let result: unknown;
+    const request = api.post(path, {}).catch(error => error).then(value => { result = value; });
+    await vi.advanceTimersByTimeAsync(450);
+    await request;
+    expect(result).toEqual({ reply: 'late' });
+    mockFetch.mockImplementation(() => new Promise(() => {}));
+    let failure: unknown;
+    const stalled = api.post(path, {}).catch(error => { failure = error; });
+    await vi.advanceTimersByTimeAsync(600);
+    await stalled;
+    expect(failure).toMatchObject({ code: 'OUTCOME_UNKNOWN' });
+  });
+
+  // D-51: the service goes on after the page gave up, so a person lost one of ten tries, or stored a scan twice.
+  it.each([
+    ['/patients/test-user/verify-identity', 500], ['/doctors/test-user/verify-identity', 500], ['/doctors/test-user/verify-diploma', 500], ['/upload-scan', 900],
+    ['/appointments', 700], ['/billing/pay', 700], ['/subscriptions/create', 700], ['/subscriptions/upgrade', 700], ['/subscriptions/cancel', 700],
+    ['/patients/test-user', 600], ['/doctors/me/rate', 600], ['/prescription', 600], ['/ehr', 600],
+  ])('waits for a slow answer of %s, gives up after its own limit and never sends it twice', async (path, limit) => {
+    mockFetch.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve({ ok: true, status: 200, json: async () => ({ verified: true }) }), limit - 50)));
+    let result: unknown;
+    const request = api.post(path, {}).catch(error => error).then(value => { result = value; });
+    await vi.advanceTimersByTimeAsync(limit);
+    await request;
+    expect(result).toEqual({ verified: true });
+    mockFetch.mockReset(); mockFetch.mockImplementation(() => new Promise(() => {}));
+    let failure: unknown;
+    const stalled = api.post(path, {}).catch(error => { failure = error; });
+    await vi.advanceTimersByTimeAsync(limit + 2000);
+    await stalled;
+    expect(failure).toMatchObject({ code: 'OUTCOME_UNKNOWN' });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits long enough for an account deletion, gives up after its own limit and never sends it twice', async () => {
+    mockFetch.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve({ ok: true, status: 200, json: async () => ({ status: 'ERASED_WITH_RETENTION' }) }), 750)));
+    const finished = api.delete('/me').catch(error => error);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(await finished).toEqual({ status: 'ERASED_WITH_RETENTION' });
+    mockFetch.mockReset(); mockFetch.mockImplementation(() => new Promise(() => {}));
+    const stalled = api.delete('/me').catch(error => error);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await stalled).toMatchObject({ code: 'OUTCOME_UNKNOWN' });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['an emergency alert, so the person soon learns whom to call,', '/emergency', undefined], ['a question sent as POST', '/ehr', { reads: true }]] as const)('%s keeps the short limit', async (_name, path, options) => {
+    mockFetch.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve({ ok: true, status: 200, json: async () => ({}) }), 200)));
+    let failure: unknown;
+    const request = api.post(path, {}, options).catch(error => { failure = error; });
+    await vi.advanceTimersByTimeAsync(300);
+    await request;
+    expect(failure).toMatchObject({ code: 'OUTCOME_UNKNOWN' });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
   it('settles a stalled write body as outcome unknown without replay', async () => {
     mockFetch.mockResolvedValue({ ok: true, status: 200, json: () => new Promise(() => {}) });
     let failure: unknown;
     const request = api.post('/billing/pay', { billId: 'test-bill' }).catch(error => { failure = error; });
-    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(800);
     expect(failure).toMatchObject({ code: 'OUTCOME_UNKNOWN' });
     await request;
     expect(mockFetch).toHaveBeenCalledTimes(1);
@@ -434,6 +516,13 @@ describe('rejection reasons', () => {
   it.each([400, 403, 409])('offers the %i reason to the user', async status => {
     mockFetch.mockResolvedValue({ ok: false, status, json: async () => ({ error: 'test-reason' }) });
     expect(rejectionReason(await api.post('/prescriptions/test', {}).catch(error => error))).toBe('test-reason');
+  });
+
+  it('reads the code the imaging service sends in "detail", but not a sentence', async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 403, json: async () => ({ detail: 'ACCOUNT_SUSPENDED' }) });
+    await expect(api.post('/prescriptions/test', {})).rejects.toMatchObject({ status: 403, code: 'ACCOUNT_SUSPENDED' });
+    mockFetch.mockResolvedValue({ ok: false, status: 403, json: async () => ({ detail: 'Not allowed here' }) });
+    expect((await api.post('/prescriptions/test', {}).catch(error => error)).code).toBeUndefined();
   });
 
   it.each([422, 429])('keeps a %i reason away from the user', async status => {

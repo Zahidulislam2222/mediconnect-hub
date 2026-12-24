@@ -8,7 +8,7 @@ import { cinematic as c } from "./content/cinematic";
 import "./index.css";
 import "./styles/cinematic.css";
 
-createRoot(document.getElementById("root")!).render(<BrowserRouter><Routes>
+createRoot(document.getElementById("root")!).render(<BrowserRouter useTransitions={false}><Routes>
   <Route path="/" element={<CinematicShowcase />} />
   <Route path="/auth" element={<CinematicAuth />} />
   <Route path="/admin-auth" element={<CinematicAuth />} />

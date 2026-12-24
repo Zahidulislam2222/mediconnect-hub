@@ -1,5 +1,7 @@
 import React from "react";
 import { Mail, Loader2 } from "lucide-react";
+import { ResendSignUpCode } from "@/components/auth/ResendSignUpCode";
+import { signUpContent } from "@/lib/sign-up-policy";
 import { Button } from "@/components/ui/button";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,7 +12,6 @@ interface ConfirmSignupProps {
   setOtpValue: (val: string) => void;
   handleVerification: () => void;
   loading: boolean;
-  handleSkip: () => void;
 }
 
 export const ConfirmSignup: React.FC<ConfirmSignupProps> = ({
@@ -18,8 +19,7 @@ export const ConfirmSignup: React.FC<ConfirmSignupProps> = ({
   otpValue,
   setOtpValue,
   handleVerification,
-  loading,
-  handleSkip
+  loading
 }) => {
   return (
     <Card className="shadow-elevated border-border/50 animate-in fade-in slide-in-from-right-4 duration-500">
@@ -34,7 +34,7 @@ export const ConfirmSignup: React.FC<ConfirmSignupProps> = ({
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="flex justify-center">
-          <InputOTP maxLength={6} value={otpValue} onChange={setOtpValue}>
+          <InputOTP aria-label={signUpContent.codeLabel} maxLength={6} value={otpValue} onChange={setOtpValue}>
             <InputOTPGroup>
               <InputOTPSlot index={0} />
               <InputOTPSlot index={1} />
@@ -54,15 +54,7 @@ export const ConfirmSignup: React.FC<ConfirmSignupProps> = ({
           >
             {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "Verify Account"}
           </Button>
-
-          {/* 🟢 DEMO SKIP BUTTON */}
-          <Button 
-            variant="ghost" 
-            className="w-full text-muted-foreground text-xs" 
-            onClick={handleSkip}
-          >
-            Skip Verification (Demo Mode)
-          </Button>
+          <ResendSignUpCode email={email} />
         </div>
       </CardContent>
     </Card>

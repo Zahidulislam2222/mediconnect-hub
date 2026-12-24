@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SubscriptionProvider, useSubscription } from '@/context/SubscriptionContext';
 import Subscription from '@/pages/Subscription';
 import paymentCopy from '@/content/payment';
+import { doubtPayment, hasUnconfirmedPayment } from '@/lib/unconfirmed-payment';
 
 const mocks = vi.hoisted(() => ({ status: vi.fn(), cancel: vi.fn(), toast: vi.fn(),
   identity: { id: 'test-user', role: 'patient', expires: 2000000000 },
@@ -12,7 +13,9 @@ vi.mock('aws-amplify/utils', () => ({ Hub: { listen: (_: string, callback: (even
   mocks.listeners.add(callback); return () => mocks.listeners.delete(callback);
 } } }));
 vi.mock('@/context/VerifiedSession', () => ({ useVerifiedSession: () => mocks.identity }));
-vi.mock('@/lib/secure-storage', () => ({ isAuthenticated: () => true, SESSION_CLEARED_EVENT: 'test-session-cleared' }));
+// The page reads the stored display name for its layout (T3-9 navigation); no identity is taken from it.
+vi.mock('@/lib/secure-storage', () => ({ isAuthenticated: () => true, SESSION_CLEARED_EVENT: 'test-session-cleared',
+  getUser: () => null, clearAllSensitive: vi.fn() }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/lib/subscription', () => ({ PLAN_DISPLAY: [], subscriptionApi: { getStatus: mocks.status, cancel: mocks.cancel } }));
 vi.mock('@/lib/payment-client', () => ({ getPaymentClient: vi.fn() }));
@@ -34,6 +37,13 @@ beforeEach(() => {
   vi.stubGlobal('confirm', vi.fn().mockReturnValue(true));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+it('a confirmed Plus plan ends the doubt about a Plus payment only', async () => {
+  doubtPayment('plus'); await mount();
+  expect(hasUnconfirmedPayment()).toBe(false); cleanup();
+  doubtPayment('premium'); await mount();
+  expect(hasUnconfirmedPayment()).toBe(true);
+  window.dispatchEvent(new Event('test-session-cleared'));
+});
 it('does not apply cancellation refresh after navigation', async () => {
   await mount(); let finish!: (value: typeof initial) => void;
   mocks.status.mockReturnValue(new Promise(resolve => { finish = resolve; }));

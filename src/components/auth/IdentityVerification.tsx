@@ -3,6 +3,7 @@ import { Shield, Camera, CheckCircle2, ScanLine, AlertTriangle, Loader2 } from "
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { signInContent } from "@/lib/sign-in-recovery";
 import { Checkbox } from "@/components/ui/checkbox"; 
 import { Label } from "@/components/ui/label"; 
 
@@ -13,11 +14,15 @@ interface IdentityVerificationProps {
   handleSubmitIdentity: () => void;
   loading: boolean;
   imageProcessing: boolean;
-  verificationStatus: "idle" | "verifying" | "success" | "failed";
+  /** unknown: no answer in time, so the check may still be running. */
+  verificationStatus: "idle" | "verifying" | "success" | "failed" | "unknown";
+  /** Reads the profile again, which costs none of the limited tries. */
+  onCheckResult?: () => void;
   statusMessage: string;
   gender: string;                          
   setGender: (value: string) => void;
-  handleSkip: () => void;
+  /** Demo builds only: a production build gets none, so the button is not shown. */
+  handleSkip?: () => void;
 }
 
 export const IdentityVerification: React.FC<IdentityVerificationProps> = ({
@@ -32,7 +37,8 @@ export const IdentityVerification: React.FC<IdentityVerificationProps> = ({
   statusMessage,
   gender,    
   setGender,
-  handleSkip
+  handleSkip,
+  onCheckResult
 }) => {
   const [biometricConsent, setBiometricConsent] = useState(false);
   return (
@@ -49,7 +55,7 @@ export const IdentityVerification: React.FC<IdentityVerificationProps> = ({
       
       <CardContent className="space-y-4">
         {/* Dynamic Status Feedback */}
-        {statusMessage && (
+        {statusMessage && verificationStatus !== 'unknown' && (
           <div className="bg-blue-50 text-blue-700 p-3 rounded-lg text-xs text-center font-medium border border-blue-100">
             {statusMessage}
           </div>
@@ -143,6 +149,13 @@ export const IdentityVerification: React.FC<IdentityVerificationProps> = ({
             <CheckCircle2 className="h-4 w-4" /> Identity Verified Successfully!
           </div>
         )}
+        {verificationStatus === 'unknown' && (
+          <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">
+            <p className="font-medium">{signInContent.identityUnknownTitle}</p>
+            <p>{statusMessage}</p>
+            {onCheckResult && <Button type="button" variant="outline" size="sm" disabled={loading} onClick={onCheckResult}>{signInContent.identityCheckResult}</Button>}
+          </div>
+        )}
         {verificationStatus === 'failed' && (
           <div className="p-3 bg-red-100 text-red-800 rounded-lg flex items-center justify-center gap-2 text-sm font-medium">
             <AlertTriangle className="h-4 w-4" /> Verification Failed. Please retry.
@@ -181,14 +194,14 @@ export const IdentityVerification: React.FC<IdentityVerificationProps> = ({
           )}
         </Button>
 
-        <Button 
+        {handleSkip && <Button 
           variant="ghost" 
           className="w-full text-muted-foreground text-xs" 
           onClick={handleSkip}
           disabled={loading}
         >
           Skip Verification (Demo Mode)
-        </Button>
+        </Button>}
       </CardContent>
     </Card>
   );

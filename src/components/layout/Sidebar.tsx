@@ -26,10 +26,13 @@ import {
   Contact,
   Beaker,
   HeartPulse,
+  Crown,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import membershipCopy from "@/content/membership";
+import copy from "@/content/signed-in-layout.json";
 
 interface SidebarProps {
   userRole: "patient" | "doctor" | "admin" | "staff";
@@ -37,12 +40,15 @@ interface SidebarProps {
   userAvatar: string;
   onLogout: () => void;
   className?: string;
+  /** The phone menu is always wide. */
+  collapsible?: boolean;
 }
 
 const patientNavItems = [
   { icon: LayoutDashboard, label: "Dashboard", path: "/patient-dashboard" },
   { icon: Calendar, label: "Appointments", path: "/appointments" },
   { icon: CreditCard, label: "Billing", path: "/billing" },
+  { icon: Crown, label: membershipCopy.navLabel, path: "/subscription" },
   { icon: Video, label: "Consultation", path: "/consultation" },
   { icon: MessageSquare, label: "Messages", path: "/patient/messages" },
   { icon: Brain, label: "Symptom Checker", path: "/symptom-checker" },
@@ -80,13 +86,13 @@ const staffNavItems = [
 ];
 
 const roleConfig = {
-  patient: { label: "Patient Portal", color: "bg-accent/10 text-accent border-accent/15" },
-  doctor: { label: "Doctor Portal", color: "bg-accent/10 text-accent border-accent/15" },
+  patient: { label: "Patient Portal", color: "bg-accent/5 text-accent border-accent/15" },
+  doctor: { label: "Doctor Portal", color: "bg-accent/5 text-accent border-accent/15" },
   admin: { label: "Admin Portal", color: "bg-destructive/10 text-destructive border-destructive/15" },
   staff: { label: "Staff Portal", color: "bg-warning/10 text-warning border-warning/15" },
 };
 
-export function Sidebar({ userRole, userName, userAvatar, onLogout, className }: SidebarProps) {
+export function Sidebar({ userRole, userName, userAvatar, onLogout, className, collapsible = true }: SidebarProps) {
   const [collapsed, setCollapsed] = useState(false);
   const location = useLocation();
 
@@ -117,17 +123,18 @@ export function Sidebar({ userRole, userName, userAvatar, onLogout, className }:
             <HeartPulse className="h-4 w-4" />
           </div>
         )}
-        <Button
+        {collapsible && <Button
           variant="ghost"
           size="icon"
+          aria-label={collapsed ? copy.expand : copy.collapse}
           className={cn(
-            "h-7 w-7 rounded-md text-sidebar-foreground/40 hover:bg-sidebar-accent hover:text-sidebar-foreground",
+            "h-7 w-7 rounded-md text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground",
             collapsed && "absolute -right-3.5 top-6 bg-card shadow-md border border-border h-7 w-7"
           )}
           onClick={() => setCollapsed(!collapsed)}
         >
           {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
-        </Button>
+        </Button>}
       </div>
 
       {/* Divider */}
@@ -146,7 +153,7 @@ export function Sidebar({ userRole, userName, userAvatar, onLogout, className }:
       )}
 
       {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto px-3 py-1 scrollbar-thin">
+      <nav aria-label={copy.mainNavigation} className="flex-1 overflow-y-auto px-3 py-1 scrollbar-thin">
         <ul className="space-y-0.5">
           {navItems.map((item) => {
             const isActive = location.pathname === item.path;
@@ -154,6 +161,8 @@ export function Sidebar({ userRole, userName, userAvatar, onLogout, className }:
               <li key={item.path}>
                 <NavLink
                   to={item.path}
+                  aria-label={item.label}
+                  title={collapsed ? item.label : undefined}
                   className={cn(
                     "nav-item",
                     isActive ? "nav-item-active" : "nav-item-inactive",
@@ -177,6 +186,7 @@ export function Sidebar({ userRole, userName, userAvatar, onLogout, className }:
         {(userRole === "patient" || userRole === "doctor") && (
           <NavLink
             to={userRole === 'doctor' ? "/doctor/settings" : "/patient/settings"}
+            aria-label={copy.settings}
             className={cn(
               "nav-item",
               location.pathname.includes("/settings") ? "nav-item-active" : "nav-item-inactive",
@@ -184,7 +194,7 @@ export function Sidebar({ userRole, userName, userAvatar, onLogout, className }:
             )}
           >
             <Settings className="h-[18px] w-[18px] flex-shrink-0" />
-            {!collapsed && <span>Settings</span>}
+            {!collapsed && <span>{copy.settings}</span>}
           </NavLink>
         )}
       </div>
@@ -193,14 +203,14 @@ export function Sidebar({ userRole, userName, userAvatar, onLogout, className }:
       <div className="mx-3 h-px bg-sidebar-border" />
 
       {/* User Profile */}
-      <div className={cn("p-3", collapsed && "px-2")}>
+      <div className={cn("p-3", collapsed && "px-1")}>
         <div className={cn(
           "flex items-center gap-3 rounded-lg p-2.5 transition-colors hover:bg-sidebar-accent",
-          collapsed && "justify-center"
+          collapsed && "flex-col justify-center gap-2 p-1"
         )}>
           <Avatar className="h-8 w-8 border border-border rounded-lg">
             <AvatarImage src={userAvatar} alt={userName} className="object-cover rounded-lg" />
-            <AvatarFallback className="bg-accent/10 text-accent text-xs font-medium rounded-lg">
+            <AvatarFallback className="bg-accent/5 text-accent text-xs font-medium rounded-lg">
               {(userName || "User").substring(0, 2).toUpperCase()}
             </AvatarFallback>
           </Avatar>
@@ -208,21 +218,21 @@ export function Sidebar({ userRole, userName, userAvatar, onLogout, className }:
           {!collapsed && (
             <div className="flex-1 overflow-hidden">
               <p className="truncate text-sm font-medium text-sidebar-foreground">{userName}</p>
-              <p className="truncate text-xs text-sidebar-foreground/50">
+              <p className="truncate text-xs text-sidebar-foreground/70">
                 {userRole === "doctor" ? "Doctor" : userRole === "admin" ? "Administrator" : userRole === "staff" ? "Staff" : "Patient"}
               </p>
             </div>
           )}
-          {!collapsed && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 rounded-md text-sidebar-foreground/40 hover:bg-destructive/10 hover:text-destructive"
-              onClick={onLogout}
-            >
-              <LogOut className="h-4 w-4" />
-            </Button>
-          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={copy.logOut}
+            title={copy.logOut}
+            className="h-8 w-8 rounded-md text-sidebar-foreground/70 hover:bg-destructive/10 hover:text-destructive"
+            onClick={onLogout}
+          >
+            <LogOut aria-hidden="true" className="h-4 w-4" />
+          </Button>
         </div>
       </div>
     </aside>

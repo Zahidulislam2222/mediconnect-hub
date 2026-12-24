@@ -7,7 +7,7 @@ import "./styles/journey.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <BrowserRouter>
+    <BrowserRouter useTransitions={false}>
       <JourneyApp />
     </BrowserRouter>
   </StrictMode>,

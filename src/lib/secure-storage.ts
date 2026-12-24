@@ -4,6 +4,8 @@
  * Legacy public-key/XOR storage has been retired; no token is read or written here.
  */
 export const SESSION_CLEARED_EVENT = 'mediconnect:session-cleared';
+/** Holds the email of a person who accepted the terms and has not finished signing up. */
+export const PENDING_CONSENT_KEY = 'pending_consent';
 const LEGACY_KEYS = ['_mc_user', '_mc_auth', 'user', 'access_token'] as const;
 let authenticatedHint = false;
 let userJson: string | null = null;
@@ -39,8 +41,12 @@ export function clearUser(): void {
   userJson = null;
   discardLegacyPersistence();
 }
-export function clearAllSensitive(): void {
+/** Forgets the person. `keepPendingAcceptance` is only for the sign-in page while the same person finishes signing up. */
+export function clearAllSensitive({ keepPendingAcceptance = false } = {}): void {
   clearAuth();
   clearUser();
+  if (!keepPendingAcceptance) {
+    try { localStorage.removeItem(PENDING_CONSENT_KEY); } catch { /* Storage may be disabled. */ }
+  }
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_CLEARED_EVENT));
 }

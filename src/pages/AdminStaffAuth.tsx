@@ -1,7 +1,6 @@
-import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { Amplify } from 'aws-amplify';
-import { signIn, getCurrentUser, fetchAuthSession, signOut, confirmSignIn } from 'aws-amplify/auth';
+import { useState, useEffect, useRef } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { signIn, getCurrentUser, fetchAuthSession, confirmSignIn } from 'aws-amplify/auth';
 import {
   ShieldCheck,
   Loader2,
@@ -16,21 +15,41 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
-import { setUser, getUser, markAuthenticated, clearAllSensitive } from "@/lib/secure-storage";
-import { publicEnv } from "@/config/env";
+import { clearAllSensitive } from "@/lib/secure-storage";
+import { signInAs } from "@/lib/signed-in-person";
+import { publicEnv, isStaticShowcaseBuild } from "@/config/env";
+import { signInContent } from "@/lib/sign-in-recovery";
+import { hasMfaAuthentication, stopRememberingThisBrowser } from "@/lib/portal-mfa";
+import { getSignedInClient, rememberSignedInClient } from "@/lib/signed-in-client";
+import { configureSignIn } from "@/lib/configure-sign-in";
+import { endIdentitySession } from "@/lib/end-identity-session";
+import { getAwsConfig } from "@/aws-config";
 
 type Region = "US" | "EU";
 type PortalType = "admin" | "staff";
 type AuthStep = "login" | "mfa-verify";
 
+function portalClientId(region: Region, portal: PortalType): string {
+  const isEU = region === 'EU';
+  if (portal === 'admin') {
+    return isEU ? publicEnv("VITE_COGNITO_CLIENT_ADMIN_EU") : publicEnv("VITE_COGNITO_CLIENT_ADMIN_US");
+  }
+  return isEU ? publicEnv("VITE_COGNITO_CLIENT_STAFF_EU") : publicEnv("VITE_COGNITO_CLIENT_STAFF_US");
+}
+
+
 export default function AdminStaffAuth() {
   const navigate = useNavigate();
   const { toast } = useToast();
 
-  const [portalType, setPortalType] = useState<PortalType>("admin");
+  // A reload of this page looks for the session under the client it was signed in with (T8-90).
+  const [portalType, setPortalType] = useState<PortalType>(() => {
+    const remembered = getSignedInClient()?.kind;
+    return remembered === "staff" ? "staff" : "admin";
+  });
   const [authStep, setAuthStep] = useState<AuthStep>("login");
   const [loading, setLoading] = useState(false);
-  const [isCheckingSession, setIsCheckingSession] = useState(true);
+  const [isCheckingSession, setIsCheckingSession] = useState(!isStaticShowcaseBuild);
 
   const [selectedRegion, setSelectedRegion] = useState<Region>(
     (localStorage.getItem('userRegion') as Region) || "US"
@@ -40,37 +59,57 @@ export default function AdminStaffAuth() {
   const [otpValue, setOtpValue] = useState("");
 
   // Configure Amplify for admin/staff with dedicated client IDs
+  // The region of this browser is stored only once a sign-in succeeded: it also decides which services a patient's pages
+  // call and which emergency number they show.
   useEffect(() => {
-    localStorage.setItem('userRegion', selectedRegion);
     const isEU = selectedRegion === 'EU';
 
-    // Use admin or staff client ID based on selected portal type
-    const getClientId = () => {
-      if (portalType === 'admin') {
-        return isEU
-          ? publicEnv("VITE_COGNITO_CLIENT_ADMIN_EU")
-          : publicEnv("VITE_COGNITO_CLIENT_ADMIN_US");
-      }
-      return isEU
-        ? publicEnv("VITE_COGNITO_CLIENT_STAFF_EU")
-        : publicEnv("VITE_COGNITO_CLIENT_STAFF_US");
-    };
-
-    Amplify.configure({
+    configureSignIn({
       Auth: {
         Cognito: {
           userPoolId: isEU ? publicEnv("VITE_COGNITO_USER_POOL_ID_EU") : publicEnv("VITE_COGNITO_USER_POOL_ID_US"),
-          userPoolClientId: getClientId(),
-          identityPoolId: isEU ? publicEnv("VITE_COGNITO_IDENTITY_POOL_ID_EU") : publicEnv("VITE_COGNITO_IDENTITY_POOL_ID_US"),
+          userPoolClientId: portalClientId(selectedRegion, portalType),
+          // No identity pool: it trusts only the patient and doctor app clients, so asking it for AWS credentials
+          // failed every admin/staff sign-in after a correct code ("Token is not from a supported provider",
+          // 2026-12-12). The portal needs only its user-pool tokens; it must not receive patient-role AWS credentials.
         }
       }
     });
   }, [selectedRegion, portalType]);
 
+  // Leaving without a sign-in points the page back at the session this browser remembers (a patient who only looked
+  // at the portal stays signed in). A sign-in still in flight keeps its own client, or its tokens would be misfiled.
+  const signingIn = useRef(false);
+  signingIn.current = loading;
+  useEffect(() => () => {
+    if (signingIn.current) return;
+    try { configureSignIn(getAwsConfig()); } catch { /* A missing setting is reported by the page that needs it. */ }
+  }, []);
+
   // Check existing session
   useEffect(() => {
+    // The public static showcase cannot reach the identity service, so it never looks for a session (T7-21).
+    if (isStaticShowcaseBuild) return;
     checkSession();
   }, []);
+
+  // Best effort: if Cognito cannot be reached the browser stays remembered, and the next sign-in is caught by the
+  // amr check below, which retries this and asks for the code.
+  const stopRemembering = () => stopRememberingThisBrowser(selectedRegion).catch(() => false);
+  const location = useLocation();
+
+  // The admin/staff page guard sends a session without a code here (T8-89); say why.
+  useEffect(() => {
+    if ((location.state as { portalSessionEnded?: boolean } | null)?.portalSessionEnded) {
+      toast({ variant: "destructive", title: signInContent.portalCodeRequiredTitle, description: signInContent.portalSessionEndedDescription });
+    }
+  }, [location.state, toast]);
+
+  /** Ends a session and forgets the person, so nothing of a patient who used this browser stays for the staff member. */
+  const endSession = async () => {
+    await endIdentitySession();
+    clearAllSensitive();
+  };
 
   async function checkSession() {
     try {
@@ -79,6 +118,13 @@ export default function AdminStaffAuth() {
         const session = await fetchAuthSession();
         const payload = session.tokens?.idToken?.payload;
         const groups = (payload?.['cognito:groups'] as string[]) || [];
+        // A session that skipped the code (remembered browser) never enters the portal.
+        if (!hasMfaAuthentication(payload)) {
+          await stopRemembering();
+          await endSession();
+          toast({ variant: "destructive", title: signInContent.portalCodeRequiredTitle, description: signInContent.portalSessionEndedDescription });
+          return;
+        }
 
         if (groups.includes('admin')) {
           navigate('/admin/dashboard', { replace: true });
@@ -88,6 +134,8 @@ export default function AdminStaffAuth() {
           navigate('/staff/dashboard', { replace: true });
           return;
         }
+        // A session of another kind is not left behind under the portal's app client.
+        await endSession();
       }
     } catch {
       // No session
@@ -96,23 +144,33 @@ export default function AdminStaffAuth() {
     }
   }
 
+  /**
+   * Starts a sign-in. 'code': Cognito asked for the authenticator code; 'handled': the sign-in finished or was refused
+   * and the user was told; 'setup': a step this page cannot finish (also told). Retries at most once.
+   */
+  async function startSignIn(retryWithCode: boolean): Promise<'code' | 'handled' | 'setup'> {
+    const { isSignedIn, nextStep } = await signIn({ username: email, password });
+    if (nextStep?.signInStep === 'CONFIRM_SIGN_IN_WITH_TOTP_CODE') {
+      setOtpValue("");
+      setAuthStep("mfa-verify");
+      return 'code';
+    }
+    if (isSignedIn) {
+      await verifyAndRedirect(retryWithCode);
+      return 'handled';
+    }
+    // Authenticator setup, new password and other steps cannot be finished on this page.
+    toast({ variant: "destructive", title: signInContent.portalSetupRequiredTitle, description: signInContent.portalSetupRequiredDescription });
+    return 'setup';
+  }
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     try {
-      const { isSignedIn, nextStep } = await signIn({ username: email, password });
-
-      if (nextStep?.signInStep === 'CONFIRM_SIGN_IN_WITH_TOTP_CODE') {
-        setAuthStep("mfa-verify");
-        setLoading(false);
-        return;
-      }
-
-      if (isSignedIn) {
-        await verifyAndRedirect();
-      }
+      await startSignIn(true);
     } catch (error: any) {
-      toast({ variant: "destructive", title: "Authentication Failed", description: error.message });
+      toast({ variant: "destructive", title: signInContent.portalSignInFailedTitle, description: error.message });
     } finally {
       setLoading(false);
     }
@@ -122,17 +180,23 @@ export default function AdminStaffAuth() {
     setLoading(true);
     try {
       await confirmSignIn({ challengeResponse: otpValue });
-      await verifyAndRedirect();
     } catch (error: any) {
-      toast({ variant: "destructive", title: "Invalid Code", description: error.message });
+      // Wrong or expired code: nothing is signed in; the user starts again from the sign-in form.
+      toast({ variant: "destructive", title: signInContent.portalInvalidCodeTitle, description: error.message });
       setAuthStep("login");
       setOtpValue("");
+      setLoading(false);
+      return;
+    }
+    try {
+      await verifyAndRedirect(false);
     } finally {
       setLoading(false);
     }
   };
 
-  async function verifyAndRedirect() {
+  /** retryWithCode: a password-only sign-in (remembered browser) is turned into a sign-in that asks for the code. */
+  async function verifyAndRedirect(retryWithCode: boolean) {
     try {
       const user = await getCurrentUser();
       const session = await fetchAuthSession();
@@ -144,31 +208,55 @@ export default function AdminStaffAuth() {
       const isAdmin = groups.includes('admin');
       const isStaff = groups.includes('staff');
 
+      if (!hasMfaAuthentication(payload)) {
+        // Un-remember before signing out: the call needs the session's access token.
+        const browserReset = await stopRemembering();
+        await endSession();
+        setAuthStep("login");
+        setOtpValue("");
+        if (retryWithCode) {
+          if (await startSignIn(false) === 'code') {
+            toast({ title: signInContent.portalCodeRequiredTitle, description: signInContent.portalCodeRequiredDescription });
+          }
+          return;
+        }
+        toast({ variant: "destructive", title: signInContent.portalCodeRequiredTitle,
+          description: browserReset ? signInContent.portalSessionEndedDescription : signInContent.portalBrowserResetFailedDescription });
+        return;
+      }
+
       if (!isAdmin && !isStaff) {
-        await signOut();
-        toast({
-          variant: "destructive",
-          title: "Access Denied",
-          description: "This portal is restricted to admin and staff accounts. Please use the main login for patient/doctor access."
-        });
+        await endSession();
+        setAuthStep("login");
+        setOtpValue("");
+        toast({ variant: "destructive", title: signInContent.portalAccessDeniedTitle, description: signInContent.portalAccessDeniedDescription });
         return;
       }
 
       const role = isAdmin ? 'admin' : 'staff';
+      // The next sign-in on this browser must ask for the code again.
+      await stopRemembering();
 
-      setUser({
+      localStorage.setItem('userRegion', selectedRegion);
+      signInAs({
         name: userName,
         email: userEmail,
         role,
         id: user.userId,
         groups,
       });
-      markAuthenticated();
+      // A reload configures this portal's app client again, so the session is kept (T8-90).
+      rememberSignedInClient({ kind: portalType, region: selectedRegion });
 
-      toast({ title: `Welcome, ${userName}`, description: `Signed in as ${role.charAt(0).toUpperCase() + role.slice(1)}` });
+      toast({ title: signInContent.portalWelcomeTitle.replace('{name}', userName),
+        description: signInContent.portalWelcomeDescription.replace('{role}', role === 'admin' ? signInContent.portalAdminRole : signInContent.portalStaffRole) });
       navigate(isAdmin ? '/admin/dashboard' : '/staff/dashboard', { replace: true });
     } catch (error: any) {
-      toast({ variant: "destructive", title: "Verification Error", description: error.message });
+      // Never leave a half-finished sign-in behind: the user starts again from the sign-in form.
+      await endSession().catch(() => undefined);
+      setAuthStep("login");
+      setOtpValue("");
+      toast({ variant: "destructive", title: signInContent.portalSignInFailedTitle, description: error.message });
     }
   }
 
@@ -223,13 +311,13 @@ export default function AdminStaffAuth() {
                   Operations Hub
                 </span>
               </h1>
-              <p className="text-lg text-white/40 max-w-md leading-relaxed">
+              <p className="text-lg text-white/60 max-w-md leading-relaxed">
                 Secure access for administrators and staff. Manage users, audit logs, system health, schedules, and facility operations.
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-6 text-sm text-white/25">
+          <div className="flex items-center gap-6 text-sm text-white/60">
             <span>Role-Based Access</span>
             <span className="h-1 w-1 rounded-full bg-white/20" />
             <span>Audit Logged</span>
@@ -248,7 +336,7 @@ export default function AdminStaffAuth() {
           {/* Back to main site */}
           <button
             onClick={() => navigate("/")}
-            className="flex items-center gap-2 text-sm text-white/40 hover:text-white/70 transition-colors mb-8 group"
+            className="flex items-center gap-2 text-sm text-white/60 hover:text-white/70 transition-colors mb-8 group"
           >
             <ArrowLeft className="h-4 w-4 group-hover:-translate-x-1 transition-transform" />
             Back to MediConnect
@@ -256,8 +344,8 @@ export default function AdminStaffAuth() {
 
           {authStep === "login" && (
             <div className="space-y-6 animate-fade-in">
-              {/* Region */}
-              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 p-2.5 px-4">
+              {/* Region (not on the public static showcase, where no one can sign in; T7-21) */}
+              {!isStaticShowcaseBuild && <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 p-2.5 px-4">
                 <div className="flex items-center gap-2 text-sm font-medium text-white/50">
                   <Globe className="h-4 w-4" />
                   <span>Region</span>
@@ -266,10 +354,10 @@ export default function AdminStaffAuth() {
                   {(["US", "EU"] as Region[]).map((r) => (
                     <button
                       key={r}
-                      onClick={() => setSelectedRegion(r)}
+                      onClick={() => setSelectedRegion(r)} disabled={loading}
                       className={`px-4 py-1.5 rounded-md text-xs font-medium transition-all ${
                         selectedRegion === r
-                          ? 'bg-rose-500 text-white shadow-sm'
+                          ? 'bg-rose-600 text-white shadow-sm'
                           : 'text-white/50 hover:text-white/70'
                       }`}
                     >
@@ -277,7 +365,7 @@ export default function AdminStaffAuth() {
                     </button>
                   ))}
                 </div>
-              </div>
+              </div>}
 
               {/* Card */}
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] backdrop-blur-sm overflow-hidden">
@@ -286,28 +374,38 @@ export default function AdminStaffAuth() {
                     <ShieldCheck className="h-7 w-7 text-white" />
                   </div>
                   <h2 className="font-display text-2xl font-bold text-white mb-1.5">Operations Portal</h2>
-                  <p className="text-sm text-white/40">Sign in with your admin or staff credentials</p>
+                  {!isStaticShowcaseBuild && <p className="text-sm text-white/60">Sign in with your admin or staff credentials</p>}
                 </div>
 
                 <div className="px-8 pb-8">
+                  {isStaticShowcaseBuild ? (
+                    // T7-21: the public static showcase cannot reach the identity service, so no staff sign-in form.
+                    <section aria-labelledby="staff-showcase-signin-title" className="space-y-4 text-center">
+                      <h3 id="staff-showcase-signin-title" className="text-lg font-semibold text-white">{signInContent.showcaseUnavailableTitle}</h3>
+                      <p className="text-sm text-white/60">{signInContent.showcaseUnavailableDescription}</p>
+                      <Link to="/" className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-white/10 text-sm font-medium text-white hover:bg-white/15">{signInContent.showcaseUnavailableAction}</Link>
+                    </section>
+                  ) : (<>
                   {/* Portal Type Toggle */}
                   <div className="flex gap-2 bg-white/5 rounded-xl p-1 mb-6">
                     <button
                       onClick={() => setPortalType("admin")}
+                      disabled={loading}
                       className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition-all ${
                         portalType === "admin"
                           ? 'bg-white/10 text-white shadow-sm'
-                          : 'text-white/40 hover:text-white/60'
+                          : 'text-white/60 hover:text-white/80'
                       }`}
                     >
                       <Building className="h-4 w-4" /> Admin
                     </button>
                     <button
                       onClick={() => setPortalType("staff")}
+                      disabled={loading}
                       className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition-all ${
                         portalType === "staff"
                           ? 'bg-white/10 text-white shadow-sm'
-                          : 'text-white/40 hover:text-white/60'
+                          : 'text-white/60 hover:text-white/80'
                       }`}
                     >
                       <Users className="h-4 w-4" /> Staff
@@ -316,9 +414,11 @@ export default function AdminStaffAuth() {
 
                   <form onSubmit={handleLogin} className="space-y-4">
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-white/60">Email Address</label>
+                      <label htmlFor="admin-email" className="text-sm font-medium text-white/60">Email Address</label>
                       <input
+                        id="admin-email"
                         type="email"
+                        autoComplete="username"
                         placeholder="admin@mediconnect.com"
                         value={email}
                         onChange={e => setEmail(e.target.value)}
@@ -327,9 +427,11 @@ export default function AdminStaffAuth() {
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-sm font-medium text-white/60">Password</label>
+                      <label htmlFor="admin-password" className="text-sm font-medium text-white/60">Password</label>
                       <input
+                        id="admin-password"
                         type="password"
+                        autoComplete="current-password"
                         value={password}
                         onChange={e => setPassword(e.target.value)}
                         required
@@ -353,10 +455,11 @@ export default function AdminStaffAuth() {
                       )}
                     </button>
                   </form>
+                  </>)}
 
                   <div className="mt-6 pt-5 border-t border-white/5 text-center">
-                    <p className="text-xs text-white/25">
-                      Patient or Doctor? <button onClick={() => navigate("/auth")} className="text-rose-400/70 hover:text-rose-400 transition-colors font-medium">Use the main portal</button>
+                    <p className="text-xs text-white/60">
+                      Patient or Doctor? <button onClick={() => navigate("/auth")} className="text-rose-400 hover:text-rose-300 transition-colors font-medium">Use the main portal</button>
                     </p>
                   </div>
                 </div>
@@ -364,8 +467,8 @@ export default function AdminStaffAuth() {
 
               {/* Security notice */}
               <div className="flex items-start gap-3 rounded-xl border border-white/5 bg-white/[0.02] p-4">
-                <Lock className="h-4 w-4 text-white/25 mt-0.5 flex-shrink-0" />
-                <p className="text-xs text-white/30 leading-relaxed">
+                <Lock className="h-4 w-4 text-white/60 mt-0.5 flex-shrink-0" />
+                <p className="text-xs text-white/60 leading-relaxed">
                   All login attempts are recorded in the audit log. Unauthorized access attempts will trigger a security alert via SNS.
                 </p>
               </div>
@@ -380,12 +483,15 @@ export default function AdminStaffAuth() {
                     <KeyRound className="h-7 w-7 text-white" />
                   </div>
                   <h2 className="font-display text-2xl font-bold text-white mb-1.5">MFA Verification</h2>
-                  <p className="text-sm text-white/40">Enter the code from your authenticator app</p>
+                  <p className="text-sm text-white/60">Enter the code from your authenticator app</p>
                 </div>
 
                 <div className="space-y-4">
                   <input
                     type="text"
+                    aria-label="Six-digit authenticator code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     placeholder="000000"
                     value={otpValue}
                     onChange={e => setOtpValue(e.target.value.replace(/\D/g, '').slice(0, 6))}

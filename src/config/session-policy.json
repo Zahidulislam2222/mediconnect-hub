@@ -1,0 +1,1 @@
+{ "idleSignOutMinutes": 1440, "signOutWaitSeconds": 4, "signOutAttempts": 3, "signOutRetryPauseMs": 300 }

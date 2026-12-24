@@ -1,6 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import paymentCopy from '@/content/payment';
+import { HttpResponseError } from '@/lib/api';
+import { clearAllSensitive } from '@/lib/secure-storage';
+import { hasUnconfirmedPayment } from '@/lib/unconfirmed-payment';
 import { SubscriptionCheckout } from '@/components/subscription/SubscriptionCheckout';
 
 const mocks = vi.hoisted(() => ({ create: vi.fn(), confirm: vi.fn(), status: vi.fn(), toast: vi.fn(), refresh: vi.fn() }));
@@ -21,7 +25,7 @@ function open() {
 }
 describe('Subscription provider status and activation', () => {
   beforeEach(() => {
-    cleanup(); localStorage.clear(); vi.clearAllMocks();
+    cleanup(); localStorage.clear(); clearAllSensitive(); vi.clearAllMocks();
     mocks.create.mockResolvedValue({ clientSecret: 'test-key' });
     mocks.confirm.mockResolvedValue({ paymentIntent: { status: 'succeeded' } });
     mocks.status.mockResolvedValue({ status: 'active', planId: 'plus' });
@@ -94,6 +98,83 @@ describe('Subscription provider status and activation', () => {
     expect(mocks.create).toHaveBeenCalledTimes(1);
     expect(mocks.confirm).toHaveBeenCalledTimes(2);
     expect(mocks.confirm.mock.calls.map(call => call[0])).toEqual(['test-key', 'test-key']);
+  });
+  it('lets the person correct an incomplete card, because nothing was sent', async () => {
+    mocks.confirm.mockResolvedValueOnce({ error: { type: 'validation_error', code: 'incomplete_number', message: 'Your card number is incomplete.' } });
+    open(); const submit = screen.getByRole('button', { name: /Subscribe -/ });
+    fireEvent.click(submit);
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: paymentCopy.cardInvalidTitle, description: 'Your card number is incomplete. Nothing was sent or charged.' })));
+    expect(submit).toBeEnabled();
+    await act(async () => fireEvent.click(submit));
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.confirm.mock.calls.map(call => call[0])).toEqual(['test-key', 'test-key']);
+  });
+  it('does not start another subscription after a gateway time-out', async () => {
+    mocks.create.mockRejectedValueOnce(new HttpResponseError('API Error: 408', 408));
+    open(); const submit = screen.getByRole('button', { name: /Subscribe -/ });
+    fireEvent.click(submit);
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1));
+    expect(submit).toBeDisabled();
+    // No card was sent, so no payment may be in doubt.
+    expect(hasUnconfirmedPayment()).toBe(false);
+    expect(mocks.toast.mock.calls[0][0]).toMatchObject({ title: paymentCopy.subscriptionUnknownTitle, description: paymentCopy.subscriptionUnknownDescription });
+  });
+  it('shows the reason of the payment limiter, which comes only in `error`', async () => {
+    const reason = 'Fraud Prevention: Too many transactional attempts.';
+    mocks.create.mockRejectedValueOnce(new HttpResponseError(reason, 429, reason));
+    open(); fireEvent.click(screen.getByRole('button', { name: /Subscribe -/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(reason);
+  });
+  it.each([
+    ['a card typo', () => mocks.confirm.mockResolvedValueOnce({ error: { type: 'validation_error', message: 'Your card number is incomplete.' } })],
+    ['a refusal without a reason', () => mocks.create.mockRejectedValueOnce(new HttpResponseError('API Error: 422', 422))],
+  ])('does not say that nothing was charged after %s when an earlier payment is unconfirmed', async (_name, fail) => {
+    mocks.confirm.mockRejectedValueOnce(new Error('test-provider-unavailable'));
+    const first = open(); fireEvent.click(screen.getByRole('button', { name: /Subscribe -/ }));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: paymentCopy.unknownTitle })));
+    first.unmount(); mocks.toast.mockClear(); fail();
+    open(); fireEvent.click(screen.getByRole('button', { name: /Subscribe -/ }));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining(paymentCopy.earlierUnknown) })));
+    expect(JSON.stringify(mocks.toast.mock.calls)).not.toMatch(/nothing was/i);
+  });
+  it.each([['the same payment', 'test-key', false], ['another payment', 'other-key', true]])('a definite decline of %s settles the earlier try: %s', async (_name, clientSecret, inDoubt) => {
+    mocks.confirm.mockResolvedValueOnce({ error: { type: 'api_connection_error' } });
+    const first = open(); fireEvent.click(screen.getByRole('button', { name: /Subscribe -/ }));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1)); first.unmount();
+    expect(hasUnconfirmedPayment()).toBe(true);
+    mocks.create.mockResolvedValueOnce({ clientSecret });
+    mocks.confirm.mockResolvedValueOnce({ error: { type: 'card_error', payment_intent: { status: 'requires_payment_method' } } });
+    open(); fireEvent.click(screen.getByRole('button', { name: /Subscribe -/ }));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(2));
+    expect(hasUnconfirmedPayment()).toBe(inDoubt);
+    expect(String(mocks.toast.mock.calls[1][0].description).includes(paymentCopy.earlierUnknown)).toBe(inDoubt);
+  });
+  it('a card typo does not settle an earlier try on the same payment', async () => {
+    mocks.confirm.mockResolvedValueOnce({ error: { type: 'api_connection_error' } });
+    const first = open(); fireEvent.click(screen.getByRole('button', { name: /Subscribe -/ }));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1)); first.unmount();
+    mocks.confirm.mockResolvedValueOnce({ error: { type: 'validation_error', message: 'Your card number is incomplete.' } });
+    open(); fireEvent.click(screen.getByRole('button', { name: /Subscribe -/ }));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(2));
+    expect(hasUnconfirmedPayment()).toBe(true);
+  });
+  const leftWhilePaying = async (answer: unknown) => {
+    let finish!: (value: unknown) => void;
+    mocks.confirm.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const first = open(); fireEvent.click(screen.getByRole('button', { name: /Subscribe -/ }));
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1));
+    first.unmount(); await act(async () => finish(answer));
+    mocks.confirm.mockResolvedValueOnce({ error: { type: 'validation_error', message: 'Your card number is incomplete.' } });
+    open(); fireEvent.click(screen.getByRole('button', { name: /Subscribe -/ }));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalled());
+    return String(mocks.toast.mock.calls.at(-1)![0].description);
+  };
+  it('remembers a payment that was running when the window was left', async () => {
+    const text = await leftWhilePaying({ error: { type: 'api_connection_error' } });
+    expect(text).toContain(paymentCopy.earlierUnknown); expect(text).not.toMatch(/nothing was/i);
+  });
+  it('drops the doubt when the definite answer comes after the window was left', async () => {
+    expect(await leftWhilePaying({ error: { payment_intent: { status: 'requires_payment_method' } } })).toMatch(/nothing was/i);
   });
   it('passes an abortable lifetime and ignores refresh completion after checkout unmount', async () => {
     mocks.status.mockResolvedValue({ status: 'active', planId: 'plus' });
