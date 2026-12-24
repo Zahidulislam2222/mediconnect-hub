@@ -134,19 +134,38 @@ test('the window does not leave the app, and terms open in a second window', asy
   expect(await Promise.race([ended, new Promise(resolve => setTimeout(() => resolve(false), 10_000))]), 'the app ends with its main window').toBe(true);
 });
 
+const follow = (page: Page, address: string) => page.evaluate(href => {
+  const link = document.createElement('a'); link.href = href; document.body.append(link); link.click();
+}, address);
+const within = async (seconds: number, seen: () => boolean) => {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 500))) if (seen()) return true;
+  return false;
+};
+
 test('a phone number opens the phone program of Windows, and the app stays where it is', async () => {
   test.skip(!onGitHub, 'Changes which program Windows uses for phone numbers; only on a machine that is thrown away');
-  const seen = path.join(process.env.RUNNER_TEMP ?? '', 'phone.txt');
+  const file = path.join(process.env.RUNNER_TEMP ?? '', 'phone.txt');
   const phone = 'HKLM\\Software\\Classes\\tel'; // For the whole machine: the test runs as administrator there.
-  for (const args of [[phone, '/ve', '/d', 'URL:tel'], [phone, '/v', 'URL Protocol', '/d', ''], [`${phone}\\shell\\open\\command`, '/ve', '/d', `cmd /c echo %1> "${seen}"`]]) {
+  for (const args of [[phone, '/ve', '/d', 'URL:tel'], [phone, '/v', 'URL Protocol', '/d', ''], [`${phone}\\shell\\open\\command`, '/ve', '/d', `cmd /c echo %1>> "${file}"`]]) {
     expect(spawnSync('reg', ['add', ...args, '/f']).status).toBe(0);
   }
+  const dialled = (number: string) => existsSync(file) && readFileSync(file, 'utf8').includes(number);
+  shell('Start-Process tel:111');
+  test.skip(!await within(15, () => dialled('tel:111')), 'This Windows does not start a newly registered phone program, not even without the app');
   const page = await start();
-  await page.evaluate(() => { const link = document.createElement('a'); link.href = 'tel:112'; document.body.append(link); link.click(); });
-  await expect.poll(() => existsSync(seen) && readFileSync(seen, 'utf8').trim()).toBe('tel:112').catch(error => {
-    console.log(shell("Get-ChildItem Registry::HKEY_CLASSES_ROOT\\tel -Recurse | Out-String; Get-Process | Where-Object MainWindowTitle | ForEach-Object { $_.Name + ': ' + $_.MainWindowTitle }"));
-    throw error;
-  });
+  await follow(page, 'tel:112');
+  expect(await within(15, () => dialled('tel:112'))).toBe(true);
+  expect(page.url()).toBe(`${HOME}/auth`);
+});
+
+test('a web address outside the app opens in the browser of Windows', async () => {
+  test.skip(!onGitHub, 'Opens a page in the browser of the person at this computer');
+  const opened = (address: string) => shell(`Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*${address}*' } | ForEach-Object Name`).trim() !== '';
+  shell('Start-Process https://windows.example.test/');
+  test.skip(!await within(20, () => opened('windows.example.test')), 'This Windows has no browser that opens an address, not even without the app');
+  const page = await start();
+  await follow(page, 'https://outside.example.test/');
+  expect(await within(20, () => opened('outside.example.test'))).toBe(true);
   expect(page.url()).toBe(`${HOME}/auth`);
 });
 
