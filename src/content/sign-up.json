@@ -1,4 +1,14 @@
 {
+  "byInvitation": "Accounts are by invitation during the demonstration.",
+  "askForInvitation": "Ask for an account",
+  "firstPasswordTitle": "Choose your password",
+  "firstPasswordDescription": "You signed in with a temporary password. Choose your own to continue.",
+  "firstPasswordLabel": "New password",
+  "firstPasswordSubmit": "Save and continue",
+  "firstPasswordFailedTitle": "The password was not saved",
+  "firstPasswordFailedDescription": "Sign in again with the password you just chose. If that is refused, use the temporary password and choose another new one.",
+  "unknownStepTitle": "Sign-in cannot continue here",
+  "unknownStepDescription": "The sign-in service asks for a step this page does not know. Please contact support.",
   "passwordIntro": "Your password needs:",
   "passwordRules": {
     "minLength": "at least {count} characters",

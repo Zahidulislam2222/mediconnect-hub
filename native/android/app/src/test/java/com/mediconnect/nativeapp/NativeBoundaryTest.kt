@@ -35,6 +35,12 @@ class NativeBoundaryTest {
     @Test fun blankDeploymentBlocksConnections() {
         assertThrows(Exception::class.java) { MobileConfiguration(JSONObject(resource("mobile-config.example.json")), "US") }
     }
+    @Test fun registrationIsOfferedOnlyWhenTheDeploymentOpensIt() {
+        assertEquals(true, MobileConfiguration(configSource(), "US").signUpOpen)
+        assertEquals(false, MobileConfiguration(configSource().apply { remove("signUp") }, "US").signUpOpen)
+        assertEquals(false, MobileConfiguration(configSource().put("signUp", "closed"), "EU").signUpOpen)
+        assertThrows(Exception::class.java) { MobileConfiguration(configSource().put("signUp", "yes"), "US") }
+    }
     @Test fun deploymentRejectsCleartextAndEmbeddedCredentials() {
         for (url in listOf("http://example.test", "https://test-user:test-value@example.test", "https://example.test/?query=value", "https://example.test/#fragment")) {
             assertThrows(Exception::class.java) { MobileConfiguration.secureBase(url) }

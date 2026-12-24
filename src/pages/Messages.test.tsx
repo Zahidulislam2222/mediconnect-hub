@@ -12,10 +12,10 @@ import { HttpResponseError, MutationOutcomeUnknownError } from '@/lib/api';
 import { messagesContent as copy, withContactName } from '@/lib/messages-content';
 import { CHAT_MESSAGE_MAX_LENGTH } from '@/lib/chat-contract';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), toast: vi.fn(), navigate: vi.fn(), socketUrl: vi.fn(), signOut: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), toast: vi.fn(), navigate: vi.fn(), socket: vi.fn(), signOut: vi.fn() }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: async () => ({ userId: 'patient-1' }) }));
 vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
-vi.mock('@/lib/socket-ticket', () => ({ authorizedSocketUrl: mocks.socketUrl }));
+vi.mock('@/lib/socket-ticket', () => ({ authorizedSocket: mocks.socket }));
 vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof SecureStorageModule>(),
   getUser: () => ({ role: 'patient', name: 'Test Patient' }), clearAllSensitive: vi.fn() }));
 vi.mock('@/hooks/use-sign-out', () => ({ useSignOut: () => mocks.signOut }));
@@ -61,7 +61,7 @@ const uuid = /^[0-9a-f-]{36}$/;
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  mocks.socketUrl.mockRejectedValue(new Error('TEST_NO_SOCKET'));
+  mocks.socket.mockRejectedValue(new Error('TEST_NO_SOCKET'));
 });
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -262,6 +262,13 @@ describe('contacts', () => {
   });
 });
 
+interface TestSocket { onopen?: () => void; onclose?: () => void; onmessage?: (event: { data: string }) => void; readyState: number; close(): void }
+function fakeSocket() {
+  const all: TestSocket[] = [];
+  vi.stubGlobal('WebSocket', class { static OPEN = 1; readyState = 0; constructor() { all.push(this as unknown as TestSocket); } close() { this.readyState = 3; } });
+  return { all };
+}
+
 describe('history and live updates', () => {
   it('shows the decrypted text and an honest label for a withheld one, never the encrypted copy', async () => {
     await openAlpha([
@@ -278,28 +285,79 @@ describe('history and live updates', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(copy.historyFailed);
     expect(screen.queryByText(withContactName(copy.emptyConversation, 'Doctor Alpha'))).toBeNull();
   });
-  it('claims live updates only once something was pushed over an open connection, and offers a manual check when it is not', async () => {
-    const sockets: { onopen?: () => void; onclose?: () => void; onmessage?: (event: { data: string }) => void; readyState: number; close(): void }[] = [];
-    class FakeSocket { static OPEN = 1; readyState = 0; onopen?: () => void; onclose?: () => void; onmessage?: (event: { data: string }) => void; constructor() { sockets.push(this); } close() { this.readyState = 3; } }
-    vi.stubGlobal('WebSocket', FakeSocket);
-    mocks.socketUrl.mockResolvedValue('wss://socket.example.invalid');
+  it('claims live updates only while they are certain, and offers a manual check when they are not', async () => {
+    const socket = fakeSocket(); mocks.socket.mockResolvedValue({ url: 'wss://socket.example.invalid', push: false });
     await openAlpha();
-    await waitFor(() => expect(sockets).toHaveLength(1));
-    expect(screen.queryByText(copy.connectionLive)).toBeNull();
-    act(() => { sockets[0].readyState = 1; sockets[0].onopen?.(); });
-    // D-31: an open connection alone proves nothing; the service may have no push address.
-    expect(screen.queryByText(copy.connectionLive)).toBeNull();
-    expect(screen.getByText(copy.connectionOpen)).toBeVisible();
-    expect(screen.getByRole('button', { name: copy.refresh })).toBeEnabled();
-    act(() => { sockets[0].onmessage?.({ data: JSON.stringify({ type: 'message', senderId: 'doctor-b', text: 'Other conversation', timestamp: '2026-12-23T09:00:00Z' }) }); });
-    expect(screen.getByText(copy.connectionLive)).toBeVisible();
-    expect(screen.queryByText('Other conversation')).toBeNull();
-    act(() => { sockets[0].onclose?.(); });
-    expect(screen.queryByText(copy.connectionLive)).toBeNull();
-    expect(screen.getByText(copy.connectionOffline)).toBeVisible();
+    // D-31: the service has no push address, so nothing is promised and no connection is opened.
+    expect(await screen.findByText(copy.connectionOpen)).toBeVisible(); expect(socket.all).toHaveLength(0);
     const reads = () => mocks.get.mock.calls.filter(([path]) => path.startsWith('/chat/history')).length;
     const before = reads();
     fireEvent.click(screen.getByRole('button', { name: copy.refresh }));
     await waitFor(() => expect(reads()).toBe(before + 1));
+    cleanup(); mocks.socket.mockResolvedValue({ url: 'wss://socket.example.invalid', push: true });
+    await openAlpha(alphaHistory); await waitFor(() => expect(socket.all).toHaveLength(1));
+    expect(screen.queryByText(copy.connectionLive)).toBeNull();
+    answers(() => ({ messages: [], checkedAt: '2026-12-24T10:00:00Z' })); await act(async () => socket.all[0].onopen?.());
+    expect(screen.getByText(copy.connectionLive)).toBeVisible();
+    act(() => { socket.all[0].onmessage?.({ data: JSON.stringify({ type: 'message', senderId: 'doctor-b', text: 'Other conversation', timestamp: '2026-12-23T09:00:00Z' }) }); });
+    expect(screen.queryByText('Other conversation')).toBeNull();
+    act(() => { socket.all[0].onclose?.(); });
+    expect(screen.queryByText(copy.connectionLive)).toBeNull(); expect(screen.getByText(copy.connectionOffline)).toBeVisible();
+    expect(screen.getByRole('button', { name: copy.refresh })).toBeEnabled();
+  });
+  it('shows an announced message at once, keeps it when an older history answer arrives later, and shows it only once', async () => {
+    const socket = fakeSocket(); mocks.socket.mockResolvedValue({ url: 'wss://socket.example.invalid', push: true });
+    await openAlpha(alphaHistory); await waitFor(() => expect(socket.all).toHaveLength(1));
+    const late = deferred<unknown>(); answers(() => late.promise);
+    act(() => socket.all[0].onopen?.());
+    expect(screen.queryByText(copy.historyLoading)).toBeNull(); // a look the user did not ask for
+    const pushed = { type: 'message', messageId: 'm-1', senderId: 'doctor-a', text: 'Just written', timestamp: '2026-12-24T10:00:00Z' };
+    act(() => { socket.all[0].onmessage?.({ data: JSON.stringify(pushed) }); socket.all[0].onmessage?.({ data: JSON.stringify(pushed) }); });
+    expect(within(log()).getAllByText('Just written')).toHaveLength(1);
+    await act(async () => late.resolve({ messages: [], checkedAt: '2026-12-24T09:59:00Z' }));
+    expect(within(log()).getAllByText('Just written')).toHaveLength(1);
+    expect(within(log()).getByText('Alpha history')).toBeVisible();
+  });
+  it('reads only what was missed when the connection opens; until that worked it does not say "live"', async () => {
+    const socket = fakeSocket(); mocks.socket.mockResolvedValue({ url: 'wss://socket.example.invalid', push: true });
+    await openAlpha(alphaHistory); await waitFor(() => expect(socket.all).toHaveLength(1));
+    answers(() => { throw new Error('TEST_DOWN'); });
+    await act(async () => socket.all[0].onopen?.());
+    expect(within(log()).getByText('Alpha history')).toBeVisible(); expect(screen.queryByText(copy.historyFailed)).toBeNull();
+    expect(screen.getByText(copy.connectionOpen)).toBeVisible(); expect(screen.getByRole('button', { name: copy.refresh })).toBeEnabled();
+    const missed = { messageId: 'm-9', senderId: 'doctor-a', text: 'Missed line', timestamp: '2026-12-24T10:00:00Z' };
+    answers(() => ({ messages: [missed], checkedAt: '2026-12-24T10:00:05Z' }));
+    await act(async () => socket.all[0].onopen?.());
+    expect(await within(log()).findByText('Missed line')).toBeVisible(); expect(screen.getByText(copy.connectionLive)).toBeVisible();
+    // From then on the service is asked from its own time on, and an answer without news leaves the list as it is.
+    const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll; await act(async () => socket.all[0].onopen?.());
+    expect(mocks.get.mock.calls.at(-1)![0]).toBe(`/chat/history?recipientId=doctor-a&since=${encodeURIComponent('2026-12-24T10:00:05Z')}`);
+    expect(within(log()).getAllByText('Missed line')).toHaveLength(1); expect(scroll).not.toHaveBeenCalled();
+  });
+  // Second review, 2026-12-24: both ways ended with "live" on screen and a message missing.
+  it('asks from the last complete history, not from a later message that was announced or sent', async () => {
+    const socket = fakeSocket(); mocks.socket.mockResolvedValue({ url: 'wss://socket.example.invalid', push: true });
+    await openAlpha(alphaHistory); await waitFor(() => expect(socket.all).toHaveLength(1));
+    const asked = () => mocks.get.mock.calls.map(([path]) => String(path)).filter(path => path.includes('&since=')).map(path => decodeURIComponent(path.split('&since=')[1]));
+    answers(() => { throw new Error('TEST_DOWN'); }); await act(async () => socket.all[0].onopen?.());
+    act(() => { socket.all[0].onmessage?.({ data: JSON.stringify({ type: 'message', messageId: 'm-2', senderId: 'doctor-a', text: 'Announced later', timestamp: '2026-12-24T10:05:00Z' }) }); });
+    const between = { messageId: 'm-1', senderId: 'doctor-a', text: 'Written before that', timestamp: '2026-12-24T10:00:00Z' };
+    answers(() => ({ messages: [between], more: false, checkedAt: '2026-12-24T10:06:00Z' })); await act(async () => socket.all[0].onopen?.());
+    const lastInHistory = alphaHistory[alphaHistory.length - 1].timestamp;
+    expect(asked()).toEqual([lastInHistory, lastInHistory]);
+    const written = within(log()).getByText('Written before that'), later = within(log()).getByText('Announced later');
+    expect(written.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+  it('reads on while the service says that more follow, also past a page it knows, and is not live when a page does not move on', async () => {
+    const socket = fakeSocket(); mocks.socket.mockResolvedValue({ url: 'wss://socket.example.invalid', push: true });
+    await openAlpha(alphaHistory); await waitFor(() => expect(socket.all).toHaveLength(1));
+    const last = { messageId: 'm-3', senderId: 'doctor-a', text: 'On the second page', timestamp: '2026-12-24T11:00:00Z' };
+    const pages = [{ messages: alphaHistory, more: true, checkedAt: '2026-12-24T10:59:00Z' }, { messages: [last], more: false, checkedAt: '2026-12-24T11:00:05Z' }];
+    answers(() => pages.shift()); await act(async () => socket.all[0].onopen?.());
+    expect(within(log()).getByText('On the second page')).toBeVisible(); expect(within(log()).getAllByText('Alpha history')).toHaveLength(1);
+    expect(screen.getByText(copy.connectionLive)).toBeVisible();
+    const before = mocks.get.mock.calls.length;
+    answers(() => ({ messages: [last], more: true, checkedAt: '2026-12-24T11:00:05Z' })); await act(async () => socket.all[0].onopen?.());
+    expect(mocks.get.mock.calls.length).toBe(before + 1); expect(screen.getByText(copy.connectionOpen)).toBeVisible();
   });
 });

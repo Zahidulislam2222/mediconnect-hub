@@ -15,6 +15,7 @@ struct ConfigurationDocument: Decodable {
     let requestTimeoutSeconds: Double
     let maxResponseBytes: Int
     let regions: [String: RegionConfiguration]
+    var signUp: String?
 }
 
 struct MobileConfiguration {
@@ -23,11 +24,14 @@ struct MobileConfiguration {
     let requestTimeoutSeconds: Double
     let maxResponseBytes: Int
     let services: [String: URL]
+    /// False when the user pools take no public registration, so the app offers none. Without a value it is closed.
+    let signUpOpen: Bool
 
     init(data: Data, residency: String) throws {
         let document = try JSONDecoder().decode(ConfigurationDocument.self, from: data)
         guard ["US", "EU"].contains(residency), let region = document.regions[residency],
               document.requestTimeoutSeconds > 0, document.requestTimeoutSeconds.isFinite,
+              ["open", "closed"].contains(document.signUp ?? "closed"),
               document.maxResponseBytes > 0, document.maxResponseBytes < Int(Int32.max),
               region.awsRegion.range(of: "^[a-z]{2}-[a-z]+-[0-9]$", options: .regularExpression) != nil,
               region.userPoolId.hasPrefix(region.awsRegion + "_"),
@@ -38,6 +42,7 @@ struct MobileConfiguration {
         self.region = region
         self.requestTimeoutSeconds = document.requestTimeoutSeconds
         self.maxResponseBytes = document.maxResponseBytes
+        self.signUpOpen = document.signUp == "open"
         self.services = try region.services.mapValues(Self.secureURL)
     }
 

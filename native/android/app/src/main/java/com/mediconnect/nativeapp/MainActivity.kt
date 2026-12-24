@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
                         assistant.open -> ({ AssistantPanel(model) })
                         workspace.destination != null -> ({ DestinationScreen(workspace, model, this@MainActivity) })
                         else -> null
-                    })
+                    }, signUpOpen = (application as MediConnectApplication).runtime.getOrNull()?.signUpOpen == true)
                 }
             }
         }
@@ -201,7 +201,8 @@ fun WorkspaceScreen(state: WorkspaceState, content: MobileContent, configured: B
                     saveSettings: () -> Unit = {}, discardSettings: () -> Unit = {}, reloadSettings: () -> Unit = {}, closeSettings: () -> Unit = {},
                     export: ExportState = ExportState(), prepareExport: () -> Unit = {}, saveExport: () -> Unit = {},
                     homeLabel: String = "", returnHome: (() -> Unit)? = null,
-                    workspaceHome: (@Composable () -> Unit)? = null, destinationScreen: (@Composable () -> Unit)? = null) {
+                    workspaceHome: (@Composable () -> Unit)? = null, destinationScreen: (@Composable () -> Unit)? = null,
+                    signUpOpen: Boolean = true) {
     CancellationDialog(cancellation, content, confirmCancellation, checkCancellation, closeCancellation)
     Scaffold { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -230,7 +231,7 @@ fun WorkspaceScreen(state: WorkspaceState, content: MobileContent, configured: B
             state.error?.let { key -> item { Text(content.text(key), color = MaterialTheme.colorScheme.error) } }
             state.notice?.let { notice -> item { Text(notice) } }
             if (state.identity == null) {
-                item { SignInForm(state, content, signIn, confirm, signOut, openRecovery, openRegistration) }
+                item { SignInForm(state, content, signIn, confirm, signOut, openRecovery, openRegistration, signUpOpen) }
             } else {
                 item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -285,7 +286,7 @@ fun WorkspaceScreen(state: WorkspaceState, content: MobileContent, configured: B
 
 @Composable
 private fun SignInForm(state: WorkspaceState, content: MobileContent,
-                       signIn: (String, String) -> Unit, confirm: (String) -> Unit, cancel: () -> Unit, openRecovery: () -> Unit, openRegistration: () -> Unit) {
+                       signIn: (String, String) -> Unit, confirm: (String) -> Unit, cancel: () -> Unit, openRecovery: () -> Unit, openRegistration: () -> Unit, signUpOpen: Boolean) {
     // Deliberately remember, not rememberSaveable: credentials must never enter saved instance state.
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -337,9 +338,9 @@ private fun SignInForm(state: WorkspaceState, content: MobileContent,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
             Button(onClick = { val value = password; password = ""; signIn(email, value) },
                 enabled = !state.busy && email.isNotBlank() && password.isNotEmpty()) { Text(content.text("signIn")) }
-            TextButton(onClick = { email = ""; password = ""; code = ""; openRegistration() }, enabled = !state.busy) {
+            if (signUpOpen) TextButton(onClick = { email = ""; password = ""; code = ""; openRegistration() }, enabled = !state.busy) {
                 Text(content.text("createAccount"))
-            }
+            } else Text(content.text("signUpByInvitation"))
             TextButton(onClick = { email = ""; password = ""; code = ""; openRecovery() }, enabled = !state.busy) {
                 Text(content.text("forgotPassword"))
             }

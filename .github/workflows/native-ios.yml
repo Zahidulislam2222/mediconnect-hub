@@ -53,5 +53,41 @@ jobs:
           "$RUNNER_TEMP/XcodeGen/.build/release/xcodegen" generate --spec native/ios/project.yml
       - name: Build and exercise both regional simulator schemes
         run: python3 native/tools/run_ios_gates.py
-      # No artifact uploads or remote caches: neither is needed to establish a build/test result.
+      # No remote caches, and no package of a tested build: it holds test settings. The job below makes the package.
       # Signing, TestFlight and App Store publishing are separate release actions.
+
+  # The simulator package for a release, started by hand. MOBILE_PUBLIC_CONFIG holds public settings only (native/tools/public_config.py).
+  package:
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      XCODEGEN_REPOSITORY: https://github.com/yonaskolb/XcodeGen.git
+      XCODEGEN_COMMIT: 8445e778451c7e44237b90281bde622d764b0084
+      MOBILE_PUBLIC_CONFIG: ${{ vars.MOBILE_PUBLIC_CONFIG }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare the resources with the public settings
+        run: |
+          mkdir -p native/local
+          printf '%s' "$MOBILE_PUBLIC_CONFIG" > native/local/mobile-config.json
+          python3 native/tools/prepare_ios_resources.py
+      - name: Build pinned XcodeGen from its official source
+        run: |
+          git init "$RUNNER_TEMP/XcodeGen"
+          git -C "$RUNNER_TEMP/XcodeGen" remote add origin "$XCODEGEN_REPOSITORY"
+          git -C "$RUNNER_TEMP/XcodeGen" fetch --depth=1 origin "$XCODEGEN_COMMIT"
+          git -C "$RUNNER_TEMP/XcodeGen" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/XcodeGen" rev-parse HEAD)" = "$XCODEGEN_COMMIT"
+          swift build --package-path "$RUNNER_TEMP/XcodeGen" -c release --product xcodegen
+          "$RUNNER_TEMP/XcodeGen/.build/release/xcodegen" generate --spec native/ios/project.yml
+      - name: Build, start and pack both regional apps
+        run: python3 native/tools/package_ios.py "$RUNNER_TEMP/package"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ios-simulator
+          path: ${{ runner.temp }}/package
+          retention-days: 7
+          if-no-files-found: error

@@ -112,9 +112,11 @@ struct WorkspaceView: View {
                 SecureField(content.text("password"), text: $password).textContentType(.password)
                 Button(content.text("signIn")) { let value = password; password = ""; model.signIn(email: email, password: value) }
                     .disabled(email.isEmpty || password.isEmpty || model.busy)
-                Button(content.text("createAccount")) {
-                    email = ""; password = ""; code = ""; model.openRegistration()
-                }.disabled(model.policies == nil)
+                if model.signUpOpen {
+                    Button(content.text("createAccount")) {
+                        email = ""; password = ""; code = ""; model.openRegistration()
+                    }.disabled(model.policies == nil)
+                } else { Text(content.text("signUpByInvitation")) }
                 Button(content.text("forgotPassword")) {
                     email = ""; password = ""; code = ""; model.openRecovery()
                 }

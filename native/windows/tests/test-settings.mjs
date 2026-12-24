@@ -12,6 +12,7 @@ for (const name of names) {
   if (name in defaults) settings[name] = String(defaults[name]);
   else if (name.includes('_URL')) settings[name] = `${name.includes('_WS_URL') ? 'wss' : 'https'}://${words}.example.test`;
   else if (name.includes('_TIMEOUT_MS')) settings[name] = '5000';
+  else if (name === 'VITE_SIGN_UP') settings[name] = 'open';
   else if (name.includes('_CLIENT_')) settings[name] = words.replaceAll('-', '');
   else settings[name] = words;
 }

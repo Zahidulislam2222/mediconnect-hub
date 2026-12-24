@@ -20,6 +20,7 @@ class MediConnectApplication : Application() {
 class MobileRuntime(private val context: Context) : WorkspaceServices {
     private fun read(name: String) = JSONObject(context.assets.open(name).bufferedReader().use { it.readText() })
     val config = MobileConfiguration(read("mobile-config.json"), BuildConfig.RESIDENCY)
+    override val signUpOpen get() = config.signUpOpen
     override val contract = MobileContract(read("mobile-contract.json"), read("session-policy.json"))
     override val sessions = CognitoSession(context, config, contract)
     private val closing = MutableSharedFlow<String>(extraBufferCapacity = 1)

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { signUpSetting } from '@/config/env';
 import policySource from '@/config/sign-up-policy.json';
 import contentSource from '@/content/sign-up.json';
 
@@ -9,10 +10,16 @@ export const signUpPolicy = z.object({
   resendCodeCooldownSeconds: z.number().int().positive(),
 }).strict().parse(policySource);
 export const signUpContent = z.object({
+  byInvitation: text, askForInvitation: text,
+  firstPasswordTitle: text, firstPasswordDescription: text, firstPasswordLabel: text, firstPasswordSubmit: text,
+  firstPasswordFailedTitle: text, firstPasswordFailedDescription: text, unknownStepTitle: text, unknownStepDescription: text,
   passwordIntro: text, passwordRules: z.object({ minLength: text.includes('{count}'), uppercase: text, lowercase: text, number: text, symbol: text }).strict(),
   passwordRejectedTitle: text, passwordRejectedDescription: text.includes('{rules}'),
   codeLabel: text, resendCode: text, resendingCode: text, resendCodeWait: text.includes('{seconds}'), codeRequested: text, codeRequestFailed: text,
 }).strict().parse(contentSource);
+
+/** False when the user pools of this deployment take no public registrations, so no form is offered that must fail. */
+export const signUpOpen = (): boolean => signUpSetting() === 'open';
 
 type Rule = keyof typeof signUpPolicy.password;
 /** The characters Cognito counts as symbols (service constant). */

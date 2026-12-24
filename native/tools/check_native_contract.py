@@ -14,8 +14,9 @@ def read(name):
 def main():
     config = read("mobile-config.example.json")
     # Card payments and photo storage are optional: the example names them and leaves every value blank.
-    assert set(config) - {"payments"} == {"requestTimeoutSeconds", "maxResponseBytes", "regions"}
+    assert set(config) - {"payments", "signUp"} == {"requestTimeoutSeconds", "maxResponseBytes", "regions"}
     assert set(config.get("payments", {})) <= {"publishableKey"} and not any(config.get("payments", {}).values())
+    assert config.get("signUp", "open") in {"open", "closed"}
     assert config["requestTimeoutSeconds"] > 0 and config["maxResponseBytes"] > 0
     assert set(config["regions"]) == {"US", "EU"}
     for region in config["regions"].values():

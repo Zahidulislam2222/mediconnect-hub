@@ -13,10 +13,21 @@ Demonstration with synthetic data; it serves no patients. The public website sho
 | Public website | Deployed; every release compares the served files with the reviewed build |
 | Signed-in web application | Patient, clinician, staff and administrator journeys, checked against the live services on 2026-12-24 |
 | Windows app (`native/windows`) | The signed-in application in a window of its own; installer without a signing certificate |
-| Android (Kotlin/Compose) and iOS (Swift/SwiftUI) | Built and tested on emulator and simulator; no store release and no check on real devices |
+| Android (Kotlin/Compose) and iOS (Swift/SwiftUI) | Built and tested on emulator and simulator; downloads on the release page, no store release and no check on real devices |
 | Capacitor Android | Earlier implementation, kept until the replacement is accepted |
 
 See the [release ledger](https://github.com/Zahidulislam2222/mediconnect-infrastructure-production/blob/main/docs/RELEASE-STATUS.md) for the exact scope and open phases.
+
+## The four apps
+
+| App | Get it | Good to know |
+|---|---|---|
+| Website | [mediconnect.zahidul-islam.com](https://mediconnect.zahidul-islam.com) | Public pages, without sign-in |
+| Windows 10 and 11 | [Latest release](https://github.com/Zahidulislam2222/mediconnect-hub/releases/latest), `…-setup.exe` | Not signed with a paid certificate, so Windows warns before it starts |
+| Android 8 and newer | [Latest release](https://github.com/Zahidulislam2222/mediconnect-hub/releases/latest), one `.apk` per region (US, EU) | Installed by hand, not from the Play Store |
+| iPhone | [Latest release](https://github.com/Zahidulislam2222/mediconnect-hub/releases/latest), one simulator package per region | Runs in Apple's simulator on a Mac. Apple allows an installation on a real iPhone only with a paid developer membership |
+
+Accounts are by invitation: nobody can register, and the sign-in pages say so. Everything is a demonstration with synthetic data; do not enter real health data. `SHA256SUMS.txt` in each release lists the checksums. How the packages are made: [Windows](native/windows/README.md), [Android](native/android/README.md), [iPhone](native/README.md).
 
 ## Local development
 

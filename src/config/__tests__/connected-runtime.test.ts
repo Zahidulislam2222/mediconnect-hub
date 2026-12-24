@@ -16,6 +16,7 @@ function fixture(): Record<string, string> {
   for (const name of PUBLIC_ENV_NAMES) {
     if (name.includes('_URL')) result[name] = `${name.includes('_WS_URL') ? 'wss' : 'https'}://service.example.invalid`;
     else if (name.includes('_TIMEOUT_MS')) result[name] = '1000';
+    else if (name === 'VITE_SIGN_UP') result[name] = 'closed';
     else result[name] = name.includes('_CLIENT_') ? 'testClient' : 'test-value';
   }
   for (const [label, region] of [['US', 'us-east-1'], ['EU', 'eu-central-1']]) {

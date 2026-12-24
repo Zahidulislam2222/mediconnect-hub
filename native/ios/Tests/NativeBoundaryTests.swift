@@ -6,11 +6,12 @@ final class NativeBoundaryTests: XCTestCase {
         try Data(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "json")))
     }
     private func contract() throws -> MobileContract { try MobileContract(data: resource("mobile-contract"), policy: resource("session-policy")) }
-    private func config(_ residency: String = "US") throws -> MobileConfiguration {
-        let source: [String: Any] = ["requestTimeoutSeconds": 30, "maxResponseBytes": 1048576, "regions": [
+    private func config(_ residency: String = "US", signUp: String? = nil) throws -> MobileConfiguration {
+        var source: [String: Any] = ["requestTimeoutSeconds": 30, "maxResponseBytes": 1048576, "regions": [
             "US": ["awsRegion": "us-east-1", "userPoolId": "us-east-1_testpool", "clientId": "testclient", "issuer": "https://us.example.test/testpool", "services": ["booking": "https://us.example.test"]],
             "EU": ["awsRegion": "eu-central-1", "userPoolId": "eu-central-1_testpool", "clientId": "testclient", "issuer": "https://eu.example.test/testpool", "services": ["booking": "https://eu.example.test"]]
         ]]
+        source["signUp"] = signUp
         return try MobileConfiguration(data: JSONSerialization.data(withJSONObject: source), residency: residency)
     }
     private let now = Date(timeIntervalSince1970: 1788998400)
@@ -24,6 +25,12 @@ final class NativeBoundaryTests: XCTestCase {
     }
     func testBlankConfigurationBlocksConnections() throws {
         XCTAssertThrowsError(try MobileConfiguration(data: resource("mobile-config.example"), residency: "US"))
+    }
+    func testRegistrationIsOfferedOnlyWhenTheDeploymentOpensIt() throws {
+        XCTAssertFalse(try config().signUpOpen)
+        XCTAssertTrue(try config(signUp: "open").signUpOpen)
+        XCTAssertFalse(try config("EU", signUp: "closed").signUpOpen)
+        XCTAssertThrowsError(try config(signUp: "yes"))
     }
     func testUnsafeBaseURLsAreRejected() {
         for url in ["http://example.test", "https://test-user:test-value@example.test", "https://example.test/?value=test", "https://example.test/#fragment"] {

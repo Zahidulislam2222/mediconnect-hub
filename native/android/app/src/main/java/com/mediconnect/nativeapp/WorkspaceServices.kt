@@ -17,6 +17,8 @@ interface WorkspaceAppointments : CancellationService {
 /** Dependencies used by the production workspace; composition remains in MobileRuntime. */
 interface WorkspaceServices {
     val sessions: SignInSession
+    /** Whether people can register themselves (the deployment's user pools decide). */
+    val signUpOpen: Boolean
     val patientSettings: PatientSettingsService? get() = null
     val patientExport: PatientExportService? get() = null
     val catalog: WorkspaceCatalog? get() = null

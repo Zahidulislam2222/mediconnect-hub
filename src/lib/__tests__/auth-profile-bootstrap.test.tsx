@@ -47,6 +47,8 @@ vi.mock('@/components/auth/LoginCard', () => ({
     <form aria-label="Test sign-in" onSubmit={handleLogin}><button type="submit">Submit test sign-in</button>
       <button type="button" onClick={() => setUserType('provider')}>Test switch to provider</button></form>,
 }));
+vi.mock('@/components/auth/FirstPassword', () => ({ FirstPassword: ({ value, onChange, onSubmit }: { value: string; onChange: (value: string) => void; onSubmit: () => void }) =>
+  <form aria-label="Test first password" onSubmit={event => { event.preventDefault(); onSubmit(); }}><input aria-label="Test new password" value={value} onChange={event => onChange(event.target.value)} /></form> }));
 vi.mock('@/components/auth/SignupCard', () => ({ SignupCard: () => null }));
 vi.mock('@/components/auth/ConfirmSignup', () => ({ ConfirmSignup: () => null }));
 vi.mock('@/components/auth/MfaManager', () => ({
@@ -540,5 +542,31 @@ describe('session left by the admin and staff portal, and refused sessions (T8-4
     const notice = await screen.findByRole('alert');
     expect(notice).toHaveTextContent(sessionAccess.refusals['profile-missing'].title);
     expect(notice).toHaveTextContent(sessionAccess.refusals['profile-missing'].description);
+  });
+});
+
+describe('first sign-in of an invited person', () => {
+  const NEW_PASSWORD_STEP = { isSignedIn: false, nextStep: { signInStep: 'CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED' } };
+  beforeEach(() => {
+    vi.clearAllMocks(); mocks.get.mockReset(); mocks.currentUser.mockReset(); mocks.confirmSignIn.mockReset(); localStorage.clear();
+    mocks.currentUser.mockRejectedValue(noSession()); mocks.signIn.mockResolvedValue(NEW_PASSWORD_STEP);
+  });
+  afterEach(cleanup);
+  const submit = async () => { render(<MemoryRouter><Auth /></MemoryRouter>); fireEvent.submit(await screen.findByRole('form', { name: 'Test sign-in' })); };
+  const choose = async (value: string) => {
+    fireEvent.change(await screen.findByLabelText('Test new password'), { target: { value } });
+    fireEvent.submit(screen.getByRole('form', { name: 'Test first password' }));
+  };
+  it('asks for an own password and goes on to the authenticator', async () => {
+    mocks.confirmSignIn.mockResolvedValue({ isSignedIn: false, nextStep: { signInStep: 'CONFIRM_SIGN_IN_WITH_TOTP_CODE' } });
+    await submit(); await choose('weak'); expect(mocks.confirmSignIn).not.toHaveBeenCalled();
+    await choose('Synthetic-1'); expect(await screen.findByRole('button', { name: 'Test verify code' })).toBeVisible();
+    expect(mocks.confirmSignIn).toHaveBeenCalledWith({ challengeResponse: 'Synthetic-1' });
+  });
+  it('starts again when the service refuses it, and never stays silent about a step it does not know', async () => {
+    mocks.confirmSignIn.mockRejectedValue(new Error('TEST_REFUSED')); await submit(); await choose('Synthetic-1');
+    expect(await screen.findByRole('form', { name: 'Test sign-in' })).toBeVisible(); expect(mocks.toast).toHaveBeenCalled(); cleanup();
+    mocks.toast.mockClear(); mocks.signIn.mockResolvedValue({ isSignedIn: false, nextStep: { signInStep: 'CONFIRM_SIGN_IN_WITH_CUSTOM_CHALLENGE' } });
+    await submit(); await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' })));
   });
 });

@@ -57,6 +57,13 @@ patient-settings contracts; `shared/mobile-content.json` owns copy and theme col
 field names and Android resize flags are protocol syntax. Each region has its own build variant;
 runtime region switching and cross-region failover are not implemented.
 
+Registration is offered only with `"signUp": "open"`; without the value it is closed and the sign-in screen says that accounts
+are by invitation. `tools/public_config.py` writes this file from the public settings of a connected website build.
+
+The iPhone package of a release comes from the `package` job of `.github/workflows/native-ios.yml`, started by hand. It takes the
+same public settings from the repository variable `MOBILE_PUBLIC_CONFIG`, builds the release variant for the simulator, starts it
+once and stores a zip per region.
+
 ## Android
 
 Use Java 17 and Android SDK 36. The checked-in Gradle wrapper verifies its distribution checksum;
