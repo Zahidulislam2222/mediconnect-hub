@@ -4,6 +4,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from 
 import copy from "@/content/signed-in-layout.json";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
+import { IdentityCheckNotice } from "./IdentityCheckNotice";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -82,7 +83,7 @@ export function DashboardLayout({
       {/* Main Content */}
       <div className="md:pl-64 pt-14 md:pt-0 transition-all duration-200">
         <Header title={title} subtitle={subtitle} userRole={userRole} />
-        <main id="page-content" tabIndex={-1} className="p-4 md:p-6 safe-bottom">{children}</main>
+        <main id="page-content" tabIndex={-1} className="p-4 md:p-6 safe-bottom"><IdentityCheckNotice userRole={userRole} />{children}</main>
       </div>
     </div>
   );

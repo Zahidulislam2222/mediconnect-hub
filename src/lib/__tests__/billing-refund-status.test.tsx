@@ -29,6 +29,7 @@ describe('Billing refund rows', () => {
         refund('cccccccc-pending', -30, 'PROCESSED', { refundStatus: 'PENDING', description: 'User requested cancellation' }),
         refund('dddddddd-unknown', -20, 'SOMETHING_ELSE', { description: 'System cancellation' }),
         refund('eeeeeeee-partial', 50, 'PARTIALLY_REFUNDED', { type: 'CPT_CHARGE', description: 'Partial service refund' }),
+        refund('ffffffff-charge', 50, 'REFUNDED', { type: 'BOOKING_FEE', description: 'Consultation with Dr. Test' }),
       ] }
       : { name: 'Test Patient' });
   });
@@ -39,6 +40,15 @@ describe('Billing refund rows', () => {
     const issued = await row('aaaaaaaa');
     expect(issued.getByText(paymentCopy.refundedBadge)).toBeTruthy();
     expect(issued.getByText('+$50.00').className).toContain('text-green-700');
+  });
+
+  it('keeps the charge of a refunded visit a charge: only the refund line adds money', async () => {
+    render(<MemoryRouter><Billing /></MemoryRouter>);
+    const charge = await row('ffffffff');
+    expect(charge.getByText('-$50.00')).toBeTruthy();
+    expect(charge.getByText(paymentCopy.refundedBadge)).toBeTruthy();
+    expect(charge.getByText('Consultation with Dr. Test')).toBeTruthy();
+    expect(screen.getAllByText('+$50.00')).toHaveLength(1);
   });
 
   it('labels partial refunds without claiming the entire charge came back', async () => {

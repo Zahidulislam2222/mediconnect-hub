@@ -11,6 +11,8 @@ export default defineConfig({
     baseURL: e2eBaseUrl,
     trace: 'on-first-retry',
     serviceWorkers: 'block',
+    // The call page gets a camera and a microphone made by the browser, never a real one.
+    launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] },
   },
   webServer: {
     command: `npm run dev -- --host 127.0.0.1 --port ${e2ePort} --strictPort`,

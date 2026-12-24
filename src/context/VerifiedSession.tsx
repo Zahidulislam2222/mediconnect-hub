@@ -10,7 +10,7 @@ import { endIdentitySession, endsSession, isRefusedLateRefresh } from '@/lib/end
 import { confirmOwnProfile, isOwnProfileConfirmed, readOwnProfile } from '@/lib/own-profile';
 import { isProfileMissing, verifyOwnProfile } from '@/lib/profile-bootstrap';
 import { clearAllSensitive, getUser, SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
-import { forgetOtherPerson, signInAs } from '@/lib/signed-in-person';
+import { checksOf, forgetOtherPerson, signInAs } from '@/lib/signed-in-person';
 import { changeElsewhere } from '@/lib/stored-sign-in-tokens';
 import { identityFromToken, sessionAccess, type SessionIdentity, type SessionRefusal } from '@/lib/session-identity';
 
@@ -65,15 +65,17 @@ export function VerifiedSession({ children }: { children: ReactNode }) {
           current = ++generation;
           setView('checking');
         }
+        let checks = {};
         // A valid sign-in is not enough: a patient or doctor needs an own profile of that role (T8-43).
         if ((role === 'patient' || role === 'doctor') && !isOwnProfileConfirmed(role, id)) {
           const profile = await readOwnProfile(role, id);
           if (stale()) return;
           verifyOwnProfile(profile, id, role);
           confirmOwnProfile(role, id);
+          checks = checksOf(profile);
         }
         const previous = getUser();
-        signInAs({ ...(previous?.id === id ? previous : {}), id, role,
+        signInAs({ ...(previous?.id === id ? previous : {}), ...checks, id, role,
           name: typeof payload?.name === 'string' ? payload.name : sessionAccess.unknownName });
         setRefused(null);
         setIdentity(next);

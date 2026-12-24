@@ -2,6 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import path from 'node:path';
+import controls from '../../../src/content/control-labels.json' with { type: 'json' };
 import policy from '../../../src/content/session-policy.json' with { type: 'json' };
 import { chromium, expect, test, type Browser, type Page } from '@playwright/test';
 
@@ -22,8 +23,8 @@ let browser: Browser | undefined;
 const listening = () => new Promise<boolean>(resolve => {
   const socket = connect(PORT, '127.0.0.1', () => { socket.destroy(); resolve(true); }).on('error', () => resolve(false));
 });
-async function start(): Promise<Page> {
-  app = spawn(program, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: 'ignore' });
+async function start(...flags: string[]): Promise<Page> {
+  app = spawn(program, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: [`--remote-debugging-port=${PORT}`, ...flags].join(' ') }, stdio: 'ignore' });
   await expect.poll(listening, { timeout: 60_000 }).toBe(true);
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
   const page = browser.contexts()[0].pages()[0] ?? await browser.contexts()[0].waitForEvent('page');
@@ -40,6 +41,12 @@ async function stop() {
   const closed = await Promise.race([ended.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 10_000))]);
   if (!closed) spawnSync('taskkill', ['/F', '/T', '/PID', String(running.pid)]);
   expect(closed, 'the app closes when its window is closed').toBe(true);
+}
+/** The app keeps a sign-in when it is closed, so the next person starts without the one before. */
+async function clearSession() {
+  const page = await start();
+  await page.evaluate(() => localStorage.clear());
+  await stop();
 }
 const running = () => (spawnSync('tasklist', ['/FI', `IMAGENAME eq ${path.basename(program)}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8' }).stdout.match(/\.exe"/giu) ?? []).length;
 
@@ -119,3 +126,47 @@ for (const role of ['patient', 'doctor', 'admin', 'staff'] as const) {
     expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.endsWith('Token')))).toEqual([]);
   });
 }
+
+test('a video visit uses the camera and the microphone, and both are off afterwards', async () => {
+  const { callPath, callReply, joinCall, lastLine, running: live, watchDevices } = await import('../../../e2e/signed-in/call');
+  const { openSignedIn } = await import('../../../e2e/signed-in/session');
+  const page = await start('--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'); // Made by the web view, never a real camera.
+  await watchDevices(page);
+  await openSignedIn(page, { role: 'patient', reply: callReply });
+  await page.goto(`${HOME}${callPath}`);
+  await joinCall(page);
+  await expect(page.getByText(lastLine)).toBeVisible();
+  await expect.poll(() => live(page, 'video')).toBe(1);
+  await page.getByRole('button', { name: controls.cameraOff }).click();
+  await expect.poll(() => live(page, 'video')).toBe(0);
+  await page.getByRole('button', { name: controls.leaveCall }).click();
+  await expect.poll(async () => await live(page, 'video') + await live(page, 'audio')).toBe(0);
+  await stop();
+  await clearSession();
+});
+
+test('without a network the app still opens its pages', async () => {
+  const page = await start();
+  await page.context().setOffline(true);
+  await page.goto(`${HOME}/terms-of-service`);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+});
+
+for (const scale of [1, 2]) test(`the main pages have no automatic WCAG A/AA violations at ${scale * 100} % display size`, async () => {
+  test.setTimeout(240_000);
+  const { axeViolations } = await import('../../../e2e/signed-in/axe');
+  const { openSignedIn } = await import('../../../e2e/signed-in/session');
+  for (const role of ['patient', 'doctor', 'admin', 'staff'] as const) {
+    const page = await start(`--force-device-scale-factor=${scale}`);
+    expect(await page.evaluate(() => devicePixelRatio)).toBe(scale);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openSignedIn(page, { role });
+    await page.goto(`${HOME}${policy.home[role]}`);
+    await expect(page.getByRole('main')).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    expect(await axeViolations(page), role).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${role} fits the window`).toBe(true);
+    await stop();
+    await clearSession();
+  }
+});

@@ -1,6 +1,5 @@
 import { errorName } from "@/lib/error-name";
 import privacyNotices from '@/content/privacy-notices.json';
-import { authorizedSocketUrl } from '@/lib/socket-ticket';
 import { useState, useEffect, useRef } from "react";
 import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { getCurrentUser } from 'aws-amplify/auth'; // Updated import
@@ -12,6 +11,7 @@ import {
   MeetingSessionConfiguration
 } from "amazon-chime-sdk-js";
 import {
+  MessageSquare,
   Mic,
   MicOff,
   Video,
@@ -23,6 +23,7 @@ import {
   ShieldCheck,
   Loader2
 } from "lucide-react";
+import { CallChat } from "@/components/consultation/CallChat";
 import { ScribeNote } from "@/components/consultation/ScribeNote";
 import { Button } from "@/components/ui/button";
 import { useVerifiedSession } from "@/context/VerifiedSession";
@@ -35,6 +36,9 @@ import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import copy from "@/content/consultation.json";
+import callChat from "@/config/call-chat.json";
+import chatCopy from "@/content/call-chat.json";
+import { useMinWidth } from "@/hooks/use-min-width";
 import { api, rejectionReason } from "@/lib/api";
 import { getUser, clearAllSensitive } from "@/lib/secure-storage";
 import { publicEnv } from "@/config/env";
@@ -57,6 +61,12 @@ export default function ConsultationRoom() {
   const [isVideoOff, setIsVideoOff] = useState(false);
   const [isRemoteVideoActive, setIsRemoteVideoActive] = useState(false); // New: Tracks if remote video is actually flowing
   const [activeTab, setActiveTab] = useState(isDoctor ? "scribe" : "chat");
+  // Beside the video on a wide window; on a phone or tablet a button opens it over the video.
+  const wide = useMinWidth(callChat.sidePanelMinWidth);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
+  const chatVisible = activeTab === "chat" && (wide || panelOpen);
+  useEffect(() => { if (chatVisible) setUnread(0); }, [chatVisible]);
   const [roster, setRoster] = useState<Record<string, boolean>>({});
   const [localUserId, setLocalUserId] = useState<string>("");
   const [transcriptLines, setTranscriptLines] = useState<{ sender: string, text: string }[]>([]);
@@ -67,51 +77,8 @@ export default function ConsultationRoom() {
   const audioVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const hiddenAudioRef = useRef<HTMLAudioElement>(null);
-  const socketRef = useRef<WebSocket | null>(null);
-
-  // --- CHAT STATE ---
-  const [messages, setMessages] = useState<any[]>([]);
-  const [chatInput, setChatInput] = useState("");
-
-  // --- 4. WEBSOCKET CONNECTION (SECURE) ---
-  useEffect(() => {
-    if (!hasJoined || !appointmentId) return;
-
-    let ws: WebSocket | null = null;
-    let cancelled = false;
-
-    const connectSocket = async () => {
-      try {
-        const wsUrl = await authorizedSocketUrl();
-        if (cancelled) return;
-        ws = new WebSocket(wsUrl);
-        socketRef.current = ws;
-
-        ws.onopen = () => { /* Chat connected */ };
-
-        ws.onmessage = (event) => {
-          try {
-            const data = JSON.parse(event.data);
-            setMessages((prev) => [...prev, { ...data, timestamp: new Date() }]);
-          } catch (e) {
-            console.error("Failed to parse incoming message", errorName(e));
-          }
-        };
-
-        ws.onclose = () => { /* Chat disconnected */ };
-
-      } catch (error) {
-        console.error("WebSocket Connection Failed:", errorName(error));
-      }
-    };
-
-    connectSocket();
-
-    return () => {
-      cancelled = true;
-      if (ws) ws.close();
-    };
-  }, [hasJoined, appointmentId]);
+  const remoteTile = useRef<number | null>(null);
+  const camera = useRef<string | null>(null);
 
   // --- 5. TOGGLE HANDLERS ---
   const toggleMute = () => {
@@ -124,37 +91,26 @@ export default function ConsultationRoom() {
   };
 
   const toggleVideo = async () => {
-    if (meetingSessionRef.current) {
-      const videoOff = !isVideoOff; // Toggle intent
-      if (videoOff) {
-        // Stop the hardware camera to ensure privacy
-        await meetingSessionRef.current.audioVideo.stopLocalVideoTile();
-      } else {
-        // Restart hardware camera
-        await meetingSessionRef.current.audioVideo.startLocalVideoTile();
-      }
-      setIsVideoOff(videoOff);
+    const audioVideo = meetingSessionRef.current?.audioVideo;
+    if (!audioVideo) return;
+    if (!isVideoOff) {
+      // The picture stops at once; without the second step the camera, and its light, would stay on.
+      setIsVideoOff(true);
+      audioVideo.stopLocalVideoTile();
+      await audioVideo.stopVideoInput().catch(() => undefined);
+      return;
     }
-  };
-
-  const sendChatMessage = () => {
-    if (chatInput.trim() && socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-
-      // LOGIC: Find the "other" person in the roster
-      const rosterIds = Object.keys(roster);
-      const recipientId = rosterIds.find(id => id !== localUserId) || "BROADCAST";
-
-      const payload = {
-        action: "sendMessage",
-        recipientId: recipientId,
-        conversationId: appointmentId,
-        text: chatInput,
-        timestamp: new Date().toISOString() // Audit trail
-      };
-
-      socketRef.current.send(JSON.stringify(payload));
-      setMessages(prev => [...prev, { senderId: 'me', text: chatInput, timestamp: new Date() }]);
-      setChatInput("");
+    try {
+      camera.current ??= (await audioVideo.listVideoInputDevices())[0]?.deviceId ?? null;
+      if (!camera.current) throw new Error("NO_CAMERA");
+      await audioVideo.startVideoInput(camera.current);
+      // The person may have left while the camera was starting.
+      if (meetingSessionRef.current?.audioVideo !== audioVideo) { await audioVideo.stopVideoInput(); return; }
+      audioVideo.startLocalVideoTile();
+      setIsVideoOff(false);
+    } catch {
+      camera.current = null; // Another camera may be connected by the next attempt.
+      toast({ variant: "destructive", title: copy.cameraFailedTitle, description: copy.cameraFailedDescription });
     }
   };
 
@@ -240,6 +196,7 @@ export default function ConsultationRoom() {
       // E. Video Input Selection
       const videoInputs = await meetingSession.audioVideo.listVideoInputDevices();
       if (videoInputs.length > 0) {
+        camera.current = videoInputs[0].deviceId;
         await meetingSession.audioVideo.startVideoInput(videoInputs[0].deviceId);
         if (gone()) return;
       }
@@ -265,17 +222,17 @@ export default function ConsultationRoom() {
             // Bind Remote Video
             if (remoteVideoRef.current) {
               meetingSession.audioVideo.bindVideoElement(tileState.tileId, remoteVideoRef.current);
+              remoteTile.current = tileState.tileId;
               setIsRemoteVideoActive(true); // <--- UPDATE UI STATE
             }
           }
         },
         // REMOTE VIDEO STOPPED
         videoTileWasRemoved: (tileId: number) => {
-          const tileState = meetingSession.audioVideo.getVideoTile(tileId)?.state();
-          // Only hide the remote view if the tile removed was NOT the local one
-          if (tileState && !tileState.localTile) {
-            setIsRemoteVideoActive(false);
-          }
+          // The tile is already gone here, so it cannot be asked whose it was.
+          if (tileId !== remoteTile.current) return;
+          remoteTile.current = null;
+          setIsRemoteVideoActive(false);
         },
         // AUDIO START
         audioVideoDidStart: async () => {
@@ -472,18 +429,12 @@ export default function ConsultationRoom() {
 
           {/* LOCAL VIDEO (PiP) */}
           <div className="absolute bottom-24 right-8 w-48 md:w-64 aspect-video bg-black rounded-xl overflow-hidden border-2 border-slate-700 shadow-2xl hover:scale-105 transition-transform cursor-pointer z-20">
-            {!isVideoOff ? (
-              <video
-                ref={audioVideoRef}
-                className="w-full h-full object-cover transform -scale-x-100"
-                muted
-                autoPlay
-                playsInline
-              />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center bg-slate-900 text-slate-500 text-xs flex-col gap-2">
-                <VideoOff className="h-6 w-6 opacity-50" />
-                <span>Camera Paused</span>
+            {/* Kept in the page while the camera is off: the call shows the picture in this element when it is switched on again. */}
+            <video ref={audioVideoRef} hidden={isVideoOff} className={cn("w-full h-full object-cover transform -scale-x-100", isVideoOff && "hidden")} muted autoPlay playsInline />
+            {isVideoOff && (
+              <div className="w-full h-full flex items-center justify-center bg-slate-900 text-slate-300 text-xs flex-col gap-2">
+                <VideoOff aria-hidden="true" className="h-6 w-6 opacity-50" />
+                <span>{copy.cameraOff}</span>
               </div>
             )}
             <div className="absolute bottom-2 left-2 text-[10px] font-medium bg-black/60 px-2 py-0.5 rounded backdrop-blur-md">
@@ -520,21 +471,29 @@ export default function ConsultationRoom() {
             >
               <PhoneOff className="h-6 w-6" />
             </Button>
+            {!wide && (
+              <Button variant="secondary" size="icon" className="relative h-14 w-14 rounded-full shadow-lg bg-slate-800 text-white hover:bg-slate-700"
+                aria-label={panelOpen ? chatCopy.closePanel : chatCopy.openPanel} aria-expanded={panelOpen} aria-controls="call-side-panel" onClick={() => { if (!panelOpen && unread) setActiveTab("chat"); setPanelOpen(!panelOpen); }}>
+                <MessageSquare className="h-6 w-6" />
+                {unread > 0 && <span className="absolute -top-1 -right-1 rounded-full bg-emerald-700 px-2 py-0.5 text-xs">{unread}</span>}
+              </Button>
+            )}
+            <span role="status" className="sr-only">{unread > 0 ? chatCopy.arrived : ""}</span>
           </div>
         </div>
 
         {/* Right Sidebar */}
-        <div className="w-80 md:w-96 border-l border-white/10 bg-slate-900/95 hidden lg:flex flex-col">
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col">
+        <div id="call-side-panel" className={cn("border-l border-white/10 bg-slate-900 flex-col min-h-0", wide ? "flex w-96" : panelOpen ? "flex absolute inset-x-0 top-16 bottom-28 z-30" : "hidden")}>
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 min-h-0 flex flex-col">
             <div className="p-4 border-b border-white/10">
               <TabsList className={cn("w-full grid bg-slate-800", isDoctor ? "grid-cols-2" : "grid-cols-1")}>
                 {isDoctor && <TabsTrigger value="scribe">AI Scribe</TabsTrigger>}
-                <TabsTrigger value="chat">Secure Chat</TabsTrigger>
+                <TabsTrigger value="chat">{chatCopy.tab}{unread > 0 && ` (${chatCopy.unread.replace("{count}", String(unread))})`}</TabsTrigger>
               </TabsList>
             </div>
 
             {/* Kept while the chat is open: a note that was not saved exists only here. */}
-            {isDoctor && <TabsContent value="scribe" forceMount hidden={activeTab !== "scribe"} className="flex-1 p-0 m-0 overflow-hidden">
+            {isDoctor && <TabsContent value="scribe" forceMount hidden={activeTab !== "scribe"} className="flex-1 min-h-0 p-0 m-0 overflow-hidden">
               <ScrollArea className="h-full p-4">
                 <div className="space-y-6">
                   <Card className="bg-slate-800/50 border-white/5 p-4">
@@ -564,33 +523,10 @@ export default function ConsultationRoom() {
               </ScrollArea>
             </TabsContent>}
 
-            <TabsContent value="chat" className="flex-1 p-0 m-0 flex flex-col h-full">
-              <ScrollArea className="flex-1 p-4">
-                <div className="space-y-4">
-                  {messages.map((m, i) => (
-                    <div key={i} className={cn("flex flex-col", m.senderId === 'me' ? "items-end" : "items-start")}>
-                      <div className={cn("max-w-[80%] p-3 rounded-2xl text-sm", m.senderId === 'me' ? "bg-emerald-700 text-white" : "bg-slate-800 text-slate-200")}>
-                        {m.text}
-                      </div>
-                      <span className="text-[10px] text-slate-500 mt-1">
-                        {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </ScrollArea>
-              <div className="p-4 border-t border-white/10 bg-slate-900">
-                <div className="flex gap-2">
-                  <input
-                    className="flex-1 bg-slate-800 border-none rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-emerald-500 outline-none text-white placeholder-slate-500"
-                    placeholder="Type a secure message..."
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && sendChatMessage()}
-                  />
-                  <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800" onClick={sendChatMessage}>Send</Button>
-                </div>
-              </div>
+            {/* Kept while the other tab is open: an unsent line exists only here, and new lines must be noticed. */}
+            <TabsContent value="chat" forceMount hidden={activeTab !== "chat"} className={cn("flex-1 min-h-0 p-0 m-0 flex-col", activeTab === "chat" && "flex")}>
+              <CallChat key={`${appointmentId} ${localUserId}`} appointmentId={appointmentId} userId={localUserId} isDoctor={isDoctor} visible={chatVisible}
+                onArrival={count => { if (!chatVisible) setUnread(known => known + count); }} />
             </TabsContent>
           </Tabs>
         </div>

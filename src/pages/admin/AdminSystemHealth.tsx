@@ -32,7 +32,7 @@ interface RegisteredService {
 interface ServiceHealth {
     name: string;
     port: number;
-    status: "UP" | "DEGRADED" | "DOWN" | "UNKNOWN";
+    status: "UP" | "DEGRADED" | "DOWN" | "NOT_CONFIGURED";
     latencyMs: number;
 }
 
@@ -365,7 +365,7 @@ export default function AdminSystemHealth() {
                                                 service.status === "DOWN" ? "bg-red-100 text-red-700" :
                                                 "bg-slate-100 text-slate-600"
                                             )}>
-                                                {service.status}
+                                                {service.status === "NOT_CONFIGURED" ? "Not configured" : service.status}
                                             </Badge>
                                         </CardTitle>
                                     </CardHeader>

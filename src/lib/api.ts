@@ -251,6 +251,8 @@ function timeoutSetting(endpoint: string, method: string, reads = false) {
     if (endpoint.startsWith('/upload-scan')) return 'VITE_API_UPLOAD_TIMEOUT_MS';
     if (method === 'DELETE' && endpoint === '/me') return 'VITE_API_ERASURE_TIMEOUT_MS';
     if (method !== 'GET' && ['/appointments', '/billing', '/subscriptions'].some(prefix => endpoint.startsWith(prefix))) return 'VITE_API_PAYMENT_TIMEOUT_MS';
+    // It waits until every service has answered, also the ones that start on demand.
+    if (endpoint.endsWith('/system/health-check')) return 'VITE_API_WRITE_TIMEOUT_MS';
     const usesModel = ['/ai', '/chatbot'].some(prefix => endpoint.startsWith(prefix))
         || ['/verify-identity', '/verify-diploma'].some(suffix => endpoint.endsWith(suffix));
     if (usesModel) return 'VITE_API_AI_TIMEOUT_MS';

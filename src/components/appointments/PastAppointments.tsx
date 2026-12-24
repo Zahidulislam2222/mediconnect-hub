@@ -2,7 +2,7 @@ import { FileText, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { appointmentActionContent } from "@/lib/appointment-content";
+import { appointmentStatusLabel } from "@/lib/appointment-content";
 import { isClosedAppointment } from "@/lib/appointment-policy";
 
 export function PastAppointments({ appointments, doctors, loading, onReceipt, lastEvaluatedKey, isLoadingMore, onLoadMore }: any) {
@@ -24,8 +24,8 @@ export function PastAppointments({ appointments, doctors, loading, onReceipt, la
 
                 return (
                     <Card key={i} className="opacity-75 bg-secondary/50 hover:opacity-100 transition-opacity rounded-2xl border-border">
-                        <CardContent className="p-4 flex flex-col sm:flex-row justify-between sm:items-center gap-3">
-                            <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                        <CardContent className="p-4 flex flex-wrap justify-between items-center gap-3">
+                            <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1 basis-60">
                                 <div className="bg-muted p-2 rounded-xl text-center min-w-[46px] sm:min-w-[50px] flex-shrink-0">
                                     <div className="font-bold text-muted-foreground font-display">{dateObj.getDate()}</div>
                                     <div className="text-[10px] font-bold uppercase text-muted-foreground">{dateObj.toLocaleString('default', { month: 'short' })}</div>
@@ -40,12 +40,12 @@ export function PastAppointments({ appointments, doctors, loading, onReceipt, la
                                 </div>
                             </div>
 
-                            <div className="flex items-center gap-2 sm:gap-3 sm:flex-shrink-0">
+                            <div className="flex flex-wrap items-center gap-2 sm:gap-3 max-w-full">
                                 <Button variant="outline" size="sm" className="h-8 rounded-xl border-border flex-1 sm:flex-none" onClick={() => onReceipt(apt.appointmentId)}>
                                     <FileText className="h-4 w-4 mr-2" /> Receipt
                                 </Button>
                                 <Badge variant={apt.status === 'CANCELLED' ? 'destructive' : 'outline'} className="rounded-lg">
-                                    {apt.status === 'CANCELLED_NO_SHOW' ? appointmentActionContent.missedStatus : apt.status || 'COMPLETED'}
+                                    {appointmentStatusLabel(apt.status)}
                                 </Badge>
                             </div>
                         </CardContent>

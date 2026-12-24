@@ -188,6 +188,12 @@ describe('Own-profile boundary', () => {
     expect(mocks.get).toHaveBeenCalledTimes(1);
     expect(screen.getByText(`${role} page`)).toBeVisible();
   });
+  it('knows after a page reload whether the photo ID check is open, so every page can say why data is refused', async () => {
+    mocks.session.mockResolvedValue(session(['patient'])); mocks.get.mockResolvedValue({ ...own.patient, isIdentityVerified: false, address: 'Test Street 1' });
+    open(home.patient);
+    await screen.findByText('patient page');
+    expect(getUser()).toMatchObject({ id: 'test-user', role: 'patient', isIdentityVerified: false }); expect(getUser()).not.toHaveProperty('address');
+  });
   it.each(['admin', 'staff'] as const)('admits a confirmed %s without a profile read: those roles have no profile', async role => {
     mocks.session.mockResolvedValue(session([role]));
     open(home[role]);

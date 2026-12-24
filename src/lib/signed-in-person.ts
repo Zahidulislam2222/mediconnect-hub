@@ -28,3 +28,9 @@ export function storeOwnProfile(id: string, profile: object): boolean {
   setUser({ ...(known && typeof known === 'object' && !Array.isArray(known) ? known : {}), ...profile, id });
   return true;
 }
+
+/** What a profile says about the checks a person has passed; the pages explain with it why a service refuses them. */
+export function checksOf(profile: unknown): Record<string, unknown> {
+  const known = profile && typeof profile === 'object' ? profile as Record<string, unknown> : {};
+  return Object.fromEntries(['isIdentityVerified', 'identityStatus', 'verificationStatus'].filter(name => known[name] !== undefined).map(name => [name, known[name]]));
+}

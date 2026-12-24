@@ -162,7 +162,7 @@ export function ChatWidget() {
                         <div className={cn('max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed',
                             entry.author === 'user' ? 'bg-primary text-primary-foreground rounded-br-md' : 'bg-muted text-foreground rounded-bl-md')}>
                             <span className="sr-only">{entry.author === 'user' ? copy.youLabel : copy.assistantLabel} </span>
-                            <p className="whitespace-pre-wrap break-words">{entry.text}</p>
+                            <p className="whitespace-pre-wrap break-words">{entry.author === 'user' ? entry.text : <AnswerText text={entry.text} />}</p>
                             <SourceList sources={entry.sources} />
                         </div>
                     </div>
@@ -191,6 +191,11 @@ export function ChatWidget() {
             </div>
         </Card>
     );
+}
+
+/** The assistant marks important words as **bold**. Everything stays text; nothing is read as HTML. */
+function AnswerText({ text }: { text: string }) {
+    return <>{text.split(/\*\*([^\s*](?:[^*\n]*[^\s*])?)\*\*/).map((part, i) => i % 2 ? <strong key={i}>{part}</strong> : part)}</>;
 }
 
 function SourceList({ sources }: { sources?: AssistantAnswer['sources'] }) {

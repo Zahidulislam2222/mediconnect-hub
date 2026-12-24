@@ -32,8 +32,8 @@ export function UpcomingAppointments({ appointments, doctors, loading, onJoin, o
 
                 return (
                     <Card key={i} className="hover:shadow-card transition-shadow rounded-2xl border-border">
-                        <CardContent className="p-4 sm:p-6 flex flex-col sm:flex-row justify-between sm:items-center gap-4">
-                            <div className="flex gap-3 sm:gap-4 items-center min-w-0">
+                        <CardContent className="p-4 sm:p-6 flex flex-wrap justify-between items-center gap-4">
+                            <div className="flex gap-3 sm:gap-4 items-center min-w-0 flex-1 basis-72">
                                 <Avatar className="h-10 w-10 sm:h-12 sm:w-12 border shadow-sm flex-shrink-0 rounded-xl">
                                     <AvatarImage src={docProfile?.avatar} className="object-cover" />
                                     <AvatarFallback className="bg-primary/10 text-primary font-bold rounded-xl">{docName.substring(0, 2).toUpperCase()}</AvatarFallback>
@@ -55,7 +55,7 @@ export function UpcomingAppointments({ appointments, doctors, loading, onJoin, o
                                     </div>
                                 </div>
                             </div>
-                            <div className="flex flex-wrap gap-2 items-center sm:flex-shrink-0">
+                            <div className="flex flex-wrap gap-2 items-center max-w-full">
                                 <Button variant="outline" size="sm" className="h-9 rounded-xl border-border text-muted-foreground flex-1 sm:flex-none" onClick={() => onReceipt(apt.appointmentId)}>
                                     <FileText className="h-4 w-4 mr-1" /> Receipt
                                 </Button>

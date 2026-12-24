@@ -51,6 +51,13 @@ describe('assistant identity and help', () => {
     expect(screen.getByText('The page')).toBeVisible();
     vi.restoreAllMocks();
   });
+  it('shows the words the assistant marks as important in bold, and everything else as plain text', async () => {
+    mocks.post.mockResolvedValueOnce(answer({ message: 'Open **Billing** now. 2 ** 3 <b>stays</b> **' }));
+    await openWidget(); ask('Where?');
+    const bold = await within(log()).findByText('Billing');
+    expect(bold.tagName).toBe('STRONG');
+    expect(bold.parentElement).toHaveTextContent('Open Billing now. 2 ** 3 <b>stays</b> **');
+  });
   it('asks a signed-out visitor to sign in instead of claiming a failure', async () => {
     mocks.post.mockReset(); mocks.post.mockRejectedValue(new HttpResponseError('401 Unauthorized', 401));
     await openWidget();

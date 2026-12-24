@@ -22,6 +22,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { appointmentStatusLabel } from "@/lib/appointment-content";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
@@ -662,7 +663,7 @@ export default function PatientRecords() {
                                                                         {new Date(apt.timeSlot).toLocaleDateString()} at {new Date(apt.timeSlot).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                                                     </p>
                                                                 </div>
-                                                                <Badge variant="outline">{apt.status}</Badge>
+                                                                <Badge variant="outline">{appointmentStatusLabel(apt.status)}</Badge>
                                                             </div>
                                                             {apt.notes && <p className="mt-2 text-sm text-slate-700">{apt.notes}</p>}
                                                         </CardContent>

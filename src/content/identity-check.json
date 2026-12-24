@@ -1,0 +1,7 @@
+{
+  "title": "Your photo ID check is not done yet",
+  "patient": "Until it is done, you cannot book a visit, and your appointments, bills, messages and records cannot be shown.",
+  "doctor": "Until it is done, your schedule and patients cannot be shown, and patients cannot book you.",
+  "action": "Do the photo ID check",
+  "done": "Already done? Sign out and sign in again."
+}

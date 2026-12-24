@@ -328,7 +328,9 @@ function BillingContent() {
                                     .map((tx: any, i: number) => {
                                         // 🟢 CATEGORY LOGIC
                                         const partialRefund = tx.status === 'PARTIALLY_REFUNDED';
-                                        const isRefund = !partialRefund && (tx.type === 'REFUND' || tx.status === 'REFUNDED' || tx.amount < 0);
+                                        const isRefund = !partialRefund && (tx.type === 'REFUND' || tx.amount < 0);
+                                        // The charge of a refunded visit stays a charge; the money back has its own line.
+                                        const refundedCharge = !isRefund && tx.status === 'REFUNDED';
                                         const isUnpaid = isPayableBill({ ...tx, amount: tx.amount ?? tx.totalAmount });
                                         const paymentNote = bookingPaymentNote(tx);
                                         // Only a refund that went through is money back; a pending or failed one is not.
@@ -382,7 +384,7 @@ function BillingContent() {
                                                                     {paymentCopy.partialRefundBadge}
                                                                 </Badge>
                                                             )}
-                                                            {isRefunded && (
+                                                            {(isRefunded || refundedCharge) && (
                                                                 <Badge variant="outline" className="text-[9px] h-5 px-1.5 border-green-200 text-green-700 bg-green-50 rounded-md">
                                                                     {paymentCopy.refundedBadge}
                                                                 </Badge>
@@ -404,7 +406,7 @@ function BillingContent() {
                                                 <div className="text-right flex-shrink-0">
                                                     <span className={cn(
                                                         "font-bold block text-base sm:text-lg whitespace-nowrap",
-                                                        isRefunded ? "text-green-700" : refundOpen ? "text-muted-foreground" : "text-foreground"
+                                                        isRefunded ? "text-green-700" : refundOpen || refundedCharge ? "text-muted-foreground" : "text-foreground"
                                                     )}>
                                                         {isRefunded ? '+' : refundOpen ? '' : '-'}${Math.abs(tx.amount || tx.totalAmount || 0).toFixed(2)}
                                                     </span>

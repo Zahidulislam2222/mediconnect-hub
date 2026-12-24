@@ -5,18 +5,21 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ConsultationRoom from '@/pages/ConsultationRoom';
 import copy from '@/content/consultation.json';
+import chatCopy from '@/content/call-chat.json';
+import { controlLabels } from '@/lib/control-labels';
 import { HttpResponseError } from '@/lib/api';
 import { setUser } from '@/lib/secure-storage';
 
 const mocks = vi.hoisted(() => ({ role: 'doctor', post: vi.fn(), toast: vi.fn(), navigate: vi.fn(), clear: vi.fn(), transcript: (_event: unknown) => {},
-  remove: vi.fn(), ended: [] as string[], microphone: async () => {}, camera: async () => {} }));
+  remove: vi.fn(), ended: [] as string[], microphone: async () => {}, camera: async () => {},
+  observer: {} as { videoTileDidUpdate: (state: object) => void; videoTileWasRemoved: (id: number) => void } }));
 vi.mock('amazon-chime-sdk-js', () => ({ ConsoleLogger: class {}, DefaultDeviceController: class {}, MeetingSessionConfiguration: class {}, LogLevel: { WARN: 1 },
   DefaultMeetingSession: class { audioVideo = { listAudioInputDevices: async () => [{ deviceId: 'mic', label: 'mic' }], listVideoInputDevices: async () => [{ deviceId: 'cam', label: 'cam' }],
-    startAudioInput: () => mocks.microphone(), startVideoInput: async () => { mocks.ended.push('camera started'); await mocks.camera(); }, stopAudioInput: async () => { mocks.ended.push('microphone'); }, stopVideoInput: async () => { mocks.ended.push('camera'); }, listAudioOutputDevices: async () => [], addObserver() {},
-    realtimeSubscribeToAttendeeIdPresence() {}, start() {}, startLocalVideoTile() {}, stop() { mocks.ended.push('meeting'); }, stopLocalVideoTile() {},
+    startAudioInput: () => mocks.microphone(), startVideoInput: async () => { mocks.ended.push('camera started'); await mocks.camera(); }, stopAudioInput: async () => { mocks.ended.push('microphone'); }, stopVideoInput: async () => { mocks.ended.push('camera'); }, listAudioOutputDevices: async () => [], addObserver: (observer: typeof mocks.observer) => { mocks.observer = observer; }, bindVideoElement() {},
+    realtimeSubscribeToAttendeeIdPresence() {}, start() {}, startLocalVideoTile() { mocks.ended.push('picture on'); }, stop() { mocks.ended.push('meeting'); }, stopLocalVideoTile() {},
     transcriptionController: { subscribeToTranscriptEvent: (listener: (event: unknown) => void) => { mocks.transcript = listener; } } }; } }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: async () => ({ userId: 'user-1' }) }));
-vi.mock('@/lib/socket-ticket', () => ({ authorizedSocketUrl: async () => { throw new Error('TEST_NO_SOCKET'); } }));
+vi.mock('@/components/consultation/CallChat', () => ({ CallChat: ({ onArrival, ...visit }: { onArrival: (count: number) => void }) => <><p>{JSON.stringify(visit)}</p><button onClick={() => onArrival(2)}>Test arrival</button></> }));
 vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { post: mocks.post, delete: mocks.remove } }));
 vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(), clearAllSensitive: mocks.clear }));
 vi.mock('@/context/VerifiedSession', () => ({ useVerifiedSession: () => ({ id: 'user-1', role: mocks.role }) }));
@@ -106,7 +109,7 @@ it('switches everything off when joining fails halfway, for example with a block
   expect(mocks.ended.filter(item => item !== 'camera started').sort()).toEqual(everything);
 });
 it('leaving the page another way also ends the call', async () => {
-  await join(); expect(mocks.ended).toEqual(['camera started']); mocks.ended = []; cleanup();
+  await join(); expect(mocks.ended).toEqual(['camera started', 'picture on']); mocks.ended = []; cleanup();
   expect(mocks.ended.sort()).toEqual(everything);
 });
 it('leaving while the microphone is starting does not enter the call afterwards', async () => {
@@ -116,4 +119,45 @@ it('leaving while the microphone is starting does not enter the call afterwards'
   await waitFor(() => expect(started).toBeDefined()); cleanup(); mocks.ended = [];
   await act(async () => { started(); });
   expect(mocks.ended.sort()).toEqual(everything); expect(mocks.toast).not.toHaveBeenCalled();
+});
+const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+it('camera off switches the camera itself off, and on starts it again', async () => {
+  await join(); mocks.ended = [];
+  await press(controlLabels.cameraOff);
+  expect(mocks.ended).toEqual(['camera']); expect(screen.getByText(copy.cameraOff)).toBeInTheDocument();
+  await press(controlLabels.cameraOn);
+  expect(mocks.ended).toEqual(['camera', 'camera started', 'picture on']); expect(screen.queryByText(copy.cameraOff)).toBeNull();
+});
+it('says when the camera cannot be started again, and stays off', async () => {
+  await join(); await press(controlLabels.cameraOff);
+  mocks.camera = async () => { throw new Error('TEST_BLOCKED'); };
+  await press(controlLabels.cameraOn);
+  expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: copy.cameraFailedTitle })); expect(screen.getByText(copy.cameraOff)).toBeInTheDocument();
+});
+it('no longer shows the picture of somebody who left, but keeps it when only the own tile goes', async () => {
+  await join(); const waiting = () => screen.queryByText('Waiting for participant to join...');
+  act(() => mocks.observer.videoTileDidUpdate({ boundAttendeeId: 'other', tileId: 2, localTile: false })); expect(waiting()).toBeNull();
+  act(() => mocks.observer.videoTileWasRemoved(1)); expect(waiting()).toBeNull();
+  act(() => mocks.observer.videoTileWasRemoved(2)); expect(waiting()).toBeInTheDocument();
+});
+it('gives the chat this visit and this person', async () => {
+  mocks.role = 'patient'; await join();
+  expect(screen.getByText(JSON.stringify({ appointmentId: 'apt-1', userId: 'user-1', isDoctor: false, visible: true }))).toBeInTheDocument();
+});
+it('keeps the chat running behind the notes of a doctor and shows how many lines came in', async () => {
+  await join(); const arrive = () => act(async () => { fireEvent.click(screen.getByText('Test arrival')); });
+  await arrive();
+  const tab = screen.getByRole('tab', { name: 'Secure Chat (2 new)' });
+  await act(async () => { fireEvent.mouseDown(tab); fireEvent.click(tab); });
+  expect(screen.getByRole('tab', { name: 'Secure Chat' })).toHaveAttribute('aria-selected', 'true');
+  await arrive(); expect(screen.getByRole('tab', { name: 'Secure Chat' })).toBeInTheDocument();
+});
+it('has a button for the chat where the window is too narrow for the side panel', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} })); mocks.role = 'patient';
+  try {
+    await join(); await act(async () => { fireEvent.click(screen.getByText('Test arrival')); });
+    const button = screen.getByRole('button', { name: chatCopy.openPanel }); expect(button).toHaveTextContent('2'); expect(button).toHaveAttribute('aria-expanded', 'false');
+    await press(chatCopy.openPanel);
+    expect(screen.getByRole('button', { name: chatCopy.closePanel })).toHaveAttribute('aria-expanded', 'true'); expect(screen.getByRole('button', { name: chatCopy.closePanel })).toHaveTextContent('');
+  } finally { cleanup(); vi.unstubAllGlobals(); }
 });
