@@ -1,0 +1,11 @@
+{
+  "label": "Date of birth",
+  "optionalLabel": "Date of birth (optional)",
+  "whyAtSignUp": "Your doctor needs your age for safe care, and a membership needs it to confirm that you are old enough. You can also add it later in Settings.",
+  "whyInSettings": "Your doctor needs your age for safe care, and a membership needs it to confirm that you are old enough to subscribe.",
+  "invalidTitle": "Check your date of birth",
+  "invalidDescription": "Enter a date between {earliest} and today.",
+  "addLink": "Add your date of birth in Settings",
+  "notKeptTitle": "Your date of birth is not saved",
+  "notKeptDescription": "If you entered it when you signed up, please enter it once more in Settings. The page was closed or reloaded before your first sign-in, and we do not keep it in the browser."
+}

@@ -90,3 +90,13 @@ it('shows loading while retrying A after failed A and an interrupted B request',
   await act(async () => completeRetry(article));
   expect(await screen.findByRole('heading', { name: article.title })).toBeVisible();
 });
+it('names no invented author and no reading time that nobody measured', async () => {
+  const INVENTED = /editorial team|\d+ min/i;
+  const view = mount(); await screen.findByRole('heading', { name: article.title });
+  expect(view.container).not.toHaveTextContent(INVENTED); cleanup();
+  const detail = mount('/guides/cms%3Aeditorial-fixture'); await screen.findByText('<script>Public editorial body</script>');
+  expect(detail.container).not.toHaveTextContent(INVENTED); cleanup();
+  const curated = journey.articles.find(item => item.kind === 'knowledge')!;
+  const guide = mount(`/guides/${curated.slug}`); await screen.findByRole('heading', { name: curated.title });
+  expect(guide.container).not.toHaveTextContent(INVENTED);
+});

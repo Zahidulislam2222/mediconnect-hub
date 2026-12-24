@@ -1,5 +1,7 @@
+import { errorName } from "@/lib/error-name";
 import { useEffect, useState, useRef, useCallback } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
+import { useRequestedPatient } from "@/lib/patient-selection";
 import {
     Activity,
     Heart,
@@ -26,13 +28,16 @@ import {
 } from "recharts";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { controlLabels, labelFor } from "@/lib/control-labels";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { getCurrentUser, signOut, fetchAuthSession } from 'aws-amplify/auth'; // 🟢 Added fetchAuthSession
+import { getCurrentUser, fetchAuthSession } from 'aws-amplify/auth';
+import { useSignOut } from '@/hooks/use-sign-out';
 import { api } from "@/lib/api";
-import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { emergencyAnswer, emergencyFailure, type EmergencyNotice } from "@/lib/emergency";
+import { getUser } from "@/lib/secure-storage";
 import { io, type Socket } from "socket.io-client";
 import { monitoringConnection } from "@/lib/monitoring-socket";
 import { parseMonitoringReading, monitoringFreshness, monitoringSettings, type MonitoringReading } from "@/lib/monitoring-data";
@@ -66,12 +71,9 @@ const getTimeSince = (dateString: string) => {
 
 export default function LiveMonitoring() {
     const navigate = useNavigate();
-    const location = useLocation();
     const { toast } = useToast();
 
-    // 🟢 FIX: Define patientId HERE (At the very top)
-    const queryParams = new URLSearchParams(location.search);
-    const patientId = queryParams.get("patientId");
+    const patientId = useRequestedPatient();
     const selectedPatientRef = useRef(patientId);
     selectedPatientRef.current = patientId;
 
@@ -136,7 +138,7 @@ export default function LiveMonitoring() {
                     const uniqueIds = Array.from(uniquePatientsMap.keys());
                     if (uniqueIds.length > 0) {
                         const profilePromises = uniqueIds.map(pid =>
-                            api.get(`/register-patient?id=${pid}`).catch(() => null)
+                            api.get(`/patients/${encodeURIComponent(pid)}`).catch(() => null)
                         );
                         const profiles = await Promise.all(profilePromises);
 
@@ -163,7 +165,7 @@ export default function LiveMonitoring() {
 
 
             } catch (e) {
-                console.error("❌ Network Error:", e);
+                console.error("❌ Network Error:", errorName(e));
             } finally {
                 setIsListLoading(false);
             }
@@ -254,13 +256,7 @@ useEffect(() => {
     }
 }, [patientId]);
 
-    const handleLogout = async () => {
-        await signOut();
-        // ─── SECURE STORAGE FIX ───
-        // ORIGINAL: localStorage.removeItem('user');
-        clearAllSensitive();
-        navigate("/");
-    };
+    const handleLogout = useSignOut();
 
     // --- 3. DATA FETCHING ---
     const fetchInitialData = async () => {
@@ -270,7 +266,7 @@ useEffect(() => {
             await getCurrentUser();
 
             const [profileRes, vitalsRes] = await Promise.allSettled([
-                api.get(`/register-patient?id=${patientId}`),
+                api.get(`/patients/${encodeURIComponent(patientId)}`),
                 api.get(`/vitals?patientId=${patientId}&limit=20`)
             ]);
 
@@ -299,7 +295,7 @@ useEffect(() => {
                 toast({ title: "No Data", description: "No telemetry records found for this patient.", variant: "destructive" });
             }
         } catch (error) {
-            console.error("Init Error:", error);
+            console.error("Init Error:", errorName(error));
         } finally {
             if (selectedPatientRef.current === patientId) setLoading(false);
         }
@@ -340,6 +336,8 @@ useEffect(() => {
         if (!patientId) return;
         setEmergencyLoading(true);
 
+        // It stays until it is closed: nobody may miss that no alert went out.
+        const showNotice = (notice: EmergencyNotice) => toast({ ...notice, variant: "destructive", duration: Infinity });
         // Recalculate latest vital for safety
         const currentVital = vitals.length > 0 ? vitals[vitals.length - 1] : null;
 
@@ -350,17 +348,10 @@ useEffect(() => {
                 heartRate: currentVital?.heartRate || 0
             });
 
-            if (!data) throw new Error("Dispatch failed");
-
-            toast({
-                title: "🚑 EMERGENCY DISPATCHED",
-                // 🟢 Change data.id to data.appointmentId
-                description: `Alert ID: ${data.appointmentId || 'SUCCESS'}. The ER Team has been notified.`,
-                variant: "destructive",
-            });
+            showNotice(emergencyAnswer(data));
         } catch (e) {
-            console.error(e);
-            toast({ title: "Dispatch Failed", description: "Network Error. Call 911.", variant: "destructive" });
+            console.error("Emergency alert failed");
+            showNotice(emergencyFailure(e));
         } finally {
             setEmergencyLoading(false);
         }
@@ -392,7 +383,7 @@ useEffect(() => {
                         <Card
                             key={pt.id}
                             className="hover:shadow-lg transition-all cursor-pointer border-l-4 border-l-blue-500 hover:scale-105"
-                            onClick={() => navigate(`/live-monitoring?patientId=${pt.id}`)}
+                            onClick={() => navigate('/live-monitoring', { state: { patientId: pt.id } })}
                         >
                             {/* 1. Header: Just say "Patient" (Removed the ugly ID) */}
                             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -413,13 +404,13 @@ useEffect(() => {
                                     </Avatar>
                                     <div>
                                         <div className="text-xl font-bold capitalize">{pt.name}</div>
-                                        <p className="text-xs text-green-600 font-medium mt-1">
+                                        <p className="text-xs text-green-700 font-medium mt-1">
                                             Click to Monitor
                                         </p>
                                     </div>
                                 </div>
-                                <Button className="w-full mt-4" variant="secondary">
-                                    View Vitals <ArrowRight className="ml-2 h-4 w-4" />
+                                <Button className="w-full mt-4" variant="secondary" aria-label={labelFor('monitorPatientOf', pt.name)}>
+                                    {controlLabels.monitorPatient} <ArrowRight className="ml-2 h-4 w-4" />
                                 </Button>
                             </CardContent>
                         </Card>
@@ -491,7 +482,7 @@ useEffect(() => {
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-card p-4 rounded-xl border shadow-sm">
                     <div className="flex items-center gap-4">
                         {/* UPDATE: Back Button now clears the ID to show list */}
-                        <Button variant="ghost" size="icon" onClick={() => navigate("/live-monitoring")}>
+                        <Button variant="ghost" size="icon" aria-label={controlLabels.backToPatients} onClick={() => navigate("/live-monitoring")}>
                             <ArrowLeft className="h-5 w-5" />
                         </Button>
                         <Avatar className="h-12 w-12 border-2 border-primary/10">
@@ -648,14 +639,14 @@ useEffect(() => {
                             </CardHeader>
                             <CardContent className="space-y-3">
                                 <Button
-                                    className="w-full bg-red-600 hover:bg-red-700 text-white shadow-md"
+                                    className="w-full bg-red-600 hover:bg-red-800 text-white shadow-md"
                                     onClick={handleEmergencyDispatch}
                                     disabled={emergencyLoading}
                                 >
                                     {emergencyLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                                     {emergencyLoading ? "Dispatching..." : "Dispatch Emergency Unit"}
                                 </Button>
-                                <p className="text-xs text-red-600/80 text-center">
+                                <p className="text-xs text-red-700 text-center">
                                     Pressing this triggers an immediate alert to the On-Call ER Team.
                                 </p>
                             </CardContent>

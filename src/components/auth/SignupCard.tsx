@@ -1,6 +1,9 @@
 import { recordTermsAcceptance, consentContent } from "@/lib/consent";
 import React, { useState } from "react";
 import { User, Building2, Globe, Loader2 } from "lucide-react";
+import { PasswordRules } from "@/components/auth/PasswordRules";
+import { BirthDateField } from "@/components/profile/BirthDateField";
+import { birthDateContent } from "@/lib/birth-date";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,6 +24,8 @@ interface SignupCardProps {
   setEmail: (val: string) => void;
   password: string;
   setPassword: (val: string) => void;
+  birthDate: string;
+  setBirthDate: (val: string) => void;
   loading: boolean;
   handleSignUp: (e: React.FormEvent) => void;
   setAuthStep: (step: any) => void;
@@ -37,6 +42,8 @@ export const SignupCard: React.FC<SignupCardProps> = ({
   setEmail,
   password,
   setPassword,
+  birthDate,
+  setBirthDate,
   loading,
   handleSignUp,
   setAuthStep
@@ -51,7 +58,7 @@ export const SignupCard: React.FC<SignupCardProps> = ({
       return;
     }
     setConsentError(false);
-    recordTermsAcceptance();
+    recordTermsAcceptance(email);
     handleSignUp(e);
   };
 
@@ -65,8 +72,8 @@ export const SignupCard: React.FC<SignupCardProps> = ({
         </div>
         <Tabs value={selectedRegion} onValueChange={(v) => setSelectedRegion(v as Region)} className="w-[130px]">
           <TabsList className="grid w-full grid-cols-2 h-8 rounded-lg bg-background">
-            <TabsTrigger value="US" className="text-xs rounded-md data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">US</TabsTrigger>
-            <TabsTrigger value="EU" className="text-xs rounded-md data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">EU</TabsTrigger>
+            <TabsTrigger value="US" aria-controls={undefined} className="text-xs rounded-md data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">US</TabsTrigger>
+            <TabsTrigger value="EU" aria-controls={undefined} className="text-xs rounded-md data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">EU</TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -81,10 +88,10 @@ export const SignupCard: React.FC<SignupCardProps> = ({
         <CardContent className="px-7 pb-8">
           <Tabs value={userType} onValueChange={(v) => setUserType(v as any)} className="mb-6">
             <TabsList className="grid w-full grid-cols-2 rounded-xl h-11 bg-secondary/70">
-              <TabsTrigger value="patient" className="gap-2 rounded-lg text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm">
+              <TabsTrigger value="patient" aria-controls={undefined} className="gap-2 rounded-lg text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm">
                 <User className="h-4 w-4" /> Patient
               </TabsTrigger>
-              <TabsTrigger value="provider" className="gap-2 rounded-lg text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm">
+              <TabsTrigger value="provider" aria-controls={undefined} className="gap-2 rounded-lg text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm">
                 <Building2 className="h-4 w-4" /> Doctor
               </TabsTrigger>
             </TabsList>
@@ -101,9 +108,12 @@ export const SignupCard: React.FC<SignupCardProps> = ({
             </div>
             <div className="space-y-2">
               <Label htmlFor="signup-password" className="text-sm font-medium">Password</Label>
-              <Input id="signup-password" type="password" value={password} onChange={e => setPassword(e.target.value)} required className="h-11 rounded-xl bg-secondary/30 border-border focus-visible:ring-primary/30 focus-visible:border-primary/50" />
-              <p className="text-[10px] text-muted-foreground mt-1">Must contain at least 8 characters, one uppercase, and one number.</p>
+              <Input id="signup-password" type="password" autoComplete="new-password" aria-describedby="signup-password-rules" value={password} onChange={e => setPassword(e.target.value)} required className="h-11 rounded-xl bg-secondary/30 border-border focus-visible:ring-primary/30 focus-visible:border-primary/50" />
+              <PasswordRules id="signup-password-rules" />
             </div>
+
+            {userType === 'patient' && <BirthDateField id="signup-birth-date" label={birthDateContent.optionalLabel} why={birthDateContent.whyAtSignUp}
+              value={birthDate} onChange={setBirthDate} className="h-11 rounded-xl bg-secondary/30 border-border focus-visible:ring-primary/30 focus-visible:border-primary/50" />}
 
             {/* Consent Checkbox */}
             <div className="flex flex-row items-start space-x-3 space-y-0 rounded-xl border border-border p-4 bg-secondary/20">

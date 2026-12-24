@@ -1,0 +1,5 @@
+{
+  "noteLabel": "Note:",
+  "note": "Changes here update your public booking calendar immediately. Slots are {minutes} minutes long and use your local time zone: {zone}.",
+  "zoneChange": "Your saved hours are in {saved}. Saving changes them to {zone}, so check the times before you save."
+}

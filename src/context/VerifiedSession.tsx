@@ -1,86 +1,143 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
+import { Amplify } from 'aws-amplify';
 import { fetchAuthSession } from 'aws-amplify/auth';
 import { Hub } from 'aws-amplify/utils';
-import { z } from 'zod';
-import policySource from '@/content/session-policy.json';
-import { clearAllSensitive, getUser, markAuthenticated, setUser, SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
+import { Button } from '@/components/ui/button';
+import { useSignOut } from '@/hooks/use-sign-out';
+import { HttpResponseError, isTransientFailure } from '@/lib/api';
+import { endIdentitySession, endsSession, isRefusedLateRefresh } from '@/lib/end-identity-session';
+import { confirmOwnProfile, isOwnProfileConfirmed, readOwnProfile } from '@/lib/own-profile';
+import { isProfileMissing, verifyOwnProfile } from '@/lib/profile-bootstrap';
+import { clearAllSensitive, getUser, SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
+import { checksOf, forgetOtherPerson, signInAs } from '@/lib/signed-in-person';
+import { changeElsewhere } from '@/lib/stored-sign-in-tokens';
+import { identityFromToken, sessionAccess, type SessionIdentity, type SessionRefusal } from '@/lib/session-identity';
 
-const roleSchema = z.enum(['patient', 'doctor', 'admin', 'staff']);
-const policy = z.object({
-  loading: z.string(), unknownName: z.string(), loginPath: z.string(), defaultRole: roleSchema,
-  groups: z.record(roleSchema), home: z.record(roleSchema, z.string()),
-}).parse(policySource);
-type Role = z.infer<typeof roleSchema>;
-type Identity = { id: string; role: Role; expires: number };
-const SessionContext = createContext<Identity | null>(null);
+const SessionContext = createContext<SessionIdentity | null>(null);
 export const useVerifiedSession = () => useContext(SessionContext);
+
+const TOO_MANY_REQUESTS = 429;
+/** The profile question stays open: the session is neither accepted nor ended. */
+const isUnanswered = (error: unknown) => isTransientFailure(error)
+  || (error instanceof HttpResponseError && error.status === TOO_MANY_REQUESTS);
+
+type View = 'checking' | 'unavailable' | 'settled';
 
 /** UI access boundary. API services must independently verify tokens and authorization. */
 export function VerifiedSession({ children }: { children: ReactNode }) {
-  const [identity, setIdentity] = useState<Identity | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [identity, setIdentity] = useState<SessionIdentity | null>(null);
+  const [view, setView] = useState<View>('checking');
+  // Where a refused session goes: the portal sign-in for a missing second factor (T8-89), else the sign-in page with the reason.
+  const [refused, setRefused] = useState<'mfa' | SessionRefusal | null>(null);
+  const check = useRef<() => void>(() => undefined);
   useEffect(() => {
     let mounted = true;
     let generation = 0;
     let expiry: ReturnType<typeof setTimeout> | undefined;
+    let mayBeNew = false; // For "try again": the last check was about a person who came from another tab.
     const invalidate = () => {
       generation++;
       clearTimeout(expiry);
-      if (mounted) { setIdentity(null); setLoading(false); }
+      if (mounted) { setIdentity(null); setView('settled'); }
     };
-    const refresh = async () => {
-      const current = ++generation;
+    /** Ends the identity-provider session before leaving, so the sign-in page does not send it straight back here. */
+    const refuse = async (reason: 'mfa' | SessionRefusal) => {
+      setRefused(reason);
+      setIdentity(null);
+      setView('checking');
+      await endIdentitySession();
+      invalidate(); clearAllSensitive();
+    };
+    /** `elsewhere`: another tab changed the person and may still be creating the profile, so that session is not ended here. */
+    const refresh = async (elsewhere = false) => {
+      mayBeNew = elsewhere;
+      let current = ++generation;
+      const stale = () => !mounted || generation !== current;
       try {
         const session = await fetchAuthSession();
-        if (!mounted || generation !== current) return;
+        if (stale()) return;
         const payload = session.tokens?.idToken?.payload;
-        const id = payload?.sub;
-        const expires = payload?.exp;
-        const groups = payload?.['cognito:groups'];
-        if (typeof id !== 'string' || !id || typeof expires !== 'number' || expires * 1000 <= Date.now()
-          || (groups !== undefined && (!Array.isArray(groups) || groups.some(group => typeof group !== 'string')))) {
-          throw new Error('INVALID_SESSION');
+        const next = identityFromToken(payload);
+        const { id, role, expires } = next;
+        if (forgetOtherPerson(id)) {
+          // Clearing also invalidates this check, which goes on with the new person.
+          current = ++generation;
+          setView('checking');
         }
-        const roles = new Set((groups as string[] | undefined ?? []).flatMap(group => {
-          if (!Object.prototype.hasOwnProperty.call(policy.groups, group)) return [];
-          const configuredRole = roleSchema.safeParse(policy.groups[group]);
-          return configuredRole.success ? [configuredRole.data] : [];
-        }));
-        if (roles.size > 1 || (Array.isArray(groups) && groups.length > 0 && roles.size === 0)) throw new Error('AMBIGUOUS_ROLE');
-        const role = roles.values().next().value ?? policy.defaultRole;
+        let checks = {};
+        // A valid sign-in is not enough: a patient or doctor needs an own profile of that role (T8-43).
+        if ((role === 'patient' || role === 'doctor') && !isOwnProfileConfirmed(role, id)) {
+          const profile = await readOwnProfile(role, id);
+          if (stale()) return;
+          verifyOwnProfile(profile, id, role);
+          confirmOwnProfile(role, id);
+          checks = checksOf(profile);
+        }
         const previous = getUser();
-        setUser({ ...(previous?.id === id ? previous : {}), id, role,
-          name: typeof payload?.name === 'string' ? payload.name : policy.unknownName });
-        markAuthenticated();
-        setIdentity({ id, role, expires });
+        signInAs({ ...(previous?.id === id ? previous : {}), ...checks, id, role,
+          name: typeof payload?.name === 'string' ? payload.name : sessionAccess.unknownName });
+        setRefused(null);
+        setIdentity(next);
+        setView('settled');
         clearTimeout(expiry);
         expiry = setTimeout(() => { invalidate(); clearAllSensitive(); }, Math.min(expires * 1000 - Date.now(), 2147483647));
-      } catch {
-        if (mounted && generation === current) { invalidate(); clearAllSensitive(); }
-      } finally {
-        if (mounted && generation === current) setLoading(false);
+      } catch (error) {
+        if (stale()) return;
+        const code = error instanceof Error ? error.message : '';
+        if (isUnanswered(error) || (elsewhere && isProfileMissing(error))) { setIdentity(null); setView('unavailable'); }
+        else if (code === 'MFA_REQUIRED') void refuse('mfa');
+        else if (code === 'AMBIGUOUS_ROLE') void refuse('account-roles');
+        else if (isProfileMissing(error)) void refuse('profile-missing');
+        else if (code === 'INVALID_PROFILE_RESPONSE' || error instanceof HttpResponseError) void refuse('profile-unreadable');
+        else { invalidate(); clearAllSensitive(); }
       }
     };
+    check.current = () => { setView('checking'); void refresh(mayBeNew); };
     window.addEventListener(SESSION_CLEARED_EVENT, invalidate);
     const unsubscribe = Hub.listen('auth', ({ payload }) => {
-      if (payload.event === 'signedOut' || payload.event === 'tokenRefresh_failure') { invalidate(); clearAllSensitive(); }
-      if (payload.event === 'signedIn' || payload.event === 'tokenRefresh') void refresh();
+      if (endsSession(payload)) { invalidate(); clearAllSensitive(); }
+      if (payload.event === 'signedIn' || payload.event === 'tokenRefresh' || isRefusedLateRefresh(payload)) void refresh();
     });
+    // A sign-out in one tab ends the pages of all tabs, also a running video call (public pages: restore-signed-in-client.ts).
+    const onStorage = (event: StorageEvent) => {
+      const change = changeElsewhere(event, Amplify.getConfig().Auth?.Cognito?.userPoolClientId);
+      if (change === 'ended') { invalidate(); clearAllSensitive({ keepPendingAcceptance: true }); }
+      if (change === 'person') { clearAllSensitive({ keepPendingAcceptance: true }); setView('checking'); void refresh(true); }
+    };
+    window.addEventListener('storage', onStorage);
     void refresh();
     return () => {
+      window.removeEventListener('storage', onStorage);
       mounted = false; generation++; clearTimeout(expiry); unsubscribe();
       window.removeEventListener(SESSION_CLEARED_EVENT, invalidate);
     };
   }, []);
-  if (loading) return <p role="status" className="p-8 text-muted-foreground">{policy.loading}</p>;
-  if (!identity) return <Navigate to={policy.loginPath} replace />;
+  const leave = useSignOut(sessionAccess.loginPath);
+
+  if (view === 'checking') return <p role="status" className="p-8 text-muted-foreground">{sessionAccess.loading}</p>;
+  if (view === 'unavailable') {
+    return (
+      <main className="mx-auto max-w-lg space-y-4 p-8">
+        <h1 className="text-xl font-semibold">{sessionAccess.unavailableTitle}</h1>
+        <p role="alert" className="text-muted-foreground">{sessionAccess.unavailableDescription}</p>
+        <div className="flex gap-3">
+          <Button onClick={() => check.current()}>{sessionAccess.retryLabel}</Button>
+          <Button variant="outline" onClick={() => void leave()}>{sessionAccess.signOutLabel}</Button>
+        </div>
+      </main>
+    );
+  }
+  if (!identity) {
+    if (refused === 'mfa') return <Navigate to={sessionAccess.mfaLoginPath} replace state={{ portalSessionEnded: true }} />;
+    return <Navigate to={sessionAccess.loginPath} replace state={refused ? { sessionRefused: refused } : undefined} />;
+  }
   return <SessionContext.Provider value={identity}>{children}</SessionContext.Provider>;
 }
 
 export function VerifiedRole({ allowedRoles, children }: { allowedRoles: string[]; children: ReactNode }) {
   const identity = useVerifiedSession();
-  if (!identity) return <Navigate to={policy.loginPath} replace />;
-  if (!allowedRoles.includes(identity.role)) return <Navigate to={policy.home[identity.role]} replace />;
+  if (!identity) return <Navigate to={sessionAccess.loginPath} replace />;
+  if (!allowedRoles.includes(identity.role)) return <Navigate to={sessionAccess.home[identity.role]} replace />;
   return <>{children}</>;
 }

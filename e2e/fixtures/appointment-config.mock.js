@@ -6,3 +6,4 @@ export const optionalBackupUrl = () => '';
 export const optionalStripePublishableKey = () => undefined;
 export const requestTimeout = name => timeouts[name];
 export const optionalCmsUrl = () => undefined;
+export const configuredCognitoIssuer = () => 'https://identity.example.test/pool';

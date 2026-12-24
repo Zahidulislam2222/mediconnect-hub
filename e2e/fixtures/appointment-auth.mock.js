@@ -6,3 +6,5 @@ export async function fetchAuthSession() {
   }
   return session;
 }
+
+export async function signOut() {}

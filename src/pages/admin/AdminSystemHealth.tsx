@@ -1,6 +1,5 @@
 import { useEffect, useState, useRef, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
-import { signOut } from 'aws-amplify/auth';
+import { useSignOut } from '@/hooks/use-sign-out';
 import {
     Server,
     Activity,
@@ -19,7 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
-import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { getUser } from "@/lib/secure-storage";
 import { cn } from "@/lib/utils";
 
 // --- Types ---
@@ -33,7 +32,7 @@ interface RegisteredService {
 interface ServiceHealth {
     name: string;
     port: number;
-    status: "UP" | "DEGRADED" | "DOWN" | "UNKNOWN";
+    status: "UP" | "DEGRADED" | "DOWN" | "NOT_CONFIGURED";
     latencyMs: number;
 }
 
@@ -49,9 +48,9 @@ interface PlatformConfig {
 const statusIcon = (status: string) => {
     switch (status) {
         case "UP":
-            return <CheckCircle className="h-4 w-4 text-emerald-600" />;
+            return <CheckCircle className="h-4 w-4 text-emerald-700" />;
         case "DEGRADED":
-            return <AlertTriangle className="h-4 w-4 text-amber-600" />;
+            return <AlertTriangle className="h-4 w-4 text-amber-700" />;
         case "DOWN":
             return <XCircle className="h-4 w-4 text-red-600" />;
         default:
@@ -73,7 +72,6 @@ const statusBorderColor = (status: string) => {
 };
 
 export default function AdminSystemHealth() {
-    const navigate = useNavigate();
     const { toast } = useToast();
     const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -84,13 +82,8 @@ export default function AdminSystemHealth() {
         } catch (e) { return null; }
     });
 
-    const handleLogout = async () => {
-        try {
-            await signOut();
-        } catch (_) { /* ignore */ }
-        clearAllSensitive();
-        navigate("/");
-    };
+    const handleLogout = useSignOut();
+    const endSession = useSignOut();
 
     // --- State ---
     const [registeredServices, setRegisteredServices] = useState<RegisteredService[]>([]);
@@ -106,13 +99,11 @@ export default function AdminSystemHealth() {
     // --- Auth Error Handler ---
     const handleAuthError = useCallback(async (error: any) => {
         if (error?.message?.includes("401")) {
-            clearAllSensitive();
-            try { await signOut(); } catch (_) { /* ignore */ }
-            navigate("/auth");
+            await endSession();
             return true;
         }
         return false;
-    }, [navigate]);
+    }, [endSession]);
 
     // --- Data Fetchers ---
 
@@ -339,7 +330,7 @@ export default function AdminSystemHealth() {
                 {/* Section 2: Live Health Check */}
                 <div className="space-y-4">
                     <h2 className="text-lg font-semibold flex items-center gap-2">
-                        <Wifi className="h-5 w-5 text-green-600" />
+                        <Wifi className="h-5 w-5 text-green-700" />
                         Live Health Check
                     </h2>
                     {loadingHealth ? (
@@ -372,9 +363,9 @@ export default function AdminSystemHealth() {
                                                 service.status === "UP" ? "bg-emerald-100 text-emerald-700" :
                                                 service.status === "DEGRADED" ? "bg-amber-100 text-amber-700" :
                                                 service.status === "DOWN" ? "bg-red-100 text-red-700" :
-                                                "bg-slate-100 text-slate-500"
+                                                "bg-slate-100 text-slate-600"
                                             )}>
-                                                {service.status}
+                                                {service.status === "NOT_CONFIGURED" ? "Not configured" : service.status}
                                             </Badge>
                                         </CardTitle>
                                     </CardHeader>
@@ -384,8 +375,8 @@ export default function AdminSystemHealth() {
                                             <Clock className="h-3 w-3" />
                                             Latency: <span className={cn(
                                                 "font-medium",
-                                                service.latencyMs < 100 ? "text-emerald-600" :
-                                                service.latencyMs < 500 ? "text-amber-600" :
+                                                service.latencyMs < 100 ? "text-emerald-700" :
+                                                service.latencyMs < 500 ? "text-amber-700" :
                                                 "text-red-600"
                                             )}>{service.latencyMs}ms</span>
                                         </p>
@@ -463,7 +454,7 @@ export default function AdminSystemHealth() {
                                                     "text-xs shrink-0",
                                                     enabled
                                                         ? "bg-emerald-100 text-emerald-700"
-                                                        : "bg-slate-100 text-slate-500"
+                                                        : "bg-slate-100 text-slate-600"
                                                 )}>
                                                     {enabled ? "ON" : "OFF"}
                                                 </Badge>

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { signOut } from 'aws-amplify/auth';
+import { useSignOut } from '@/hooks/use-sign-out';
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -10,9 +10,24 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { api } from "@/lib/api";
+import { CredentialReviews } from "@/components/admin/CredentialReviews";
+import { ListLoadError } from "@/components/ListLoadError";
+import { auditContent, loadAuditTrail, type AuditEntry } from "@/lib/audit-log";
+import listCopy from "@/content/admin-users.json";
+import { api, serviceMessage } from "@/lib/api";
+import { reviewContent, shown } from "@/lib/credential-review";
 import { getUser, clearAllSensitive } from "@/lib/secure-storage";
 import { Users, UserX, UserCheck, Search, Shield, Eye, FileText } from "lucide-react";
+
+/** Names an account in a dialog or message; its id when the name itself cannot be shown. */
+const accountLabel = (name: unknown, id: string): string => {
+    const readable = shown(name);
+    return readable === reviewContent.protected || readable === reviewContent.notProvided ? `${readable} (${id})` : readable;
+};
+
+/** The service counts one page at a time: "50+" while more pages exist, and no number at all when a list is not known. */
+const countText = (loading: boolean, failed: boolean, loaded: number, nextKey: unknown): string =>
+    loading ? listCopy.countLoading : failed ? listCopy.countUnknown : `${loaded}${nextKey ? "+" : ""}`;
 
 export default function AdminUsers() {
     const navigate = useNavigate();
@@ -27,14 +42,14 @@ export default function AdminUsers() {
 
     // --- Patients state ---
     const [patients, setPatients] = useState<any[]>([]);
-    const [patientsCount, setPatientsCount] = useState(0);
+    const [patientsFailed, setPatientsFailed] = useState(false);
     const [patientsLastKey, setPatientsLastKey] = useState<any>(null);
     const [loadingPatients, setLoadingPatients] = useState(true);
     const [loadingMorePatients, setLoadingMorePatients] = useState(false);
 
     // --- Doctors state ---
     const [doctors, setDoctors] = useState<any[]>([]);
-    const [doctorsCount, setDoctorsCount] = useState(0);
+    const [doctorsFailed, setDoctorsFailed] = useState(false);
     const [doctorsLastKey, setDoctorsLastKey] = useState<any>(null);
     const [loadingDoctors, setLoadingDoctors] = useState(true);
     const [loadingMoreDoctors, setLoadingMoreDoctors] = useState(false);
@@ -44,50 +59,64 @@ export default function AdminUsers() {
     const [suspendTarget, setSuspendTarget] = useState<{ id: string; type: "patients" | "doctors"; name: string } | null>(null);
     const [suspendReason, setSuspendReason] = useState("");
     const [suspending, setSuspending] = useState(false);
+    const [reactivating, setReactivating] = useState<string | null>(null);
 
     // --- Detail dialog state ---
     const [detailDialogOpen, setDetailDialogOpen] = useState(false);
     const [detailData, setDetailData] = useState<any>(null);
     const [detailType, setDetailType] = useState<"patient" | "doctor">("patient");
     const [loadingDetail, setLoadingDetail] = useState(false);
-    const [auditTrail, setAuditTrail] = useState<any[]>([]);
+    const [auditTrail, setAuditTrail] = useState<AuditEntry[]>([]);
+    const [trailNotice, setTrailNotice] = useState("");
     const [loadingAudit, setLoadingAudit] = useState(false);
 
     // --- Active tab ---
     const [activeTab, setActiveTab] = useState("patients");
 
     // --- View user detail ---
+    // An answer counts only for the person whose details are open: a late one must not appear under somebody else.
+    const detailRequest = useRef(0);
+    const closeDetail = () => { detailRequest.current++; setDetailDialogOpen(false); };
     const viewUserDetail = async (id: string, type: "patient" | "doctor") => {
+        const request = ++detailRequest.current;
+        const current = () => detailRequest.current === request;
         try {
+            setDetailData(null);
+            setLoadingAudit(false);
             setLoadingDetail(true);
             setDetailType(type);
             setDetailDialogOpen(true);
             setAuditTrail([]);
+            setTrailNotice("");
 
             const endpoint = type === "patient"
                 ? `/api/v1/admin/users/patients/${id}`
                 : `/api/v1/admin/users/doctors/${id}`;
 
             const data: any = await api.get(endpoint);
+            if (!current()) return;
             setDetailData(data);
 
             // Also fetch audit trail
             setLoadingAudit(true);
             try {
-                const auditData: any = await api.get(`/api/v1/admin/audit/logs/user/${id}`);
-                setAuditTrail(auditData.logs || []);
+                const trail = await loadAuditTrail(id);
+                if (!current()) return;
+                setAuditTrail(trail.logs);
+                if (trail.complete === false) setTrailNotice(auditContent.trailIncomplete);
             } catch {
-                setAuditTrail([]);
+                if (current()) setTrailNotice(auditContent.trailFailed);
             } finally {
-                setLoadingAudit(false);
+                if (current()) setLoadingAudit(false);
             }
         } catch (error: any) {
+            if (!current()) return;
             if (!handleAuthError(error)) {
                 toast({ variant: "destructive", title: "Error", description: error?.message || "Failed to load user details" });
             }
             setDetailDialogOpen(false);
         } finally {
-            setLoadingDetail(false);
+            if (current()) setLoadingDetail(false);
         }
     };
 
@@ -113,14 +142,16 @@ export default function AdminUsers() {
             }
 
             const data: any = await api.get(url);
-            const newPatients = data.patients || [];
+            if (!Array.isArray(data?.patients)) throw new Error('INVALID_USER_LIST');
+            const newPatients = data.patients;
 
             setPatients(prev => isLoadMore ? [...prev, ...newPatients] : newPatients);
-            setPatientsCount(data.count || 0);
+            setPatientsFailed(false);
             setPatientsLastKey(data.lastEvaluatedKey || null);
         } catch (error: any) {
             if (!handleAuthError(error)) {
-                toast({ variant: "destructive", title: "Error", description: error?.message || "Failed to load patients" });
+                if (!isLoadMore) setPatientsFailed(true);
+                toast({ variant: "destructive", title: "Error", description: serviceMessage(error) ?? listCopy.patientsFailed });
             }
         } finally {
             setLoadingPatients(false);
@@ -140,14 +171,16 @@ export default function AdminUsers() {
             }
 
             const data: any = await api.get(url);
-            const newDoctors = data.doctors || [];
+            if (!Array.isArray(data?.doctors)) throw new Error('INVALID_USER_LIST');
+            const newDoctors = data.doctors;
 
             setDoctors(prev => isLoadMore ? [...prev, ...newDoctors] : newDoctors);
-            setDoctorsCount(data.count || 0);
+            setDoctorsFailed(false);
             setDoctorsLastKey(data.lastEvaluatedKey || null);
         } catch (error: any) {
             if (!handleAuthError(error)) {
-                toast({ variant: "destructive", title: "Error", description: error?.message || "Failed to load doctors" });
+                if (!isLoadMore) setDoctorsFailed(true);
+                toast({ variant: "destructive", title: "Error", description: serviceMessage(error) ?? listCopy.doctorsFailed });
             }
         } finally {
             setLoadingDoctors(false);
@@ -192,6 +225,7 @@ export default function AdminUsers() {
 
     // --- Reactivate user ---
     const handleReactivate = async (id: string, type: "patients" | "doctors", name: string) => {
+        setReactivating(id);
         try {
             await api.post(`/api/v1/admin/users/${type}/${id}/reactivate`, { reason: "Reactivated by admin" });
 
@@ -203,19 +237,13 @@ export default function AdminUsers() {
             if (!handleAuthError(error)) {
                 toast({ variant: "destructive", title: "Reactivate Failed", description: error?.message || "Failed to reactivate user" });
             }
+        } finally {
+            setReactivating(null);
         }
     };
 
     // --- Logout ---
-    const handleLogout = async () => {
-        try {
-            await signOut();
-        } catch (e) {
-            console.error("Sign out error", e);
-        }
-        clearAllSensitive();
-        navigate("/auth");
-    };
+    const handleLogout = useSignOut();
 
     // --- Status badge ---
     const renderStatusBadge = (status: string) => (
@@ -264,7 +292,7 @@ export default function AdminUsers() {
                             <Users className="h-4 w-4 text-muted-foreground" />
                         </CardHeader>
                         <CardContent>
-                            <div className="text-2xl font-bold">{patientsCount}</div>
+                            <div className="text-2xl font-bold">{countText(loadingPatients, patientsFailed, patients.length, patientsLastKey)}</div>
                         </CardContent>
                     </Card>
                     <Card>
@@ -273,7 +301,7 @@ export default function AdminUsers() {
                             <Shield className="h-4 w-4 text-muted-foreground" />
                         </CardHeader>
                         <CardContent>
-                            <div className="text-2xl font-bold">{doctorsCount}</div>
+                            <div className="text-2xl font-bold">{countText(loadingDoctors, doctorsFailed, doctors.length, doctorsLastKey)}</div>
                         </CardContent>
                     </Card>
                     <Card>
@@ -282,7 +310,7 @@ export default function AdminUsers() {
                             <Search className="h-4 w-4 text-muted-foreground" />
                         </CardHeader>
                         <CardContent>
-                            <div className="text-2xl font-bold">{patientsCount + doctorsCount}</div>
+                            <div className="text-2xl font-bold">{countText(loadingPatients || loadingDoctors, patientsFailed || doctorsFailed, patients.length + doctors.length, patientsLastKey || doctorsLastKey)}</div>
                         </CardContent>
                     </Card>
                 </div>
@@ -307,6 +335,7 @@ export default function AdminUsers() {
                                 <CardTitle>Patients</CardTitle>
                             </CardHeader>
                             <CardContent>
+                                {patientsFailed && <ListLoadError message={listCopy.patientsFailed} retryLabel={listCopy.retryPatients} busy={loadingPatients} onRetry={() => void fetchPatients()} />}
                                 <Table>
                                     <TableHeader>
                                         <TableRow>
@@ -321,7 +350,7 @@ export default function AdminUsers() {
                                     <TableBody>
                                         {loadingPatients ? (
                                             renderSkeletonRows(6)
-                                        ) : patients.length === 0 ? (
+                                        ) : patientsFailed && patients.length === 0 ? null : patients.length === 0 ? (
                                             <TableRow>
                                                 <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
                                                     No patients found
@@ -330,12 +359,12 @@ export default function AdminUsers() {
                                         ) : (
                                             patients.map((patient) => (
                                                 <TableRow key={patient.id || patient.patientId}>
-                                                    <TableCell className="font-medium">{patient.name || "N/A"}</TableCell>
-                                                    <TableCell>{patient.email || "N/A"}</TableCell>
+                                                    <TableCell className="font-medium">{shown(patient.name)}</TableCell>
+                                                    <TableCell>{shown(patient.email)}</TableCell>
                                                     <TableCell>{renderStatusBadge(patient.status || "ACTIVE")}</TableCell>
                                                     <TableCell>
-                                                        <Badge variant={patient.verified ? "default" : "secondary"} className="text-xs">
-                                                            {patient.verified ? "Yes" : "No"}
+                                                        <Badge variant={patient.isIdentityVerified ? "default" : "secondary"} className="text-xs">
+                                                            {patient.isIdentityVerified ? "Yes" : "No"}
                                                         </Badge>
                                                     </TableCell>
                                                     <TableCell>
@@ -357,11 +386,12 @@ export default function AdminUsers() {
                                                                 <Button
                                                                     size="sm"
                                                                     variant="outline"
+                                                                    disabled={reactivating !== null}
                                                                     onClick={() =>
                                                                         handleReactivate(
                                                                             patient.id || patient.patientId,
                                                                             "patients",
-                                                                            patient.name || "Patient"
+                                                                            accountLabel(patient.name, patient.id || patient.patientId)
                                                                         )
                                                                     }
                                                                 >
@@ -376,7 +406,7 @@ export default function AdminUsers() {
                                                                         openSuspendDialog(
                                                                             patient.id || patient.patientId,
                                                                             "patients",
-                                                                            patient.name || "Patient"
+                                                                            accountLabel(patient.name, patient.id || patient.patientId)
                                                                         )
                                                                     }
                                                                 >
@@ -409,11 +439,13 @@ export default function AdminUsers() {
 
                     {/* Doctors Tab */}
                     <TabsContent value="doctors">
+                        <CredentialReviews onAuthError={handleAuthError} onDecided={() => void fetchDoctors()} />
                         <Card>
                             <CardHeader>
                                 <CardTitle>Doctors</CardTitle>
                             </CardHeader>
                             <CardContent>
+                                {doctorsFailed && <ListLoadError message={listCopy.doctorsFailed} retryLabel={listCopy.retryDoctors} busy={loadingDoctors} onRetry={() => void fetchDoctors()} />}
                                 <Table>
                                     <TableHeader>
                                         <TableRow>
@@ -427,7 +459,7 @@ export default function AdminUsers() {
                                     <TableBody>
                                         {loadingDoctors ? (
                                             renderSkeletonRows(5)
-                                        ) : doctors.length === 0 ? (
+                                        ) : doctorsFailed && doctors.length === 0 ? null : doctors.length === 0 ? (
                                             <TableRow>
                                                 <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
                                                     No doctors found
@@ -436,17 +468,17 @@ export default function AdminUsers() {
                                         ) : (
                                             doctors.map((doctor) => (
                                                 <TableRow key={doctor.id || doctor.doctorId}>
-                                                    <TableCell className="font-medium">{doctor.name || "N/A"}</TableCell>
+                                                    <TableCell className="font-medium">{shown(doctor.name)}</TableCell>
                                                     <TableCell>{doctor.specialization || "N/A"}</TableCell>
                                                     <TableCell>
                                                         {renderStatusBadge(doctor.verificationStatus || doctor.status || "PENDING")}
                                                     </TableCell>
                                                     <TableCell>
                                                         <Badge
-                                                            variant={doctor.identityVerified ? "default" : "secondary"}
+                                                            variant={doctor.isIdentityVerified ? "default" : "secondary"}
                                                             className="text-xs"
                                                         >
-                                                            {doctor.identityVerified ? "Yes" : "No"}
+                                                            {doctor.isIdentityVerified ? "Yes" : "No"}
                                                         </Badge>
                                                     </TableCell>
                                                     <TableCell>
@@ -463,11 +495,12 @@ export default function AdminUsers() {
                                                                 <Button
                                                                     size="sm"
                                                                     variant="outline"
+                                                                    disabled={reactivating !== null}
                                                                     onClick={() =>
                                                                         handleReactivate(
                                                                             doctor.id || doctor.doctorId,
                                                                             "doctors",
-                                                                            doctor.name || "Doctor"
+                                                                            accountLabel(doctor.name, doctor.id || doctor.doctorId)
                                                                         )
                                                                     }
                                                                 >
@@ -482,7 +515,7 @@ export default function AdminUsers() {
                                                                         openSuspendDialog(
                                                                             doctor.id || doctor.doctorId,
                                                                             "doctors",
-                                                                            doctor.name || "Doctor"
+                                                                            accountLabel(doctor.name, doctor.id || doctor.doctorId)
                                                                         )
                                                                     }
                                                                 >
@@ -516,7 +549,7 @@ export default function AdminUsers() {
             </div>
 
             {/* Suspend Dialog */}
-            <Dialog open={suspendDialogOpen} onOpenChange={setSuspendDialogOpen}>
+            <Dialog open={suspendDialogOpen} onOpenChange={open => { if (!suspending) setSuspendDialogOpen(open); }}>
                 <DialogContent>
                     <DialogHeader>
                         <DialogTitle>Suspend User</DialogTitle>
@@ -554,7 +587,7 @@ export default function AdminUsers() {
             </Dialog>
 
             {/* User Detail Dialog */}
-            <Dialog open={detailDialogOpen} onOpenChange={setDetailDialogOpen}>
+            <Dialog open={detailDialogOpen} onOpenChange={open => { if (!open) closeDetail(); }}>
                 <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
                     <DialogHeader>
                         <DialogTitle>
@@ -572,11 +605,11 @@ export default function AdminUsers() {
                             <div className="grid grid-cols-2 gap-3 text-sm">
                                 <div>
                                     <span className="text-muted-foreground">Name:</span>
-                                    <p className="font-medium">{detailData.name || "N/A"}</p>
+                                    <p className="font-medium">{shown(detailData.name)}</p>
                                 </div>
                                 <div>
                                     <span className="text-muted-foreground">Email:</span>
-                                    <p className="font-medium">{detailData.email || "N/A"}</p>
+                                    <p className="font-medium">{shown(detailData.email)}</p>
                                 </div>
                                 <div>
                                     <span className="text-muted-foreground">Status:</span>
@@ -620,6 +653,7 @@ export default function AdminUsers() {
                                     <FileText className="h-4 w-4" />
                                     Audit Trail (HIPAA)
                                 </h4>
+                                {trailNotice && <p role="status" className="mb-2 text-sm">{trailNotice}</p>}
                                 {loadingAudit ? (
                                     <div className="space-y-2">
                                         {Array.from({ length: 3 }).map((_, i) => (
@@ -627,13 +661,13 @@ export default function AdminUsers() {
                                         ))}
                                     </div>
                                 ) : auditTrail.length === 0 ? (
-                                    <p className="text-sm text-muted-foreground">No audit records found</p>
+                                    !trailNotice && <p className="text-sm text-muted-foreground">{auditContent.trailEmpty}</p>
                                 ) : (
-                                    <div className="max-h-48 overflow-y-auto space-y-1">
-                                        {auditTrail.slice(0, 20).map((log: any, idx: number) => (
+                                    <div tabIndex={0} role="region" aria-label={auditContent.trailLabel} className="max-h-48 overflow-y-auto space-y-1">
+                                        {auditTrail.map((log, idx) => (
                                             <div key={idx} className="flex justify-between items-center text-xs border-b pb-1">
                                                 <Badge variant="secondary" className="text-[10px]">{log.action}</Badge>
-                                                <span className="text-muted-foreground truncate mx-2 flex-1">{log.description || ""}</span>
+                                                <span className="text-muted-foreground truncate mx-2 flex-1">{log.summary}</span>
                                                 <span className="text-muted-foreground whitespace-nowrap">
                                                     {log.timestamp ? new Date(log.timestamp).toLocaleString() : ""}
                                                 </span>
@@ -645,7 +679,7 @@ export default function AdminUsers() {
                         </div>
                     ) : null}
                     <DialogFooter>
-                        <Button variant="outline" onClick={() => setDetailDialogOpen(false)}>Close</Button>
+                        <Button variant="outline" onClick={closeDetail}>Close</Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

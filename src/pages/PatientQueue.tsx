@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
+import { errorName } from "@/lib/error-name";
 import { useNavigate } from "react-router-dom";
-import { getCurrentUser, signOut } from 'aws-amplify/auth';
-import { CalendarCheck, CalendarDays, Loader2 } from "lucide-react";
+import { getCurrentUser } from 'aws-amplify/auth';
+import { CalendarCheck, CalendarDays, CalendarX, Loader2 } from "lucide-react";
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
-import { api } from "@/lib/api";
+import { api, isRejection, rejectionReason, serviceMessage } from "@/lib/api";
+import { appointmentPolicy, isMissedAppointment, queueText } from "@/lib/appointment-policy";
 import { clearAllSensitive } from "@/lib/secure-storage";
 
 // Sub-components & Utils (Added in previous step)
@@ -18,10 +21,12 @@ import { DailySummaryDialog } from "@/components/patient-queue/DailySummaryDialo
 export default function PatientQueue() {
     const navigate = useNavigate();
     const { toast } = useToast();
+    const endSession = useSignOut();
 
     // --- STATE ---
     const [todayQueue, setTodayQueue] = useState<any[]>([]);
     const [upcomingQueue, setUpcomingQueue] = useState<any[]>([]);
+    const [missedQueue, setMissedQueue] = useState<any[]>([]);
     const [fullHistory, setFullHistory] = useState<any[]>([]);
     const [stats, setStats] = useState({ waiting: 0, completed: 0, avgWait: "0m" });
     const [isLoading, setIsLoading] = useState(true);
@@ -53,7 +58,7 @@ export default function PatientQueue() {
                         setDoctorName(profile.name || "Doctor");
                         setDoctorAvatar(profile.avatar);
                     }
-                }).catch(console.error);
+                }).catch(error => console.error("Doctor profile failed", errorName(error)));
 
             // Fetch Appointments
             const data: any = await api.get(`/appointments?doctorId=${user.userId}`);
@@ -109,6 +114,10 @@ export default function PatientQueue() {
 
                 setTodayQueue(todayList);
                 setUpcomingQueue(futureList.sort((a, b) => new Date(getAptTime(a)).getTime() - new Date(getAptTime(b)).getTime()));
+                // Missed (any day): confirmed, patient not arrived, past the no-show window; oldest first.
+                const now = Date.now();
+                setMissedQueue(validAppointments.filter((a: any) => isMissedAppointment(a, now))
+                    .sort((a: any, b: any) => new Date(getAptTime(a)).getTime() - new Date(getAptTime(b)).getTime()));
 
                 // Calculate Stats
                 const completedToday = validAppointments.filter(a => {
@@ -146,15 +155,25 @@ export default function PatientQueue() {
         try {
             const res = await api.put('/appointments', { appointmentId, status: newStatus });
             if (res) {
-                toast({ title: "Status Updated", description: `Patient marked as ${newStatus}` });
+                toast({ title: queueText('statusUpdatedTitle'),
+                    description: queueText('statusUpdatedTemplate', { status: queueText(`statusLabels.${newStatus}`) }) });
                 if (newStatus === 'IN_PROGRESS') {
-                    setTimeout(() => navigate(`/consultation?appointmentId=${appointmentId}&patientName=${patientName}`), 500);
+                    // The visit note needs the patient; an id does not belong in the address.
+                    const patientId = [...todayQueue, ...upcomingQueue, ...missedQueue].find(visit => visit.appointmentId === appointmentId)?.patientId;
+                    setTimeout(() => navigate(`/consultation?appointmentId=${encodeURIComponent(appointmentId)}`, { state: { patientId } }), 500);
                 } else {
                     loadQueueData();
                 }
             }
         } catch (error) {
-            toast({ variant: "destructive", title: "Error", description: "Update failed." });
+            // A refusal (403/409, e.g. the patient joined meanwhile) was not applied; any other failure may have been.
+            if (isRejection(error)) {
+                toast({ variant: "destructive", title: queueText('updateRejectedTitle'),
+                    description: serviceMessage(error) ?? rejectionReason(error) ?? queueText('updateRejectedDescription') });
+            } else {
+                toast({ variant: "destructive", title: queueText('updateUnconfirmedTitle'), description: queueText('updateUnconfirmedDescription') });
+            }
+            loadQueueData(true);
         } finally {
             setProcessingId(null);
         }
@@ -167,7 +186,7 @@ export default function PatientQueue() {
             userRole="doctor"
             userName={doctorName}
             userAvatar={doctorAvatar}
-            onLogout={() => { signOut(); navigate("/"); }}
+            onLogout={endSession}
         >
             <div className="space-y-6 animate-fade-in pb-10">
                 
@@ -175,9 +194,10 @@ export default function PatientQueue() {
                 <QueueStatCards stats={stats} onShowSummary={() => setShowSummary(true)} />
 
                 <Tabs defaultValue="today" className="w-full">
-                    <TabsList className="w-full max-w-md grid grid-cols-2 mb-4">
-                        <TabsTrigger value="today">Today's Queue ({todayQueue.length})</TabsTrigger>
-                        <TabsTrigger value="upcoming">Upcoming ({upcomingQueue.length})</TabsTrigger>
+                    <TabsList className="w-full max-w-xl grid grid-cols-3 mb-4">
+                        <TabsTrigger value="today">{queueText('todayTab', { count: todayQueue.length })}</TabsTrigger>
+                        <TabsTrigger value="upcoming">{queueText('upcomingTab', { count: upcomingQueue.length })}</TabsTrigger>
+                        <TabsTrigger value="missed">{queueText('missedTab', { count: missedQueue.length })}</TabsTrigger>
                     </TabsList>
 
                     {/* 2. Today's List */}
@@ -217,6 +237,30 @@ export default function PatientQueue() {
                                     key={p.appointmentId}
                                     patient={p} 
                                     isUpcoming
+                                    patientDirectory={patientDirectory}
+                                    processingId={processingId}
+                                    onUpdateStatus={updateStatus}
+                                />
+                            ))
+                        )}
+                    </TabsContent>
+
+                    {/* 4. Missed List (any day) */}
+                    <TabsContent value="missed" className="space-y-4">
+                        <p className="text-sm text-muted-foreground">{queueText('missedDescription', { minutes: appointmentPolicy.noShowAfterMinutes })}</p>
+                        {isLoading ? (
+                            <div className="text-center py-10"><Loader2 className="h-8 w-8 animate-spin mx-auto text-primary" /></div>
+                        ) : missedQueue.length === 0 ? (
+                            <div className="text-center py-16 bg-muted/20 rounded-xl border border-dashed">
+                                <CalendarX className="h-12 w-12 mx-auto text-muted-foreground/30 mb-3" />
+                                <h3 className="text-lg font-medium text-muted-foreground">{queueText('missedEmpty')}</h3>
+                            </div>
+                        ) : (
+                            missedQueue.map(p => (
+                                <PatientCard
+                                    key={p.appointmentId}
+                                    patient={p}
+                                    isMissed
                                     patientDirectory={patientDirectory}
                                     processingId={processingId}
                                     onUpdateStatus={updateStatus}

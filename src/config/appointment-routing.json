@@ -1,4 +1,6 @@
 {
+  "page": "/appointments",
+  "billing": "/billing",
   "checkIn": "/appointments",
   "cancel": "/appointments/cancel",
   "consultation": "/consultation",

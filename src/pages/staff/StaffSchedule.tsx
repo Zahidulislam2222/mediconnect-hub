@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { signOut, fetchUserAttributes } from 'aws-amplify/auth';
+import { fetchUserAttributes } from 'aws-amplify/auth';
+import { useSignOut } from '@/hooks/use-sign-out';
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { labelFor } from "@/lib/control-labels";
+import { ListLoadError } from "@/components/ListLoadError";
+import listFailures from "@/content/list-failures.json";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -52,6 +56,12 @@ const EMPTY_EDIT_FORM = {
     notes: "",
 };
 
+/** The field holds a clock reading in this browser's zone; the service gets the moment it stands for (D-23). */
+const toInstant = (value: string) => {
+    const time = new Date(value);
+    return Number.isFinite(time.getTime()) ? time.toISOString() : value;
+};
+
 export default function StaffSchedule() {
     const navigate = useNavigate();
     const { toast } = useToast();
@@ -66,6 +76,9 @@ export default function StaffSchedule() {
     const [userId, setUserId] = useState<string>("");
     const [shifts, setShifts] = useState<Shift[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+
+    // A list that could not be read must not look empty.
+    const [loadFailed, setLoadFailed] = useState(false);
 
     // Create dialog
     const [showCreateDialog, setShowCreateDialog] = useState(false);
@@ -95,6 +108,8 @@ export default function StaffSchedule() {
                     navigate("/auth");
                 } else {
                     toast({ variant: "destructive", title: "Session Error", description: error?.message || "Failed to initialize." });
+                    setLoadFailed(true);
+                    setIsLoading(false);
                 }
             }
         }
@@ -108,12 +123,14 @@ export default function StaffSchedule() {
             const data: any = await api.get("/shifts");
             const list = data?.shifts || [];
             setShifts(list);
+            setLoadFailed(false);
         } catch (error: any) {
             if (error?.message?.includes('401')) {
                 clearAllSensitive();
                 navigate("/auth");
             } else {
                 toast({ variant: "destructive", title: "Error", description: error?.message || "Failed to load shifts." });
+                setLoadFailed(true);
             }
         } finally {
             setIsLoading(false);
@@ -135,8 +152,8 @@ export default function StaffSchedule() {
         try {
             await api.post("/shifts", {
                 staffId: createForm.staffId,
-                startTime: createForm.startTime,
-                endTime: createForm.endTime,
+                startTime: toInstant(createForm.startTime),
+                endTime: toInstant(createForm.endTime),
                 department: createForm.department,
                 role: createForm.role,
                 notes: createForm.notes,
@@ -175,8 +192,8 @@ export default function StaffSchedule() {
             await api.put("/shifts", {
                 shiftId: editForm.shiftId,
                 status: editForm.status,
-                startTime: editForm.startTime,
-                endTime: editForm.endTime,
+                startTime: toInstant(editForm.startTime),
+                endTime: toInstant(editForm.endTime),
                 notes: editForm.notes,
             });
             toast({ title: "Shift Updated", description: "The shift has been updated successfully." });
@@ -215,11 +232,7 @@ export default function StaffSchedule() {
     };
 
     // --- LOGOUT ---
-    const handleLogout = async () => {
-        await signOut();
-        clearAllSensitive();
-        navigate("/auth");
-    };
+    const handleLogout = useSignOut("/auth");
 
     // --- HELPERS ---
     const formatDate = (t: string) => {
@@ -295,6 +308,7 @@ export default function StaffSchedule() {
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
+                        {loadFailed && <ListLoadError message={listFailures.shifts} retryLabel={listFailures.retry} busy={isLoading} onRetry={() => void loadShifts()} />}
                         <Table>
                             <TableHeader>
                                 <TableRow>
@@ -311,7 +325,7 @@ export default function StaffSchedule() {
                             <TableBody>
                                 {isLoading ? (
                                     renderSkeletonRows()
-                                ) : shifts.length === 0 ? (
+                                ) : shifts.length === 0 ? loadFailed ? null : (
                                     <TableRow>
                                         <TableCell colSpan={8} className="text-center py-12 text-muted-foreground">
                                             <Calendar className="h-12 w-12 mx-auto mb-3 text-muted-foreground/30" />
@@ -338,6 +352,7 @@ export default function StaffSchedule() {
                                                     <Button
                                                         variant="ghost"
                                                         size="icon"
+                                                        aria-label={labelFor('editShift', `${formatDate(shift.startTime)} ${formatTime(shift.startTime)}`)}
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             openEditDialog(shift);
@@ -348,6 +363,7 @@ export default function StaffSchedule() {
                                                     <Button
                                                         variant="ghost"
                                                         size="icon"
+                                                        aria-label={labelFor('deleteShift', `${formatDate(shift.startTime)} ${formatTime(shift.startTime)}`)}
                                                         className="text-destructive hover:text-destructive"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
@@ -368,7 +384,7 @@ export default function StaffSchedule() {
             </div>
 
             {/* Create Shift Dialog */}
-            <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
+            <Dialog open={showCreateDialog} onOpenChange={open => { if (!isCreating) setShowCreateDialog(open); }}>
                 <DialogContent className="sm:max-w-[500px]">
                     <DialogHeader>
                         <DialogTitle>Create New Shift</DialogTitle>
@@ -440,7 +456,7 @@ export default function StaffSchedule() {
             </Dialog>
 
             {/* Edit Shift Dialog */}
-            <Dialog open={showEditDialog} onOpenChange={setShowEditDialog}>
+            <Dialog open={showEditDialog} onOpenChange={open => { if (!isUpdating) setShowEditDialog(open); }}>
                 <DialogContent className="sm:max-w-[500px]">
                     <DialogHeader>
                         <DialogTitle>Update Shift</DialogTitle>
@@ -503,7 +519,7 @@ export default function StaffSchedule() {
             </Dialog>
 
             {/* Delete Confirmation Dialog */}
-            <Dialog open={!!deleteTarget} onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}>
+            <Dialog open={!!deleteTarget} onOpenChange={(open) => { if (!open && !isDeleting) setDeleteTarget(null); }}>
                 <DialogContent className="sm:max-w-[400px]">
                     <DialogHeader>
                         <DialogTitle>Delete Shift</DialogTitle>

@@ -1,0 +1,8 @@
+{
+  "noShowAfterMinutes": 10,
+  "checkInOpensBeforeStartMinutes": 60,
+  "checkInClosesAfterStartMinutes": 30,
+  "patientCancellationNoticeHours": 24,
+  "freeVisitSpecialties": ["general_practice", "family_medicine", "internal_medicine", "primary_care"],
+  "specialtyAliases": { "gp": "general_practice", "g_p": "general_practice", "general_practitioner": "general_practice" }
+}

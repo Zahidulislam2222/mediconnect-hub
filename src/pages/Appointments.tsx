@@ -1,12 +1,16 @@
+import { errorName } from "@/lib/error-name";
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { fetchUserAttributes } from 'aws-amplify/auth';
 import { Plus } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { ListLoadError } from "@/components/ListLoadError";
+import listFailures from "@/content/list-failures.json";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
-import { api } from "@/lib/api";
+import { api, isExpiredCursor, rejectionReason } from "@/lib/api";
 import { appointmentRouting } from "@/config/env";
 import { appointmentActionContent as actionContent } from "@/lib/appointment-content";
 import { getUser, clearAllSensitive } from "@/lib/secure-storage";
@@ -15,10 +19,14 @@ import { getUser, clearAllSensitive } from "@/lib/secure-storage";
 import { AppointmentBookingForm } from "@/components/appointments/AppointmentBookingForm";
 import { UpcomingAppointments } from "@/components/appointments/UpcomingAppointments";
 import { PastAppointments } from "@/components/appointments/PastAppointments";
+import { UnconfirmedBookingNotice } from "@/components/appointments/UnconfirmedBookingNotice";
+import { bookingConfirmed, isInList, unconfirmedBookings } from "@/lib/unconfirmed-booking";
+import { AppointmentPolicyNotice } from "@/components/appointments/AppointmentPolicyNotice";
 
 export default function Appointments() {
     const navigate = useNavigate();
     const { toast } = useToast();
+    const endSession = useSignOut();
     const lifecycle = useRef({ active: true, generation: 0 });
     const pendingActions = useRef(new Map<string, AbortController>());
     const submittedCancellations = useRef(new Set<string>());
@@ -45,11 +53,21 @@ export default function Appointments() {
     const [doctors, setDoctors] = useState<any[]>([]); 
     const [appointments, setAppointments] = useState<any[]>([]);
     const [loadingAppointments, setLoadingAppointments] = useState(true);
+    // A list that could not be read must not look empty.
+    const [appointmentsFailed, setAppointmentsFailed] = useState(false);
+    const [attempt, setAttempt] = useState(0);
     const [isBooking, setIsBooking] = useState(false);
+    // A booking without a definite answer, until the visit is in the list.
+    const [unconfirmed, setUnconfirmed] = useState(unconfirmedBookings);
+    const [askFirst, setAskFirst] = useState(false);
+    const latestRead = useRef(0);
     const [lastEvaluatedKey, setLastEvaluatedKey] = useState<any>(null);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
 
     const fetchAppointments = async (patientId: string, isLoadMore = false, signal?: AbortSignal) => {
+        // Two reads can overlap; only the answer of the newest one is shown.
+        const read = ++latestRead.current;
+        const stale = () => signal?.aborted || read !== latestRead.current;
         try {
             signal?.throwIfAborted();
             if (isLoadMore) setIsLoadingMore(true);
@@ -59,13 +77,20 @@ export default function Appointments() {
             if (isLoadMore && lastEvaluatedKey) url += `&startKey=${encodeURIComponent(JSON.stringify(lastEvaluatedKey))}`;
 
             const data: any = await api.get(url, { signal });
-            signal?.throwIfAborted();
+            if (stale()) return;
             const newList = Array.isArray(data) ? data : (data.existingBookings ||[]);
 
-            setAppointments(prev => isLoadMore ? [...prev, ...newList] : newList);
+            setAppointmentsFailed(false);
+            // A visit that moved between two pages must not appear twice.
+            setAppointments(prev => isLoadMore ? [...prev, ...newList.filter((item: any) => !prev.some(known => known.appointmentId === item.appointmentId))] : newList);
             setLastEvaluatedKey(data.lastEvaluatedKey || null);
         } catch (error: any) {
-            if (signal?.aborted) return;
+            if (stale()) return;
+            if (isLoadMore && isExpiredCursor(error)) {
+                toast({ title: listFailures.reloadedTitle, description: listFailures.reloaded });
+                await fetchAppointments(patientId, false, signal);
+                return;
+            }
             // 🟢 FIX: ONLY kick the user out if it is specifically a 401 Unauthorized (Expired Token)
             if (error?.message?.includes('401')) {
                 // ─── SECURE STORAGE FIX ───
@@ -74,9 +99,10 @@ export default function Appointments() {
                 navigate("/auth");
             } else {
                 toast({ variant: "destructive", title: "Appointments Error", description: error?.message || "Failed to load appointments" });
+                if (!isLoadMore) setAppointmentsFailed(true);
             }
         } finally {
-            if (!signal?.aborted) {
+            if (!stale()) {
                 setLoadingAppointments(false);
                 setIsLoadingMore(false);
             }
@@ -109,7 +135,7 @@ export default function Appointments() {
                 setUser(u);
                 await fetchAppointments(u.id);
             } catch (error: any) {
-                console.error("Session Error", error);
+                console.error("Session Error", errorName(error));
                 if (error?.message?.includes('401')) {
                     // ─── SECURE STORAGE FIX ───
                     // ORIGINAL: localStorage.clear();
@@ -117,11 +143,13 @@ export default function Appointments() {
                     navigate("/auth");
                 } else {
                     toast({ variant: "destructive", title: "API Error", description: error?.message || "Failed to load data." });
+                    setAppointmentsFailed(true);
+                    setLoadingAppointments(false);
                 }
             }
         }
         init();
-    }, [navigate]);
+    }, [navigate, attempt]);
 
     const handleCancel = async (appointmentId: string) => {
         const key = appointmentId;
@@ -142,8 +170,11 @@ export default function Appointments() {
             toast({ title: actionContent.cancelledTitle, description: actionContent.cancelledDescription });
             await fetchAppointments(user.id, false, controller.signal);
         } catch {
-            if (lifecycle.current.active && generation === lifecycle.current.generation)
+            if (lifecycle.current.active && generation === lifecycle.current.generation) {
                 toast({ variant: "destructive", title: actionContent.errorTitle, description: actionContent.cancelFailed });
+                // The cancellation may have gone through after the time limit: show what the service has now (D-20).
+                await fetchAppointments(user.id, false, controller.signal);
+            }
         } finally {
             if (generation === lifecycle.current.generation) pendingActions.current.delete(key);
         }
@@ -164,9 +195,9 @@ export default function Appointments() {
             if (!lifecycle.current.active || generation !== lifecycle.current.generation) return;
             const query = new URLSearchParams({ appointmentId: apt.appointmentId });
             navigate(`${appointmentRouting.consultation}?${query}`);
-        } catch {
+        } catch (error) {
             if (lifecycle.current.active && generation === lifecycle.current.generation)
-                toast({ variant: "destructive", title: actionContent.errorTitle, description: actionContent.checkInFailed });
+                toast({ variant: "destructive", title: actionContent.errorTitle, description: rejectionReason(error) ?? actionContent.checkInFailed });
         } finally {
             if (generation === lifecycle.current.generation) pendingActions.current.delete(key);
         }
@@ -179,6 +210,22 @@ export default function Appointments() {
         } catch (e) { toast({ variant: "destructive", title: "Error", description: "Receipt not ready." }); }
     };
 
+    const own = unconfirmed.filter(booking => booking.patientId === user?.id);
+    const pendingBooking = own.find(booking => !isInList(booking, appointments));
+    const seen = own.filter(booking => isInList(booking, appointments));
+    // Once the visit was seen it is no longer in doubt, also when it is cancelled later.
+    useEffect(() => {
+        if (seen.length === 0) return;
+        seen.forEach(bookingConfirmed);
+        setUnconfirmed(unconfirmedBookings());
+    }, [seen.length]);
+    const openForm = () => { setAskFirst(false); setIsBooking(true); };
+    const closeForm = () => {
+        setIsBooking(false);
+        setUnconfirmed(unconfirmedBookings());
+        if (unconfirmedBookings().length > 0) void fetchAppointments(user.id);
+    };
+
     return (
         <DashboardLayout
             title="Appointments"
@@ -186,22 +233,30 @@ export default function Appointments() {
             userRole="patient"
             userName={user?.name || "User"}
             userAvatar={user?.avatar || ""}
-            onLogout={() => navigate("/")}
+            onLogout={endSession}
         >
             <div className="space-y-6 animate-fade-in">
                 <div className="flex justify-between items-center">
                     <h2 className="text-xl font-semibold">My Appointments</h2>
                     {!isBooking && (
-                        <Button onClick={() => setIsBooking(true)}>
+                        <Button onClick={() => pendingBooking ? setAskFirst(true) : openForm()}>
                             <Plus className="h-4 w-4 mr-2" /> Book New
                         </Button>
                     )}
                 </div>
 
+                {askFirst && !isBooking && pendingBooking && <UnconfirmedBookingNotice booking={pendingBooking} checking={loadingAppointments}
+                    onCheck={() => void fetchAppointments(user.id)} onBookAnyway={openForm} />}
+
                 {isBooking && (
                     <AppointmentBookingForm 
                         doctors={doctors}
-                        onCancel={() => setIsBooking(false)}
+                        onCancel={closeForm}
+                        patientId={user.id}
+                        onUnknownOutcome={() => {
+                            setUnconfirmed(unconfirmedBookings());
+                            void fetchAppointments(user.id);
+                        }}
                         onSuccess={() => {
                             setIsBooking(false);
                             fetchAppointments(user.id);
@@ -209,7 +264,8 @@ export default function Appointments() {
                     />
                 )}
 
-                <Tabs defaultValue="upcoming" className="w-full">
+                {appointmentsFailed && <ListLoadError message={listFailures.appointments} retryLabel={listFailures.retry} busy={loadingAppointments} onRetry={() => { setLoadingAppointments(true); setAttempt(count => count + 1); }} />}
+                {!(appointmentsFailed && appointments.length === 0) && <Tabs defaultValue="upcoming" className="w-full">
                     <TabsList className="grid w-full max-w-md grid-cols-2">
                         <TabsTrigger value="upcoming">Upcoming</TabsTrigger>
                         <TabsTrigger value="past">Past History</TabsTrigger>
@@ -230,13 +286,16 @@ export default function Appointments() {
                         <PastAppointments 
                             appointments={appointments} 
                             doctors={doctors}
+                            loading={loadingAppointments}
                             lastEvaluatedKey={lastEvaluatedKey}
                             isLoadingMore={isLoadingMore}
                             onLoadMore={() => fetchAppointments(user.id, true)}
                             onReceipt={handleReceipt}
                         />
                     </TabsContent>
-                </Tabs>
+                </Tabs>}
+
+                <AppointmentPolicyNotice />
             </div>
         </DashboardLayout>
     );

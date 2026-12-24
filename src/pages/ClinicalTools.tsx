@@ -1,6 +1,6 @@
 import { useState, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
-import { getCurrentUser, signOut } from 'aws-amplify/auth';
+import { getCurrentUser } from 'aws-amplify/auth';
+import { useSignOut } from '@/hooks/use-sign-out';
 import {
     Pill, Search, Shield, Activity, FileText, Stethoscope,
     AlertTriangle, CheckCircle2, XCircle, Loader2, ChevronRight,
@@ -9,13 +9,13 @@ import {
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Button } from "@/components/ui/button";
+import { labelFor } from "@/lib/control-labels";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
-import { clearAllSensitive } from "@/lib/secure-storage";
 
 // ─── Severity Color Mapping ──────────────────────────────────────────────
 const severityConfig = {
@@ -26,7 +26,7 @@ const severityConfig = {
 };
 
 export default function ClinicalTools() {
-    const navigate = useNavigate();
+    const handleLogout = useSignOut();
     const { toast } = useToast();
     const [activeTab, setActiveTab] = useState("interactions");
 
@@ -37,7 +37,7 @@ export default function ClinicalTools() {
             userRole="doctor"
             userName="Doctor"
             userAvatar=""
-            onLogout={async () => { await signOut(); clearAllSensitive(); navigate("/auth"); }}
+            onLogout={handleLogout}
         >
             <div className="space-y-6 animate-fade-in pb-10">
                 {/* Hero Stats */}
@@ -143,7 +143,7 @@ function InteractionChecker() {
         try {
             const data: any = await api.post("/prescriptions/check-interactions", {
                 medications: selectedDrugs.map(d => ({ rxcui: d.rxcui, name: d.name }))
-            });
+            }, { reads: true });
             setInteractions(data);
         } catch {
             toast({ variant: "destructive", title: "Check failed" });
@@ -210,7 +210,7 @@ function InteractionChecker() {
                                     <Badge key={drug.rxcui} variant="secondary" className="py-1.5 px-3 gap-1.5 text-sm">
                                         <Pill className="h-3 w-3" />
                                         {drug.name}
-                                        <button onClick={() => removeDrug(drug.rxcui)} className="ml-1 hover:text-destructive">
+                                        <button type="button" aria-label={labelFor('removeDrug', drug.name)} onClick={() => removeDrug(drug.rxcui)} className="ml-1 hover:text-destructive">
                                             <XCircle className="h-3.5 w-3.5" />
                                         </button>
                                     </Badge>

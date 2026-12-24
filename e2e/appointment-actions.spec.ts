@@ -6,7 +6,7 @@ interface AuthBridge { __holdAppointmentAuth: boolean; __releaseAppointmentAuth?
 async function open(page: Page, outcome: 'success' | 'failure' = 'success') {
   const writes: { method: string; path: string; body: unknown }[] = [];
   let cancelled = false;
-  await page.clock.setFixedTime(new Date('2026-09-10T00:00:00Z'));
+  await page.clock.setFixedTime(new Date('2026-09-14T08:30:00Z'));
   await page.route('**/*', async route => {
     const request = route.request(); const url = new URL(request.url());
     if (url.hostname === '127.0.0.1') return route.fallback();

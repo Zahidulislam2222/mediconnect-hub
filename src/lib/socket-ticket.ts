@@ -2,7 +2,7 @@ import { api } from '@/lib/api';
 import { publicEnv } from '@/config/env';
 
 export async function authorizedSocketUrl(): Promise<string> {
-  const result = await api.post('/chat/socket-ticket', {});
+  const result = await api.post('/chat/socket-ticket', {}, { reads: true });
   if (!result || !['US', 'EU'].includes(result.region) || typeof result.ticket !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(result.ticket)) {
     throw new Error('Connection authorization unavailable');
   }

@@ -1,0 +1,12 @@
+{
+  "invalidTitle": "Invalid File",
+  "invalidDescription": "Please select a valid .dcm DICOM file.",
+  "uploadingTitle": "Uploading Scan",
+  "uploadingDescription": "Uploading the scan to your record...",
+  "savedTitle": "Scan saved",
+  "savedDescription": "The scan is in your record.",
+  "refusedTitle": "Scan not saved",
+  "refusedDescription": "The service did not accept this file.",
+  "unknownTitle": "Upload not confirmed",
+  "unknownDescription": "We could not confirm that the scan was saved. Look for it in your documents before you upload it again."
+}

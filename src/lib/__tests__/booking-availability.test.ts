@@ -1,3 +1,4 @@
+import { HttpResponseError } from '@/lib/api';
 import { describe, expect, it, vi } from 'vitest';
 import { bookingSlots, loadBookingAvailability, parseBookingFee } from '@/lib/booking-availability';
 
@@ -64,6 +65,32 @@ describe('availability transport', () => {
     expect(result.slots.map(slot => slot.label)).toEqual(['09:00']);
     expect(get).toHaveBeenCalledWith(expect.stringContaining('doctorId=test%2Fdoctor'));
     expect(get).toHaveBeenCalledWith(expect.stringContaining('startKey=%7B%22appointmentId%22%3A%22test+cursor%22%7D'));
+  });
+  const answer = (pages: (path: string) => unknown) => vi.fn().mockImplementation(async (path: string) =>
+    path.includes('/schedule') ? { timezone: 'UTC', schedule: { Monday: '09:00-10:00' } } : pages(path));
+  const listReads = (get: ReturnType<typeof answer>) => get.mock.calls.map(([path]) => String(path)).filter(path => !path.includes('/schedule'));
+  it('sends the cursor back unchanged', async () => {
+    const cursor = { timeSlot: '2026-12-01T09:00:00Z', appointmentId: 'apt-1' };
+    const get = answer(path => path.includes('startKey') ? { existingBookings: [] } : { existingBookings: [], lastEvaluatedKey: cursor });
+    await loadBookingAvailability('doctor-1', '2026-09-14', get, new AbortController().signal, now);
+    expect(new URLSearchParams(listReads(get)[1].split('?')[1]).get('startKey')).toBe(JSON.stringify(cursor));
+  });
+  it('does not page through years of past visits: the list is latest first', async () => {
+    let page = 0;
+    const get = answer(() => ({ existingBookings: [{ timeSlot: '2026-09-14T09:30:00Z', status: 'CONFIRMED' }],
+      lastEvaluatedKey: { appointmentId: `past-${++page}`, timeSlot: '2026-08-01T09:00:00Z' } }));
+    const result = await loadBookingAvailability('doctor-1', '2026-09-14', get, new AbortController().signal, now);
+    expect(result.slots.map(slot => slot.label)).toEqual(['09:00']);
+    expect(listReads(get)).toHaveLength(1);
+  });
+  it('starts again once when the list changed under it', async () => {
+    let refused = false;
+    const get = answer(path => {
+      if (path.includes('startKey') && !refused) { refused = true; throw new HttpResponseError('INVALID_CURSOR', 400, 'Reload the list.', 'INVALID_CURSOR'); }
+      return refused ? { existingBookings: [{ timeSlot: '2026-09-14T09:00:00Z', status: 'CONFIRMED' }] } : { existingBookings: [], lastEvaluatedKey: { appointmentId: 'x', timeSlot: '2026-12-01T09:00:00Z' } };
+    });
+    const result = await loadBookingAvailability('doctor-1', '2026-09-14', get, new AbortController().signal, now);
+    expect(result.slots.map(slot => slot.label)).toEqual(['09:30']);
   });
   it('refuses repeated pagination cursors', async () => {
     const get = vi.fn().mockImplementation(async (path: string) => path.includes('/schedule')

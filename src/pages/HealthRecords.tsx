@@ -1,9 +1,10 @@
+import { errorName } from "@/lib/error-name";
 import privacyNotices from '@/content/privacy-notices.json';
 import imagingSafety from '@/content/imaging-safety';
 import { parseImagingResponse } from '@/lib/imaging-response';
 import { Hub } from 'aws-amplify/utils';
+import { endsSession } from '@/lib/end-identity-session';
 import { useState, useEffect, useRef } from "react";
-import { useNavigate } from "react-router-dom";
 import { getCurrentUser } from 'aws-amplify/auth';
 import {
   FileText,
@@ -28,19 +29,29 @@ import {
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { labelFor } from "@/lib/control-labels";
+import { ListLoadError } from "@/components/ListLoadError";
+import listFailures from "@/content/list-failures.json";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
+import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
-import { api } from "@/lib/api";
-import { getUser, setUser as setStoredUser, clearAllSensitive, SESSION_CLEARED_EVENT } from "@/lib/secure-storage";
+import { careText, withEmergencyCall } from "@/lib/emergency";
+import scanCopy from "@/content/scan-upload.json";
+import { accountStateText } from "@/lib/account-state";
+import { api, isRejection, rejectionReason, serviceMessage } from "@/lib/api";
+import { getUser, SESSION_CLEARED_EVENT } from "@/lib/secure-storage";
+import { storeOwnProfile } from "@/lib/signed-in-person";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 
+/** What the service wrote for the person about a refusal, e.g. a suspended account. */
+const refusalText = (error: unknown) => isRejection(error) ? serviceMessage(error) ?? accountStateText(error) ?? rejectionReason(error) : undefined;
+
 export default function HealthRecords() {
-  const navigate = useNavigate();
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -59,6 +70,9 @@ export default function HealthRecords() {
   });
   const [records, setRecords] = useState<any[]>([]);
   const [graphConnections, setGraphConnections] = useState<any[]>([]);
+  // What could not be read must not look empty.
+  const [recordsFailed, setRecordsFailed] = useState(false);
+  const [graphFailed, setGraphFailed] = useState(false);
 
   // Loading States
   const [loadingRecords, setLoadingRecords] = useState(true);
@@ -68,7 +82,7 @@ export default function HealthRecords() {
   // AI Analysis State
   const [uploadedImagePreview, setUploadedImagePreview] = useState<string | null>(null);
   const [aiResult, setAiResult] = useState<{ diagnosis: string; pdfData?: string } | null>(null);
-  const [imagingError, setImagingError] = useState(false);
+  const [imagingError, setImagingError] = useState("");
   const imagingGeneration = useRef(0);
   const imagingActive = useRef(true);
   const imagingReader = useRef<FileReader | null>(null);
@@ -82,10 +96,10 @@ export default function HealthRecords() {
       setAiResult(null);
       setUploadedImagePreview(null);
       setAiProcessing(false);
-      setImagingError(false);
+      setImagingError("");
     };
     const unsubscribe = Hub.listen('auth', ({ payload }) => {
-      if (['signedOut', 'signedIn', 'tokenRefresh_failure'].includes(payload.event)) invalidate();
+      if (endsSession(payload) || payload.event === 'signedIn') invalidate();
     });
     window.addEventListener(SESSION_CLEARED_EVENT, invalidate);
     return () => {
@@ -110,16 +124,12 @@ export default function HealthRecords() {
 
       // A. Fetch Profile for Avatar/Name
       try {
-        const profile: any = await api.get(`/register-patient?id=${userId}`);
+        const profile: any = await api.get(`/patients/${encodeURIComponent(userId)}`);
         const userData = { name: profile.name || "Patient", id: userId, avatar: profile.avatar };
 
         setUser(userData);
 
-        // ─── SECURE STORAGE FIX ───
-        // ORIGINAL: const currentLocal = JSON.parse(localStorage.getItem('user') || '{}');
-        // ORIGINAL: localStorage.setItem('user', JSON.stringify({ ...currentLocal, ...userData }));
-        const currentLocal = getUser() || {};
-        setStoredUser({ ...currentLocal, ...userData });
+        storeOwnProfile(userId, userData);
       } catch (e) { /* ignore profile load error */ }
 
       // B. Fetch Document Vault (Using POST-RPC Pattern)
@@ -127,13 +137,12 @@ export default function HealthRecords() {
         const data: any = await api.post('/ehr', {
           action: "list_records",
           patientId: userId
-        });
+        }, { reads: true });
         // Sort by newest first
-        const sorted = Array.isArray(data) ? data.sort((a: any, b: any) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        ) : [];
-        setRecords(sorted);
-      } catch (e) { console.warn("EHR List Failed", e); }
+        if (!Array.isArray(data)) throw new Error('INVALID_RECORD_LIST');
+        setRecords(data.sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+        setRecordsFailed(false);
+      } catch (e) { console.warn("EHR List Failed", errorName(e)); setRecordsFailed(true); }
 
       // C. Fetch Relationship Graph
       if (userId) {
@@ -141,15 +150,19 @@ export default function HealthRecords() {
           setLoadingGraph(true); // 🟢 Start the spin
           const gData: any = await api.get(`/relationships?entityId=PATIENT#${userId}`);
           setGraphConnections(gData.connections || []);
+          setGraphFailed(false);
         } catch (e) {
           console.warn("Graph load failed");
+          setGraphFailed(true);
         } finally {
           setLoadingGraph(false); // 🔴 Stop the spin
         }
       }
 
     } catch (error) {
-      console.error("Data Load Error:", error);
+      console.error("Data Load Error:", errorName(error));
+      setRecordsFailed(true);
+      setGraphFailed(true);
     } finally {
       setLoadingRecords(false);
     }
@@ -168,14 +181,14 @@ export default function HealthRecords() {
       imagingReader.current?.abort();
       setAiResult(null);
       setUploadedImagePreview(null);
-      setImagingError(false);
+      setImagingError("");
       setAiProcessing(true);
       const reader = new FileReader();
       imagingReader.current = reader;
       reader.onerror = () => {
         if (!imagingActive.current || imagingGeneration.current !== generation) return;
         setAiProcessing(false);
-        setImagingError(true);
+        setImagingError(withEmergencyCall(imagingSafety.unavailableDescription));
       };
       reader.onload = (ev) => {
         if (!imagingActive.current || imagingGeneration.current !== generation) return;
@@ -195,23 +208,21 @@ export default function HealthRecords() {
       if (!base64Clean || !user.id) throw new Error('INVALID_IMAGING_INPUT');
       const data: any = await api.post('/ai/imaging', {
         imageBase64: base64Clean,
-        patientId: user.id,
-        prompt: imagingSafety.prompt
+        patientId: user.id
       });
       if (!current()) return;
       setAiResult(parseImagingResponse(data));
     } catch (error) {
       if (!current()) return;
       setAiResult(null);
-      setImagingError(true);
+      // Also the daily allowance (429): the service says when it can be used again.
+      setImagingError(careText(error, refusalText(error) ?? serviceMessage(error)) ?? withEmergencyCall(imagingSafety.unavailableDescription));
     } finally {
       if (current()) setAiProcessing(false);
     }
   };
 
-  const handleLogout = () => {
-    navigate("/");
-  };
+  const handleLogout = useSignOut();
 
   // --- HELPER: Initials ---
   const getInitials = (name: string) => name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
@@ -252,7 +263,9 @@ export default function HealthRecords() {
         action: "request_upload",
         patientId: user.id,
         fileName: file.name,
-        fileType: file.type
+        fileType: file.type,
+        // T8-50: the size is signed into the upload link, so the store refuses a different or oversized body.
+        fileSize: file.size
       });
 
       const { uploadUrl, s3Key } = initRes; // 🟢 Now s3Key is defined!
@@ -278,21 +291,9 @@ export default function HealthRecords() {
       toast({ title: "Success", description: "Document saved to vault." });
       loadData();
 
-      // Step 3: Refresh List
-      // We essentially re-run the "list_records" logic here
-      const listRes: any = await api.post('/ehr', { action: "list_records", patientId: user.id });
-
-      if (listRes) {
-        const data = listRes;
-        const sorted = Array.isArray(data) ? data.sort((a: any, b: any) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        ) : [];
-        setRecords(sorted);
-      }
-
     } catch (error) {
-      console.error("Upload Error:", error);
-      toast({ variant: "destructive", title: "Upload Failed", description: "Could not save document." });
+      console.error("Upload Error:", errorName(error));
+      toast({ variant: "destructive", title: "Upload Failed", description: refusalText(error) ?? "Could not save document." });
     } finally {
       setIsUploading(false);
       // Reset input so same file can be selected again if needed
@@ -305,27 +306,30 @@ export default function HealthRecords() {
     const file = e.target.files[0];
     
     if (!file.name.toLowerCase().endsWith('.dcm')) {
-        toast({ variant: "destructive", title: "Invalid File", description: "Please select a valid .dcm DICOM file." });
+        toast({ variant: "destructive", title: scanCopy.invalidTitle, description: scanCopy.invalidDescription });
         return;
     }
 
     setIsUploading(true);
-    toast({ title: "Uploading Scan", description: "Uploading the scan for processing..." });
+    toast({ title: scanCopy.uploadingTitle, description: scanCopy.uploadingDescription });
 
     try {
       const formData = new FormData();
       formData.append('dicom', file);
 
-      // This hits PatientService -> which streams to Python DicomService
-      const res: any = await api.post('/upload-scan', formData);
-      
-      toast({ title: "PACS Storage Complete", description: "DICOM scan processed and mapped to FHIR successfully." });
+      await api.post('/upload-scan', formData);
+
+      toast({ title: scanCopy.savedTitle, description: scanCopy.savedDescription });
       
       // Refresh the list to show the new FHIR ImagingStudy
       loadData();
     } catch (error) {
-      console.error("DICOM Upload Error:", error);
-      toast({ variant: "destructive", title: "Processing Failed", description: "Could not parse DICOM metadata." });
+      console.error("Scan upload failed");
+      toast(isRejection(error)
+        ? { variant: "destructive", title: scanCopy.refusedTitle, description: refusalText(error) ?? scanCopy.refusedDescription }
+        : { variant: "destructive", title: scanCopy.unknownTitle, description: scanCopy.unknownDescription });
+      // The scan may have been saved although the answer says otherwise.
+      if (!isRejection(error)) void loadData();
     } finally {
       setIsUploading(false);
       if (dicomInputRef.current) dicomInputRef.current.value = "";
@@ -344,7 +348,7 @@ export default function HealthRecords() {
       <div className="space-y-6 animate-fade-in">
 
         {/* Top Stats Banner */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Card className="bg-primary/5 border-primary/20">
             <CardContent className="p-4 flex items-center gap-4">
               <div className="h-10 w-10 rounded-full bg-primary/20 flex items-center justify-center text-primary">
@@ -352,7 +356,7 @@ export default function HealthRecords() {
               </div>
               <div>
                 <p className="text-sm text-muted-foreground">Total Records</p>
-                <p className="text-2xl font-bold">{records.length}</p>
+                <p className="text-2xl font-bold">{recordsFailed ? listFailures.unknown : records.length}</p>
               </div>
             </CardContent>
           </Card>
@@ -364,17 +368,6 @@ export default function HealthRecords() {
               <div>
                 <p className="text-sm text-muted-foreground">Imaging Scans</p>
                 <p className="text-2xl font-bold">{records.filter(r => r.fileType?.includes('image')).length}</p>
-              </div>
-            </CardContent>
-          </Card>
-          <Card className="bg-green-500/5 border-green-500/20">
-            <CardContent className="p-4 flex items-center gap-4">
-              <div className="h-10 w-10 rounded-full bg-green-500/20 flex items-center justify-center text-green-600">
-                <CheckCircle2 className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">System Status</p>
-                <p className="text-2xl font-bold">Online</p>
               </div>
             </CardContent>
           </Card>
@@ -405,32 +398,16 @@ export default function HealthRecords() {
                     </CardDescription>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className="bg-blue-100 text-blue-700 border-blue-200 hidden sm:flex">
                       {privacyNotices.reviewStatus}
                     </Badge>
 
-                    {/* 🟢 NEW UPLOAD BUTTON */}
-                    <Button size="sm" onClick={() => vaultInputRef.current?.click()} disabled={isUploading}>
-                      {isUploading ? (
-                        <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                      ) : (
-                        <Plus className="h-4 w-4 mr-2" />
-                      )}
-                      Upload Record
-                    </Button>
-                    <div className="flex items-center gap-2">
-                    <Badge variant="outline" className="bg-blue-100 text-blue-700 border-blue-200 hidden sm:flex">
-                      {privacyNotices.reviewStatus}
-                    </Badge>
-
-                    {/* EXISTING BUTTON */}
                     <Button size="sm" variant="outline" onClick={() => vaultInputRef.current?.click()} disabled={isUploading}>
                       {isUploading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Plus className="h-4 w-4 mr-2" />}
                       Add Document
                     </Button>
 
-                    {/* 🟢 NEW DICOM BUTTON */}
                     <Button size="sm" onClick={() => dicomInputRef.current?.click()} disabled={isUploading} className="bg-indigo-600 hover:bg-indigo-700">
                       {isUploading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <ScanLine className="h-4 w-4 mr-2" />}
                       Upload DICOM
@@ -439,24 +416,16 @@ export default function HealthRecords() {
                     <input type="file" ref={vaultInputRef} className="hidden" onChange={handleVaultUpload} />
                     <input type="file" ref={dicomInputRef} className="hidden" accept=".dcm" onChange={handleDicomUpload} />
                   </div>
-
-                    {/* 🟢 HIDDEN INPUT FOR VAULT */}
-                    <input
-                      type="file"
-                      ref={vaultInputRef}
-                      className="hidden"
-                      onChange={handleVaultUpload}
-                    />
-                  </div>
                 </div>
               </CardHeader>
               <CardContent>
+                {recordsFailed && <ListLoadError message={listFailures.documents} retryLabel={listFailures.retry} busy={loadingRecords} onRetry={() => void loadData()} />}
                 {loadingRecords ? (
                   <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
                     <Loader2 className="h-8 w-8 animate-spin mb-2" />
                     <p>Decrypting records from secure storage...</p>
                   </div>
-                ) : records.length === 0 ? (
+                ) : records.length === 0 ? recordsFailed ? null : (
                   <div className="text-center py-12 text-muted-foreground border-2 border-dashed rounded-xl">
                     <Database className="h-10 w-10 mx-auto mb-2 opacity-50" />
                     <p>No records found in your vault.</p>
@@ -470,7 +439,7 @@ export default function HealthRecords() {
                         {/* 🟢 CHANGE START: SMART ICON LOGIC */}
                         <div className="aspect-square bg-slate-100 rounded-lg mb-2 overflow-hidden flex items-center justify-center">
                           {doc.type === 'NOTE' ? (
-                            <FileText className="h-8 w-8 text-amber-500" /> /* Amber for Notes */
+                            <FileText className="h-8 w-8 text-amber-700" /> /* Amber for Notes */
                           ) : doc.fileType?.includes("image") ? (
                             <ImageIcon className="h-8 w-8 text-blue-400" /> /* Blue for Images */
                           ) : (
@@ -484,13 +453,13 @@ export default function HealthRecords() {
                         </span>
                         {/* 🟢 CHANGE END */}
 
-                        <span className="text-xs text-blue-600/70 block text-center mt-1">
+                        <span className="text-xs text-blue-700 block text-center mt-1">
                           {new Date(doc.createdAt).toLocaleDateString()}
                         </span>
 
                         {/* Open Button */}
                         <div
-                          className="absolute inset-0 bg-black/40 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 backdrop-blur-[1px] cursor-pointer"
+                          className="absolute inset-0 bg-black/40 rounded-xl opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center justify-center gap-2 backdrop-blur-[1px] cursor-pointer"
                           onClick={() => {
                             if (doc.type === 'NOTE') {
                               setSelectedNote(doc); // This opens the text modal
@@ -500,8 +469,8 @@ export default function HealthRecords() {
                             }
                           }}
                         >
-                          <Button variant="secondary" size="icon" className="h-8 w-8 rounded-full">
-                            <Eye className="h-4 w-4" />
+                          <Button variant="secondary" size="icon" className="h-8 w-8 rounded-full" aria-label={labelFor('openItem', doc.resource?.description || doc.fileName || (doc.type === 'NOTE' ? "Untitled Clinical Note" : "Untitled File"))}>
+                            <Eye aria-hidden="true" className="h-4 w-4" />
                           </Button>
                         </div>
                       </div>
@@ -557,7 +526,7 @@ export default function HealthRecords() {
               <div className="space-y-4">
                 {imagingError && <div role="alert" className="border rounded-xl p-4 text-destructive">
                   <p className="font-semibold">{imagingSafety.unavailableTitle}</p>
-                  <p>{imagingSafety.unavailableDescription}</p>
+                  <p className="whitespace-pre-line">{imagingError}</p>
                 </div>}
                 {!aiResult && !aiProcessing && !imagingError && (
                   <div className="h-64 bg-muted/20 border rounded-xl flex items-center justify-center text-muted-foreground text-sm p-10 text-center">
@@ -579,7 +548,7 @@ export default function HealthRecords() {
                     <CardContent className="space-y-4">
                       {/* Diagnosis */}
                       <div className="p-4 bg-slate-50 rounded-lg border border-slate-100">
-                        <p className="text-sm text-slate-800 leading-relaxed font-medium">
+                        <p className="whitespace-pre-line text-sm text-slate-800 leading-relaxed font-medium">
                           {aiResult.diagnosis}
                         </p>
                       </div>
@@ -618,6 +587,7 @@ export default function HealthRecords() {
                 <CardTitle className="text-lg">Medical Timeline</CardTitle>
               </CardHeader>
               <CardContent>
+                {recordsFailed && <ListLoadError message={listFailures.documents} retryLabel={listFailures.retry} busy={loadingRecords} onRetry={() => void loadData()} />}
                 <div className="space-y-0 relative border-l border-muted ml-3 pl-6 py-2">
                   {records.map((item, idx) => (
                     <div key={idx} className="mb-8 relative last:mb-0">
@@ -638,7 +608,7 @@ export default function HealthRecords() {
                       </div>
                     </div>
                   ))}
-                  {records.length === 0 && (
+                  {records.length === 0 && !recordsFailed && !loadingRecords && (
                     <p className="text-sm text-muted-foreground italic">No timeline events found.</p>
                   )}
                 </div>
@@ -743,7 +713,7 @@ export default function HealthRecords() {
                                 className="absolute -translate-x-1/2 -translate-y-1/2 z-10 flex flex-col items-center"
                                 style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
                               >
-                                <div className="w-12 h-12 rounded-full bg-amber-50 border-2 border-amber-200 shadow-md flex items-center justify-center text-amber-600 hover:scale-110 transition-all">
+                                <div className="w-12 h-12 rounded-full bg-amber-50 border-2 border-amber-200 shadow-md flex items-center justify-center text-amber-700 hover:scale-110 transition-all">
                                   <Pill className="h-4 w-4" />
                                 </div>
                                 <span className="mt-1 text-[9px] font-semibold text-slate-500 capitalize bg-white/50 px-1">
@@ -754,7 +724,7 @@ export default function HealthRecords() {
                           })
                       )}
                     </div>
-                  ) : (
+                  ) : graphFailed ? <ListLoadError message={listFailures.careRelationships} retryLabel={listFailures.retry} busy={loadingGraph} onRetry={() => void loadData()} /> : (
                     /* 🟢 OPTION 3: REAL EMPTY STATE */
                     <div className="flex flex-col items-center gap-2 animate-in zoom-in">
                       <Network className="h-12 w-12 text-slate-300" />
@@ -775,7 +745,7 @@ export default function HealthRecords() {
           <DialogContent className="max-w-2xl">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
-                <FileText className="h-5 w-5 text-amber-500" />
+                <FileText className="h-5 w-5 text-amber-700" />
                 {selectedNote.resource?.description || selectedNote.fileName || "Clinical Note"}
               </DialogTitle>
               <DialogDescription>

@@ -1,0 +1,8 @@
+{
+  "patientsFailed": "The patient list could not be loaded, so the number of patients is unknown.",
+  "doctorsFailed": "The doctor list could not be loaded, so the number of doctors is unknown.",
+  "retryPatients": "Load patients again",
+  "retryDoctors": "Load doctors again",
+  "countUnknown": "Unknown",
+  "countLoading": "Loading…"
+}

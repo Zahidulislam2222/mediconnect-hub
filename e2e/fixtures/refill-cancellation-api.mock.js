@@ -1,5 +1,5 @@
 import { HttpResponseError, MutationOutcomeUnknownError } from '/src/lib/api.ts?refill-fixture-original';
-export { HttpResponseError, MutationOutcomeUnknownError, isRejection, rejectionReason } from '/src/lib/api.ts?refill-fixture-original';
+export { HttpResponseError, MutationOutcomeUnknownError, isRejection, rejectionReason, serviceMessage, isTransientFailure } from '/src/lib/api.ts?refill-fixture-original';
 export const api = {
   async get(path) {
     if (path.startsWith('/register-doctor')) return { name: 'Synthetic Doctor' };

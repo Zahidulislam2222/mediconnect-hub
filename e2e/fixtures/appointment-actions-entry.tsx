@@ -11,7 +11,7 @@ export function Location() {
 }
 export function Fixture() {
   const [visible, setVisible] = useState(true);
-  return <MemoryRouter initialEntries={['/appointments']}>
+  return <MemoryRouter useTransitions={false} initialEntries={['/appointments']}>
     <button className="fixed bottom-4 right-4 z-50 bg-background border p-3" onClick={() => setVisible(false)}>Leave test appointments</button>
     {visible && <Routes><Route path="/appointments" element={<Appointments />} />
       <Route path="/consultation" element={<p>Test consultation destination</p>} /></Routes>}

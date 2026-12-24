@@ -9,7 +9,7 @@ test('catalog data changes reach the actual page without changing server entitle
   await page.route('**/src/context/VerifiedSession.tsx*', route => route.fulfill({ contentType: 'application/javascript',
     body: 'const identity = { id: "test-user", role: "patient", expires: 2000000000 }; export const useVerifiedSession = () => identity;' }));
   await page.route('**/src/lib/api.ts*', route => route.fulfill({ contentType: 'application/javascript',
-    body: 'export const api = { get: async () => ({ planId: "plus", status: "active", discountPercent: 11, freeGpVisitsRemaining: 0, familyMembers: [], cycleStart: "", cycleEnd: "", cancelAtPeriodEnd: false }) };' }));
+    body: 'export const isRejection = () => false; export const serviceMessage = () => undefined; export const refusalSentence = () => undefined; export const api = { get: async () => ({ planId: "plus", status: "active", discountPercent: 11, freeGpVisitsRemaining: 0, familyMembers: [], cycleStart: "", cycleEnd: "", cancelAtPeriodEnd: false }) };' }));
   await page.route('**/src/content/subscription-plans.json*', route => route.fulfill({ contentType: 'application/javascript',
     body: `export default ${JSON.stringify(catalog)};` }));
   await page.goto('/e2e/fixtures/subscription.html');

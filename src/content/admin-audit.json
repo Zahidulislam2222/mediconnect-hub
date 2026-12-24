@@ -1,0 +1,12 @@
+{
+  "shown": "{count} entries shown",
+  "person": "Concerns",
+  "loadFailed": "The audit log could not be loaded, so nothing can be said about its entries.",
+  "retry": "Load the audit log again",
+  "pageExpired": "This page of the audit log is no longer available. Use Search to load the newest entries again.",
+  "logIncomplete": "The audit log is too large to be read completely, so entries may be missing here. Do not use this list as proof that something did not happen.",
+  "trailIncomplete": "This person has more audit entries than are shown here. Older ones may be missing.",
+  "trailFailed": "The audit trail could not be loaded, so it is unknown whether there are entries.",
+  "trailLabel": "Audit entries about this person",
+  "trailEmpty": "No audit records found"
+}
