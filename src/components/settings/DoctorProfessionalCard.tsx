@@ -117,9 +117,6 @@ export const DoctorProfessionalCard: React.FC<DoctorProfessionalCardProps> = ({
                         <p className="text-xs text-muted-foreground">
                             Visible on your public doctor profile for patients.
                         </p>
-                        <span className="text-[10px] uppercase font-semibold text-primary/50 tracking-tighter">
-                            FHIR R4 Compliant Field
-                        </span>
                     </div>
                 </div>
             </CardContent>

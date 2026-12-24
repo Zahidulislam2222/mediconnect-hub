@@ -1,7 +1,10 @@
+import type * as ApiModule from '@/lib/api';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { emergencyContent } from '@/lib/emergency';
 import HealthRecords from '@/pages/HealthRecords';
+import { HttpResponseError, MutationOutcomeUnknownError } from '@/lib/api';
 
 const mocks = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), toast: vi.fn(),
   listeners: new Set<(event: { payload: { event: string } }) => void>() }));
@@ -10,7 +13,7 @@ vi.mock('aws-amplify/auth', () => ({ getCurrentUser: async () => ({ userId: 'tes
 vi.mock('aws-amplify/utils', () => ({ Hub: { listen: (_channel: string, callback: (event: { payload: { event: string } }) => void) => {
   mocks.listeners.add(callback); return () => mocks.listeners.delete(callback);
 } } }));
-vi.mock('@/lib/api', () => ({ api: { post: mocks.post, get: mocks.get } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { post: mocks.post, get: mocks.get } }));
 vi.mock('@/lib/secure-storage', () => ({ getUser: () => ({ id: 'test-patient', name: 'Synthetic Patient' }),
   setUser: vi.fn(), clearAllSensitive: vi.fn(), SESSION_CLEARED_EVENT: 'test-session-cleared' }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
@@ -146,4 +149,49 @@ it.each(['timeout', '401', '429', '500', 'missing-analysis'])('does not fabricat
   expect(JSON.stringify(mocks.toast.mock.calls)).not.toMatch(/AWS Daily Limit|Simulation Mode/);
   expect(screen.getByRole('alert')).toHaveTextContent(/unavailable|could not/i);
   expect(screen.getByRole('button', { name: /Select File/i })).toBeEnabled();
+});
+
+it.each(['answer', 'refusal', 'outage'])('shows the emergency line of an %s once, complete and on its own line', async kind => {
+  const text = 'Synthetic text.\n\nIn an emergency, call 911 now.';
+  mocks.post.mockImplementation(async (url: string) => { if (url === '/ehr') return [];
+    if (kind === 'answer') return { analysis: text };
+    if (kind === 'outage') throw new MutationOutcomeUnknownError({ status: 503, code: 'AI_UNAVAILABLE', message: text });
+    throw new HttpResponseError('Bad image', 400, 'Bad image', undefined, text); });
+  const view = openImaging(); view.select();
+  const shown = await screen.findByText(/In an emergency/);
+  expect(shown.textContent).toBe(text);
+  expect(shown).toHaveClass('whitespace-pre-line');
+  expect(view.container.textContent!.match(/emergency/gi)).toHaveLength(1);
+});
+
+it.each([
+  ['our own time limit or a dropped network', async () => { throw new MutationOutcomeUnknownError(); }],
+  ['a picture that is too large', async () => { throw new HttpResponseError('API Error: 413', 413); }],
+  ['a plain text of a gateway', async () => { throw new HttpResponseError('Forbidden', 403, 'Forbidden', undefined, 'Forbidden'); }],
+  ['a service text without the line', async () => { throw new HttpResponseError('Missing image.', 400, 'Missing image.'); }],
+  ['a closed account', async () => { throw new HttpResponseError('ACCOUNT_SUSPENDED', 403, 'ACCOUNT_SUSPENDED'); }],
+  ['a malformed answer', async () => ({})],
+  ['an unreadable file', null],
+])('says where to turn in an emergency, exactly once, after %s', async (_name, answer) => {
+  if (!answer) vi.stubGlobal('FileReader', class { onerror: (() => void) | null = null; abort() {} readAsDataURL() { this.onerror?.(); } });
+  mocks.post.mockImplementation(async (url: string) => url === '/ehr' ? [] : answer!());
+  for (const [region, number] of [['US', '911'], ['EU', '112']]) {
+    localStorage.setItem('userRegion', region);
+    const view = openImaging(); view.select();
+    const line = emergencyContent.call.replace('{number}', number);
+    expect((await screen.findByRole('alert')).textContent!.split(line)).toHaveLength(2);
+    expect(view.container.textContent!.match(/911|112/g)).toEqual([number]);
+    expect(screen.queryByText(/Forbidden/)).toBeNull();
+    cleanup();
+  }
+  localStorage.removeItem('userRegion');
+});
+
+it('shows the text of a used-up daily allowance and sends no prompt', async () => {
+  const message = 'Service text: the daily allowance is used up.';
+  mocks.post.mockImplementation(async (url: string) => { if (url === '/ehr') return [];
+    throw new HttpResponseError('RATE_LIMIT_EXCEEDED', 429, 'RATE_LIMIT_EXCEEDED', 'RATE_LIMIT_EXCEEDED', message); });
+  const view = openImaging(); view.select();
+  expect(await screen.findByRole('alert')).toHaveTextContent(message);
+  expect(mocks.post).toHaveBeenCalledWith('/ai/imaging', { imageBase64: 'dGVzdA==', patientId: 'test-patient' });
 });

@@ -19,7 +19,7 @@ const schema = z.object({
 }).superRefine((value, context) => {
   for (const values of [value.preview.stages, value.workspace.roles]) {
     if (new Set(values.map(item => item.id)).size !== values.length) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: "Preview IDs must be unique" });
+      context.addIssue({ code: 'custom', message: "Preview IDs must be unique" });
     }
   }
 });

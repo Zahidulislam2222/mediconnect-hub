@@ -1,0 +1,69 @@
+name: Native Windows verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["feat/windows-app-**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    # Standard public-repository compute only. Never change visibility to bypass this gate.
+    if: github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Install the locked packages
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --no-audit --no-fund --prefix native/windows
+      - name: Build the app and its installer with reserved test addresses
+        run: |
+          node native/windows/tests/test-settings.mjs native/windows/local/test-settings.json
+          node native/windows/tools/build.mjs native/windows/local/test-settings.json windows-ci-older --version=0.0.9; if ($LASTEXITCODE) { exit 1 }
+          # The next build empties the installer folder.
+          New-Item -ItemType Directory native/windows/local/older | Out-Null
+          Move-Item native/windows/src-tauri/target/release/bundle/nsis/*-setup.exe native/windows/local/older
+          node native/windows/tools/build.mjs native/windows/local/test-settings.json windows-ci
+      - name: Check the source
+        working-directory: native/windows/src-tauri
+        run: |
+          $env:TAURI_CONFIG = Get-Content -Raw ../../../local-tests/windows-ci/tauri.override.json
+          cargo fmt --check; if ($LASTEXITCODE) { exit 1 }
+          cargo clippy --locked -- -D warnings; if ($LASTEXITCODE) { exit 1 }
+          cargo test --locked --test links; if ($LASTEXITCODE) { exit 1 }
+      - name: Look for known weaknesses in the Rust packages
+        working-directory: native/windows/src-tauri
+        run: |
+          cargo install cargo-audit --version 0.23.0 --locked; if ($LASTEXITCODE) { exit 1 }
+          cargo audit; if ($LASTEXITCODE) { exit 1 }
+      - name: Install an older version for this user, then update it
+        run: |
+          $version = (Get-Content -Raw native/windows/src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          ./native/windows/tests/install.ps1 -Step install -Version 0.0.9
+          ./native/windows/tests/install.ps1 -Step update -Version $version
+      - name: Drive the installed app
+        run: |
+          $env:MEDICONNECT_APP = "$env:LOCALAPPDATA\MediConnect\mediconnect-windows.exe"
+          $env:MEDICONNECT_SETTINGS = "native/windows/local/test-settings.json"
+          npx playwright test -c native/windows/tests/playwright.config.ts
+      - name: Remove the app
+        run: |
+          $version = (Get-Content -Raw native/windows/src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          ./native/windows/tests/install.ps1 -Step remove -Version $version
+      # No upload: the test build uses reserved addresses and is not for anybody.

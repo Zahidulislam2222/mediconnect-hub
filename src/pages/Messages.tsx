@@ -1,11 +1,7 @@
-import { authorizedSocketUrl } from '@/lib/socket-ticket';
-import { useState, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { getCurrentUser } from 'aws-amplify/auth';
-import {
-    Send, Search, Video,
-    Loader2, User, Paperclip, CheckCheck, ChevronLeft, Lock
-} from "lucide-react";
+import { AlertCircle, CalendarDays, Check, ChevronLeft, Loader2, Lock, RefreshCw, Search, Send, User } from "lucide-react";
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -13,419 +9,397 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api";
-import { getUser, setUser, clearAllSensitive } from "@/lib/secure-storage";
+import { api, HttpResponseError, isTransientFailure, serviceMessage } from "@/lib/api";
+import { authorizedSocketUrl } from '@/lib/socket-ticket';
+import { buildChatMessagePayload, chatMessageText, newMessageId, CHAT_MESSAGE_MAX_LENGTH, MESSAGE_ID_REUSED, type ChatMessagePayload } from "@/lib/chat-contract";
+import { messagesContent as copy, withContactName } from "@/lib/messages-content";
+import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
-import { publicEnv } from "@/config/env";
 
-// Interface for our Clean Contact List
-interface Contact {
-    id: string;          // The Person's ID (PatientID or DoctorID)
-    name: string;        // Name
-    avatar: string;      // URL
-    role: string;        // "Doctor" or "Patient"
-    lastSeen?: string;
-    specialization?: string; // For doctors
-}
+interface Contact { id: string; name: string; avatar: string; detail: string }
+interface Message { sentDuringRead?: number; messageId?: string; senderId: string; text?: string; timestamp: string; resource?: { payload?: Array<{ contentString?: unknown }> } }
+/** A message of this page that the service has not confirmed; it stays with its own recipient until sent or removed. */
+interface Outgoing { payload: ChatMessagePayload; startedAt: number; state: 'sending' | 'failed' | 'unconfirmed' }
+type Loading = 'loading' | 'ready' | 'failed';
+/**
+ * open = the socket is up, but nothing has been pushed yet. The service keeps a message without pushing it when its push
+ * address is not configured and does not tell the page, so only a pushed message proves that updates are live (D-31).
+ */
+type Connection = 'connecting' | 'open' | 'live' | 'offline';
 
-interface Message {
-    senderId: string;
-    text: string;
-    timestamp: string;
-    conversationId?: string;
-    resource?: any; // FHIR structure
-    isOptimistic?: boolean; 
-}
+const isUnauthorized = (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    return message.includes('401') || message.includes('The user is not authenticated');
+};
 
 export default function Messages() {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const { toast } = useToast();
+    const signOut = useSignOut();
     const messagesEndRef = useRef<HTMLDivElement>(null);
-    
-    // --- STATE ---
-    const [currentUser, setCurrentUser] = useState<any>(null);
+
+    const [currentUser, setCurrentUser] = useState<{ id: string; name?: string; avatar?: string } | null>(null);
     const [userRole, setUserRole] = useState<'patient' | 'doctor'>('patient');
-    
     const [contacts, setContacts] = useState<Contact[]>([]);
-    const [loadingContacts, setLoadingContacts] = useState(true);
-
+    const [contactsState, setContactsState] = useState<Loading>('loading');
+    const [search, setSearch] = useState("");
     const [selectedRecipientId, setSelectedRecipientId] = useState<string | null>(null);
-    const [activeContact, setActiveContact] = useState<Contact | null>(null);
-    
     const [messages, setMessages] = useState<Message[]>([]);
-    const [loadingMessages, setLoadingMessages] = useState(false);
+    const [historyState, setHistoryState] = useState<Loading>('ready');
+    const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
+    const [connection, setConnection] = useState<Connection>('offline');
     const [inputMessage, setInputMessage] = useState("");
+    // The open conversation, read by work that finishes after the user switched contact (T7-22 reviews 1-2).
+    const selectedRecipientRef = useRef<string | null>(null);
+    const historyRequest = useRef(0);
+    const pushSeen = useRef(false);
 
-    // --- 1. INITIALIZATION & DEDUPLICATION ---
-    useEffect(() => {
-        const init = async () => {
-            try {
-                const authUser = await getCurrentUser();
-                const storedUser = getUser() || {};
-                const currentRole = storedUser.role || 'patient';
-                const isDoctor = currentRole === 'doctor';
+    // Derived, so no render can show the previous contact's name over the new conversation (T7-23).
+    const activeContact = contacts.find(contact => contact.id === selectedRecipientId) ?? null;
+    const visibleContacts = contacts.filter(contact => contact.name.toLowerCase().includes(search.trim().toLowerCase()));
 
-                setCurrentUser({ ...storedUser, id: authUser.userId });
-                setUserRole(currentRole);
-
-                // 1. Fetch Appointments to build contact list
-                const paramKey = isDoctor ? 'doctorId' : 'patientId';
-                const res: any = await api.get(`/appointments?${paramKey}=${authUser.userId}`);
-                const rawList = res.existingBookings || (Array.isArray(res) ? res : []);
-                
-                const uniqueMap = new Map<string, Contact>();
-
-                // 2. Identify Unique People from Appointments
-                rawList.forEach((item: any) => {
-                    const contactId = isDoctor ? item.patientId : item.doctorId;
-                    const contactName = isDoctor ? item.patientName : item.doctorName;
-
-                    if (!contactId) return;
-
-                    if (!uniqueMap.has(contactId)) {
-                        uniqueMap.set(contactId, {
-                            id: contactId,
-                            name: contactName || "Unknown",
-                            avatar: "", // Will be filled in next step
-                            role: isDoctor ? "Patient" : "Doctor",
-                            specialization: isDoctor ? "Patient" : (item.specialization || "General Practice")
-                        });
-                    }
-                });
-
-                // 3. 🟢 FIX: Fetch Profiles using correct REST endpoints (Matches Appointments.tsx logic)
-                const uniqueContactIds = Array.from(uniqueMap.keys());
-                const profiles = await Promise.all(
-                    uniqueContactIds.map(id => {
-                        // Use standard GET endpoints, NOT /register-...
-                        const endpoint = isDoctor ? `/patients/${id}` : `/doctors/${id}`;
-                        return api.get(endpoint).catch(() => null);
-                    })
-                );
-
-                // 4. Hydrate Map with real Avatars
-                profiles.forEach((p: any) => {
-                    if (p) {
-                        const profileData = p.Item || p; // Handle DynamoDB wrapper if present
-                        const pid = profileData.patientId || profileData.doctorId || profileData.id;
-                        
-                        if (uniqueMap.has(pid)) {
-                            const contact = uniqueMap.get(pid)!;
-                            contact.avatar = profileData.avatar || ""; 
-                            if (profileData.specialization) contact.specialization = profileData.specialization;
-                            uniqueMap.set(pid, contact);
-                        }
-                    }
-                });
-
-                // 5. Update State
-                setContacts(Array.from(uniqueMap.values()));
-
-                // 6. Handle URL Redirect (e.g. clicking "Message" from Appointment Card)
-                const targetAptId = searchParams.get("appointmentId");
-                if (targetAptId && rawList.length > 0) {
-                    const targetApt = rawList.find((a: any) => a.appointmentId === targetAptId);
-                    if (targetApt) {
-                        const personId = isDoctor ? targetApt.patientId : targetApt.doctorId;
-                        setSelectedRecipientId(personId);
-                    }
-                }
-            } catch (error: any) {
-                console.error("Init Error:", error);
-                const msg = error?.message || String(error);
-
-                if (
-                    msg.includes('401') || 
-                    msg.includes('403') || 
-                    msg.includes('The user is not authenticated') 
-                ) {
-                    clearAllSensitive();
-                    navigate("/auth");
-                }
-            } finally {
-                setLoadingContacts(false);
-            }
-        };
-        init();
+    /** Opens a conversation. The draft and the previous history are cleared so nothing typed or shown for one
+     * contact can be sent to, or seen under, another. */
+    const selectConversation = useCallback((recipientId: string | null) => {
+        if (recipientId === selectedRecipientRef.current) return;
+        selectedRecipientRef.current = recipientId;
+        setInputMessage("");
+        setMessages([]);
+        setSelectedRecipientId(recipientId);
     }, []);
 
-    // --- 🟢 REAL-TIME WEBSOCKET LISTENER ---
-    useEffect(() => {
-        // 1. Safety Guard
-        if (!currentUser || !selectedRecipientId) return;
+    // --- 1. CONTACTS, FROM THE USER'S APPOINTMENTS ---
+    const loadContacts = useCallback(async () => {
+        setContactsState('loading');
+        try {
+            const authUser = await getCurrentUser();
+            const storedUser = getUser<{ role?: string; name?: string; avatar?: string }>() || {};
+            const isDoctor = storedUser.role === 'doctor';
+            setCurrentUser({ ...storedUser, id: authUser.userId });
+            setUserRole(isDoctor ? 'doctor' : 'patient');
 
+            const answer = await api.get(`/appointments?${isDoctor ? 'doctorId' : 'patientId'}=${authUser.userId}`);
+            const appointments: any[] = answer?.existingBookings || (Array.isArray(answer) ? answer : []);
+            const found = new Map<string, Contact>();
+            for (const item of appointments) {
+                const id = isDoctor ? item.patientId : item.doctorId;
+                if (!id || found.has(id)) continue;
+                found.set(id, { id, name: (isDoctor ? item.patientName : item.doctorName) || copy.unknownContact, avatar: "",
+                    detail: isDoctor ? copy.rolePatient : item.specialization || copy.roleDoctor });
+            }
+            // Photos are optional: a profile that cannot be read leaves the initials.
+            await Promise.all([...found.values()].map(async contact => {
+                const answer = await api.get(isDoctor ? `/patients/${contact.id}` : `/doctors/${contact.id}`).catch(() => null);
+                const profile = answer?.Item || answer;
+                if (profile?.avatar) contact.avatar = profile.avatar;
+                if (!isDoctor && profile?.specialization) contact.detail = profile.specialization;
+            }));
+            setContacts([...found.values()]);
+            setContactsState('ready');
+
+            // Opened from an appointment card: go straight to that person.
+            const target = appointments.find(item => item.appointmentId === searchParams.get("appointmentId"));
+            const person = target && (isDoctor ? target.patientId : target.doctorId);
+            if (person) selectConversation(person);
+        } catch (error) {
+            console.error("Contacts could not be loaded");
+            setContactsState('failed');
+            if (isUnauthorized(error)) { clearAllSensitive(); navigate("/auth"); }
+        }
+    }, [navigate, searchParams, selectConversation]);
+    // Once per visit; a retry is the user's choice.
+    const started = useRef(false);
+    useEffect(() => {
+        if (started.current) return;
+        started.current = true;
+        void loadContacts();
+    }, [loadContacts]);
+
+    // --- 2. LIVE UPDATES ---
+    const userId = currentUser?.id;
+    useEffect(() => {
+        if (!userId || !selectedRecipientId) return;
         let socket: WebSocket | null = null;
         let cancelled = false;
-
-        const connectWebSocket = async () => {
+        setConnection('connecting');
+        const connect = async () => {
             const url = await authorizedSocketUrl();
             if (cancelled) return;
             socket = new WebSocket(url);
-
-            socket.onmessage = (event) => {
+            socket.onopen = () => { if (!cancelled) setConnection(pushSeen.current ? 'live' : 'open'); };
+            socket.onclose = () => { if (!cancelled) setConnection('offline'); };
+            socket.onmessage = event => {
                 try {
                     const data = JSON.parse(event.data);
-
-                    // 🟢 HIPAA Logic: Only display if the message belongs to current view
-                    if (data.type === "message" && data.senderId === selectedRecipientId) {
-                        setMessages(prev => {
-                            // Dedup based on timestamp + text
-                            const isDuplicate = prev.some(m => m.timestamp === data.timestamp && m.text === data.text);
-                            if (isDuplicate) return prev;
-                            return [...prev, data];
-                        });
-                    }
-                } catch {
-                    // Message parsing failed
-                }
+                    if (cancelled || data.type !== "message") return;
+                    pushSeen.current = true;
+                    setConnection('live');
+                    // Only messages of the conversation on screen are shown.
+                    if (data.senderId !== selectedRecipientId) return;
+                    setMessages(previous => previous.some(m => m.timestamp === data.timestamp && m.text === data.text) ? previous : [...previous, data]);
+                } catch { /* An unreadable event changes nothing. */ }
             };
         };
-
-        connectWebSocket().catch(() => console.error("Secure chat connection unavailable"));
-
+        connect().catch(() => { if (!cancelled) setConnection('offline'); });
         return () => {
             cancelled = true;
-            if (socket && socket.readyState === WebSocket.OPEN) {
-                socket.close();
-            }
+            if (socket && socket.readyState <= WebSocket.OPEN) socket.close();
         };
-    }, [currentUser, selectedRecipientId]);
+    }, [userId, selectedRecipientId]);
 
-    // --- 2. UPDATE ACTIVE CONTACT METADATA ---
-    useEffect(() => {
-        if (selectedRecipientId && contacts.length > 0) {
-            const match = contacts.find(c => c.id === selectedRecipientId);
-            if (match) setActiveContact(match);
-        }
-    }, [selectedRecipientId, contacts]);
-
-    // --- 3. LOAD HISTORY ---
-    useEffect(() => {
-        if (!selectedRecipientId) return;
-
-        const loadHistory = async () => {
-            setLoadingMessages(true);
-            try {
-                const history: any = await api.get(`/chat/history?recipientId=${selectedRecipientId}`);
-                setMessages(history); 
-            } catch (error) {
-                console.error("History Error", error);
-            } finally {
-                setLoadingMessages(false);
-            }
-        };
-        loadHistory();
-    }, [selectedRecipientId]);
-
-    // --- 4. AUTO SCROLL ---
-    useEffect(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [messages]);
-
-    // --- 5. SEND MESSAGE ---
-    const handleSendMessage = async () => {
-        if (!inputMessage.trim() || !selectedRecipientId || !currentUser) return;
-
+    // --- 3. HISTORY ---
+    /** Returns the loaded messages, or null when they could not be read or another conversation was opened. */
+    const loadHistory = useCallback(async (recipientId: string): Promise<Message[] | null> => {
+        const request = ++historyRequest.current;
+        const current = () => request === historyRequest.current && selectedRecipientRef.current === recipientId;
+        setHistoryState('loading');
         try {
-            // Optimistic UI Update
-            const tempMsg: Message = {
-                senderId: currentUser.id,
-                text: inputMessage,
-                timestamp: new Date().toISOString(),
-                isOptimistic: true
-            };
-            setMessages(prev => [...prev, tempMsg]);
-            
-            const msgToSend = inputMessage;
-            setInputMessage(""); // Clear input immediately
+            const answer = await api.get(`/chat/history?recipientId=${encodeURIComponent(recipientId)}`);
+            if (!Array.isArray(answer)) throw new Error('INVALID_HISTORY');
+            if (!current()) return null;
+            // A message sent while this read was under way may be missing from the answer; it stays on screen.
+            const inAnswer = (sent: Message) => answer.some((message: Message) => message.messageId ? message.messageId === sent.messageId
+                : message.senderId === sent.senderId && message.text === sent.text);
+            setMessages(list => [...answer, ...list.filter(message => message.sentDuringRead === request && !inAnswer(message))]);
+            // An unconfirmed message that the service does have is no longer in doubt.
+            const stored = new Set(answer.map((message: Message) => message.messageId));
+            setOutgoing(list => list.filter(item => item.state === 'sending' || !stored.has(item.payload.messageId)));
+            setHistoryState('ready');
+            return answer;
+        } catch {
+            if (current()) setHistoryState('failed');
+            return null;
+        }
+    }, []);
+    useEffect(() => {
+        if (selectedRecipientId) void loadHistory(selectedRecipientId);
+        return () => { historyRequest.current++; };
+    }, [selectedRecipientId, loadHistory]);
 
-            await api.post('/chat/ws-event', {
-                routeKey: "sendMessage",
-                body: {
-                    recipientId: selectedRecipientId,
-                    text: msgToSend
-                }
-            });
+    useEffect(() => { messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' }); }, [messages, outgoing]);
 
+    // --- 4. SENDING ---
+    const nameOf = (recipientId: string) => contacts.find(contact => contact.id === recipientId)?.name || copy.unknownContact;
+    const settle = (id: string, state?: Outgoing['state']) => setOutgoing(list => state
+        ? list.map(item => item.payload.messageId === id ? { ...item, state } : item)
+        : list.filter(item => item.payload.messageId !== id));
+
+    const deliver = async (payload: ChatMessagePayload, idRefused = false): Promise<void> => {
+        const id = payload.messageId;
+        const startedAt = Date.now();
+        // A resend keeps the id of the first attempt, so the service can recognise a message it already has (T8-56).
+        setOutgoing(list => [...list.filter(item => item.payload.messageId !== id), { payload, startedAt, state: 'sending' }]);
+        try {
+            // Both answers, "Sent" and "Already sent", mean the service has the message once.
+            const answer = await api.post('/chat/ws-event', payload);
+            settle(id);
+            if (selectedRecipientRef.current === payload.recipientId && userId) {
+                // A repeated send can already be in the history that was read in between.
+                setMessages(list => list.some(message => message.messageId === id) ? list
+                    : [...list, { sentDuringRead: historyRequest.current, messageId: id, senderId: userId, text: payload.content, timestamp: answer?.timestamp ?? new Date(startedAt).toISOString() }]);
+            }
         } catch (error) {
-            console.error("Send Error:", error);
-            toast({ variant: "destructive", title: "Error", description: "Failed to send message" });
+            // The id already belongs to a different message, so nothing was stored: send once more under a new id.
+            if (!idRefused && error instanceof HttpResponseError && error.code === MESSAGE_ID_REUSED) {
+                settle(id);
+                return deliver({ ...payload, messageId: newMessageId() }, true);
+            }
+            // No definite answer (time-out, 5xx): the service may have saved the message, so do not call it "not sent".
+            const unconfirmed = isTransientFailure(error);
+            settle(id, unconfirmed ? 'unconfirmed' : 'failed');
+            const name = nameOf(payload.recipientId);
+            toast({ variant: "destructive", title: unconfirmed ? copy.sendUnconfirmedTitle : copy.sendFailedTitle,
+                description: (unconfirmed ? undefined : serviceMessage(error)) ?? withContactName(unconfirmed ? copy.sendUnconfirmedDescription : copy.sendFailedDescription, name) });
+            // Show what the service really has, next to the message in question.
+            if (unconfirmed && selectedRecipientRef.current === payload.recipientId) await loadHistory(payload.recipientId);
         }
     };
 
+    const handleSendMessage = () => {
+        if (!userId) return;
+        const payload = buildChatMessagePayload(selectedRecipientId, inputMessage, newMessageId());
+        if (!payload) return;
+        setInputMessage("");
+        void deliver(payload);
+    };
+
+    const time = (timestamp: string) => {
+        const date = new Date(timestamp);
+        return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    };
+    const bubble = (mine: boolean) => cn("max-w-[70%] rounded-2xl px-4 py-3 text-sm shadow-sm break-words",
+        mine ? "bg-primary text-primary-foreground rounded-tr-none" : "bg-muted text-foreground rounded-tl-none");
+    const waiting = outgoing.filter(item => item.payload.recipientId === selectedRecipientId);
+    const nearLimit = inputMessage.length > CHAT_MESSAGE_MAX_LENGTH * 0.9;
+    const connectionText = { live: copy.connectionLive, open: copy.connectionOpen, connecting: copy.connectionConnecting, offline: copy.connectionOffline }[connection];
+
     return (
-        <DashboardLayout
-            title="Secure Messages"
-            subtitle="Encrypted clinical communication"
-            userRole={userRole}
-            userName={currentUser?.name}
-            userAvatar={currentUser?.avatar}
-            onLogout={async () => navigate("/")}
-        >
+        <DashboardLayout title={copy.pageTitle} subtitle={copy.pageSubtitle} userRole={userRole}
+            userName={currentUser?.name ?? ""} userAvatar={currentUser?.avatar ?? ""} onLogout={signOut}>
             <div className="h-[calc(100vh-12rem)] min-h-[600px] flex rounded-xl overflow-hidden border border-border/50 bg-card shadow-sm animate-fade-in">
-                
-                {/* LEFT: CONTACT LIST */}
-                <div className={cn(
-                    "w-full md:w-80 border-r border-border/50 bg-slate-50/50 flex flex-col",
-                    selectedRecipientId ? "hidden md:flex" : "flex"
-                )}>
-                    <div className="p-4 border-b bg-white">
+
+                {/* CONTACTS */}
+                <section aria-label={copy.contactsLabel} className={cn("w-full md:w-80 border-r border-border/50 bg-background flex-col",
+                    selectedRecipientId ? "hidden md:flex" : "flex")}>
+                    <div className="p-4 border-b bg-card">
                         <div className="relative">
-                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                            <Input placeholder="Search people..." className="pl-9 bg-slate-50" />
+                            <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                            <Input type="search" aria-label={copy.searchLabel} placeholder={copy.searchPlaceholder} className="pl-9"
+                                value={search} onChange={event => setSearch(event.target.value)} />
                         </div>
                     </div>
-                    
                     <ScrollArea className="flex-1">
-                        {loadingContacts ? (
+                        {contactsState === 'loading' ? (
                             <div className="p-4 space-y-4">
+                                <p role="status" className="sr-only">{copy.contactsLoading}</p>
                                 <div className="h-12 bg-muted animate-pulse rounded-lg" />
                                 <div className="h-12 bg-muted animate-pulse rounded-lg" />
                             </div>
-                        ) : contacts.length === 0 ? (
-                            <div className="p-8 text-center text-muted-foreground text-sm">
-                                No active contacts found.
+                        ) : contactsState === 'failed' ? (
+                            <div className="p-8 text-center text-sm space-y-3">
+                                <p role="alert">{copy.contactsFailed}</p>
+                                <Button variant="outline" size="sm" onClick={() => void loadContacts()}>{copy.retry}</Button>
                             </div>
-                        ) : (
-                            contacts.map((contact) => (
-                                <div
-                                    key={contact.id}
-                                    onClick={() => setSelectedRecipientId(contact.id)}
-                                    className={cn(
-                                        "p-4 flex items-center gap-3 cursor-pointer border-b hover:bg-white transition-colors",
-                                        selectedRecipientId === contact.id ? "bg-white border-l-4 border-l-primary" : "border-l-4 border-l-transparent"
-                                    )}
-                                >
-                                    <Avatar>
-                                        <AvatarImage src={contact.avatar} className="object-cover" />
-                                        <AvatarFallback>{contact.name.substring(0, 2).toUpperCase()}</AvatarFallback>
-                                    </Avatar>
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex justify-between items-start">
-                                            <h4 className="font-semibold text-sm truncate">{contact.name}</h4>
-                                        </div>
-                                        <p className="text-xs text-muted-foreground truncate">
-                                            {contact.specialization || contact.role}
-                                        </p>
-                                    </div>
-                                </div>
-                            ))
-                        )}
-                    </ScrollArea>
-                </div>
-
-                {/* RIGHT: CHAT WINDOW */}
-                <div className={cn(
-                    "flex-1 flex flex-col bg-white",
-                    !selectedRecipientId ? "hidden md:flex" : "flex"
-                )}>
-                    {selectedRecipientId && activeContact ? (
-                        <>
-                            {/* Header */}
-                            <div className="p-4 border-b flex justify-between items-center bg-slate-50/30">
-                                <div className="flex items-center gap-3">
-                                    <Button 
-                                        variant="ghost" size="icon" className="md:hidden"
-                                        onClick={() => setSelectedRecipientId(null)}
-                                    >
-                                        <ChevronLeft className="h-5 w-5" />
-                                    </Button>
-                                    <Avatar className="h-10 w-10 border shadow-sm">
-                                        <AvatarImage src={activeContact.avatar} className="object-cover" />
-                                        <AvatarFallback>{activeContact.name.substring(0, 2)}</AvatarFallback>
-                                    </Avatar>
-                                    <div>
-                                        <h3 className="font-semibold text-sm">{activeContact.name}</h3>
-                                        <div className="flex items-center gap-2">
-                                            <span className="h-2 w-2 bg-green-500 rounded-full animate-pulse" />
-                                            <span className="text-xs text-muted-foreground">Secure Connection</span>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div className="flex gap-2">
-                                    <Button variant="outline" size="sm" onClick={() => navigate(`/consultation?patientName=${activeContact.name}`)}>
-                                        <Video className="h-4 w-4 mr-2" /> 
-                                        Video Call
-                                    </Button>
-                                </div>
-                            </div>
-
-                            {/* Messages Area */}
-                            <ScrollArea className="flex-1 p-4">
-                                {loadingMessages ? (
-                                    <div className="flex justify-center py-10"><Loader2 className="h-8 w-8 animate-spin text-muted" /></div>
-                                ) : messages.length === 0 ? (
-                                    <div className="text-center text-muted-foreground py-20 flex flex-col items-center">
-                                        <div className="h-16 w-16 bg-slate-100 rounded-full flex items-center justify-center mb-4">
-                                            <Lock className="h-8 w-8 text-slate-300" />
-                                        </div>
-                                        <p>Encrypted history with {activeContact.name}.</p>
-                                    </div>
-                                ) : (
-                                    <div className="space-y-4">
-                                        {messages.map((msg, idx) => {
-                                            const isMe = msg.senderId === currentUser.id;
-                                            const content = msg.resource?.payload?.[0]?.contentString || msg.text || "";
-                                            const displayTime = msg.timestamp ? new Date(msg.timestamp).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : "";
-                                            
-                                            return (
-                                                <div key={idx} className={cn("flex w-full", isMe ? "justify-end" : "justify-start")}>
-                                                    <div className={cn(
-                                                        "max-w-[70%] rounded-2xl px-4 py-3 text-sm shadow-sm",
-                                                        isMe ? "bg-primary text-primary-foreground rounded-tr-none" : "bg-slate-100 text-slate-900 rounded-tl-none"
-                                                    )}>
-                                                        <p>{content}</p>
-                                                        <div className={cn(
-                                                            "text-[10px] mt-1 flex items-center gap-1",
-                                                            isMe ? "text-primary-foreground/70 justify-end" : "text-slate-500"
-                                                        )}>
-                                                            {displayTime}
-                                                            {isMe && <CheckCheck className="h-3 w-3" />}
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            );
-                                        })}
-                                        <div ref={messagesEndRef} />
-                                    </div>
-                                )}
-                            </ScrollArea>
-
-                            {/* Input Area */}
-                            <div className="p-4 border-t bg-slate-50/50">
-                                <div className="flex gap-2">
-                                    <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground">
-                                        <Paperclip className="h-5 w-5" />
-                                    </Button>
-                                    <Input 
-                                        placeholder={`Message ${activeContact.name}...`} 
-                                        className="bg-white"
-                                        value={inputMessage}
-                                        onChange={(e) => setInputMessage(e.target.value)}
-                                        onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
-                                    />
-                                    <Button onClick={handleSendMessage} disabled={!inputMessage.trim()}>
-                                        <Send className="h-4 w-4" />
-                                    </Button>
-                                </div>
-                                <p className="text-[10px] text-center text-muted-foreground mt-2 flex items-center justify-center gap-1">
-                                    <Lock className="h-3 w-3" /> End-to-end encrypted for HIPAA compliance
-                                </p>
-                            </div>
-                        </>
-                    ) : (
-                        <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground bg-slate-50/30">
-                            <div className="h-20 w-20 bg-slate-100 rounded-full flex items-center justify-center mb-6">
-                                <User className="h-10 w-10 text-slate-300" />
-                            </div>
-                            <h3 className="font-semibold text-lg text-slate-700">Select a Contact</h3>
-                            <p className="text-sm max-w-xs text-center mt-2">
-                                Choose a patient or doctor from the sidebar to start a secure conversation.
+                        ) : visibleContacts.length === 0 ? (
+                            <p role="status" className="p-8 text-center text-muted-foreground text-sm">
+                                {contacts.length === 0 ? copy.noContacts : copy.noSearchResults}
                             </p>
+                        ) : visibleContacts.map(contact => (
+                            <button type="button" key={contact.id} onClick={() => selectConversation(contact.id)}
+                                aria-current={selectedRecipientId === contact.id ? "true" : undefined}
+                                className={cn("w-full text-left p-4 flex items-center gap-3 border-b border-l-4 hover:bg-card transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                                    selectedRecipientId === contact.id ? "bg-card border-l-primary" : "border-l-transparent")}>
+                                <Avatar aria-hidden="true">
+                                    <AvatarImage src={contact.avatar} alt="" className="object-cover" />
+                                    <AvatarFallback>{contact.name.substring(0, 2).toUpperCase()}</AvatarFallback>
+                                </Avatar>
+                                <span className="flex-1 min-w-0">
+                                    <span className="block font-semibold text-sm truncate">{contact.name}</span>
+                                    <span className="block text-xs text-muted-foreground truncate">{contact.detail}</span>
+                                </span>
+                            </button>
+                        ))}
+                    </ScrollArea>
+                </section>
+
+                {/* CONVERSATION */}
+                {activeContact ? (
+                    <section aria-label={withContactName(copy.conversationLabel, activeContact.name)} className="flex-1 min-w-0 flex flex-col bg-card">
+                        <div className="p-4 border-b flex flex-wrap justify-between items-center gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                                <Button variant="ghost" size="icon" className="md:hidden" aria-label={copy.backToContacts}
+                                    onClick={() => selectConversation(null)}>
+                                    <ChevronLeft aria-hidden="true" className="h-5 w-5" />
+                                </Button>
+                                <Avatar aria-hidden="true" className="h-10 w-10 border shadow-sm">
+                                    <AvatarImage src={activeContact.avatar} alt="" className="object-cover" />
+                                    <AvatarFallback>{activeContact.name.substring(0, 2)}</AvatarFallback>
+                                </Avatar>
+                                <div className="min-w-0">
+                                    <h2 className="font-semibold text-sm truncate">{activeContact.name}</h2>
+                                    <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+                                        <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", connection === 'live' ? "bg-success" : "bg-muted-foreground")} />
+                                        {connectionText}
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                {(connection === 'offline' || connection === 'open') && (
+                                    <Button variant="outline" size="sm" disabled={historyState === 'loading'} onClick={() => void loadHistory(activeContact.id)}>
+                                        <RefreshCw aria-hidden="true" className="h-4 w-4 mr-2" />{copy.refresh}
+                                    </Button>
+                                )}
+                                {/* A video visit starts from its appointment, which this page does not know. */}
+                                <Button variant="outline" size="sm" onClick={() => navigate(userRole === 'doctor' ? '/patient-queue' : '/appointments')}>
+                                    <CalendarDays aria-hidden="true" className="h-4 w-4 mr-2" />{copy.openAppointments}
+                                </Button>
+                            </div>
                         </div>
-                    )}
-                </div>
+
+                        <ScrollArea className="flex-1 p-4">
+                            {historyState === 'loading' && (
+                                <p role="status" className="flex justify-center py-4 text-muted-foreground">
+                                    <Loader2 aria-hidden="true" className="h-6 w-6 animate-spin" /><span className="sr-only">{copy.historyLoading}</span>
+                                </p>
+                            )}
+                            {historyState === 'failed' && (
+                                <div className="py-6 text-center text-sm space-y-3">
+                                    <p role="alert">{copy.historyFailed}</p>
+                                    <Button variant="outline" size="sm" onClick={() => void loadHistory(activeContact.id)}>{copy.retry}</Button>
+                                </div>
+                            )}
+                            {historyState === 'ready' && messages.length === 0 && waiting.length === 0 && (
+                                <p className="text-center text-muted-foreground py-20">{withContactName(copy.emptyConversation, activeContact.name)}</p>
+                            )}
+                            <div role="log" aria-label={withContactName(copy.conversationLabel, activeContact.name)} className="space-y-4">
+                                {messages.map((message, index) => {
+                                    const mine = message.senderId === userId;
+                                    return (
+                                        <div key={index} className={cn("flex w-full", mine ? "justify-end" : "justify-start")}>
+                                            <div className={bubble(mine)}>
+                                                <span className="sr-only">{mine ? copy.sentByYou : activeContact.name}: </span>
+                                                <p className="whitespace-pre-wrap">{chatMessageText(message) ?? copy.unreadableMessage}</p>
+                                                <p className="text-xs mt-1 flex items-center gap-1 justify-end">
+                                                    {time(message.timestamp)}
+                                                    {mine && <><Check aria-hidden="true" className="h-3 w-3" /><span className="sr-only">{copy.sent}</span></>}
+                                                </p>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                                {waiting.map(item => (
+                                    <div key={item.payload.messageId} className="flex w-full flex-col items-end gap-1">
+                                        <div className={cn(bubble(true), item.state !== 'sending' && "bg-card text-foreground border border-destructive")}>
+                                            <span className="sr-only">{copy.sentByYou}: </span>
+                                            <p className="whitespace-pre-wrap">{item.payload.content}</p>
+                                            <p className="text-xs mt-1 flex items-center gap-1 justify-end">
+                                                {item.state !== 'sending' && <AlertCircle aria-hidden="true" className="h-3 w-3 text-destructive" />}
+                                                {{ sending: copy.sending, failed: copy.notSent, unconfirmed: copy.notConfirmed }[item.state]}
+                                            </p>
+                                        </div>
+                                        {item.state !== 'sending' && (
+                                            <div className="flex gap-2">
+                                                <Button variant="outline" size="sm" onClick={() => void deliver(item.payload)}>{copy.sendAgain}</Button>
+                                                <Button variant="ghost" size="sm" onClick={() => settle(item.payload.messageId)}>{copy.discard}</Button>
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                                <div ref={messagesEndRef} />
+                            </div>
+                        </ScrollArea>
+
+                        <form className="p-4 border-t" onSubmit={event => { event.preventDefault(); handleSendMessage(); }}>
+                            <div className="flex gap-2">
+                                <Input aria-label={withContactName(copy.inputLabel, activeContact.name)}
+                                    placeholder={withContactName(copy.inputPlaceholder, activeContact.name)} value={inputMessage}
+                                    maxLength={CHAT_MESSAGE_MAX_LENGTH} aria-describedby={nearLimit ? "message-length" : undefined}
+                                    onChange={event => setInputMessage(event.target.value)} />
+                                <Button type="submit" aria-label={copy.sendLabel} disabled={!buildChatMessagePayload(selectedRecipientId, inputMessage, '')}>
+                                    <Send aria-hidden="true" className="h-4 w-4" />
+                                </Button>
+                            </div>
+                            {nearLimit && (
+                                <p id="message-length" className="text-xs text-muted-foreground mt-1 text-right">
+                                    {copy.lengthLimit.replace('{count}', String(inputMessage.length)).replace('{max}', String(CHAT_MESSAGE_MAX_LENGTH))}
+                                </p>
+                            )}
+                            <p className="text-xs text-center text-muted-foreground mt-2 flex items-center justify-center gap-1">
+                                <Lock aria-hidden="true" className="h-3 w-3" /> {copy.encryptionNotice}
+                            </p>
+                        </form>
+                    </section>
+                ) : (
+                    <div className="hidden md:flex flex-1 flex-col items-center justify-center text-muted-foreground">
+                        <div className="h-20 w-20 bg-muted rounded-full flex items-center justify-center mb-6">
+                            <User aria-hidden="true" className="h-10 w-10" />
+                        </div>
+                        <h2 className="font-semibold text-lg text-foreground">{copy.selectTitle}</h2>
+                        <p className="text-sm max-w-xs text-center mt-2">{copy.selectDescription}</p>
+                    </div>
+                )}
             </div>
         </DashboardLayout>
     );

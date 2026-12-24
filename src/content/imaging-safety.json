@@ -6,7 +6,6 @@
   "draftBadge": "Unreviewed AI draft",
   "uploadDescription": "Submit an image for an AI-generated draft for clinician review.",
   "emptyDescription": "Select an image to request an AI draft. No clinical findings are available before a successful response.",
-  "prompt": "Describe the provided imaging scan as an unreviewed AI draft for a qualified clinician. Clearly state uncertainty and limitations.",
   "downloadLabel": "Download AI draft",
   "downloadTitle": "Draft download requested",
   "downloadDescription": "Your browser handles the download. Review the draft with a clinician before using it.",

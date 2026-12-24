@@ -1,0 +1,7 @@
+{
+  "shiftsFailed": "Your shifts could not be loaded, so it is unknown whether you have any today.",
+  "tasksFailed": "Your tasks could not be loaded, so it is unknown whether any are open.",
+  "announcementsFailed": "The announcements could not be loaded, so there may be some you have not seen.",
+  "retry": "Load again",
+  "unknown": "Unknown"
+}

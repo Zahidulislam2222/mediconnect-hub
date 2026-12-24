@@ -13,6 +13,8 @@ import { cmsContent } from '@/config/cms';
 const content = [{ type: 'paragraph', children: [{ type: 'text', text: '<script>Editorial fixture text</script>' }] }];
 const editorial = { id: 'cms:test-editorial', title: 'Published editorial fixture', description: 'Published editorial fixture', category: 'Wellness', content,
   legacyData: { content, category: 'Wellness' }, date: '2025-01-01T00:00:00.000Z', coverImage: null, _sourceCms: true };
+/** Nobody named an author or reviewer of these articles, and nobody measured how long they take to read. */
+const INVENTED = /Medical Board|Reviewer|editorial team|\d+ min|Duration|Recently published/i;
 // Resolve the declared mock before cases; cold dependency discovery is fixture
 // setup. This loads the mock factory without invoking an identity/provider call.
 beforeAll(async () => { await import('aws-amplify/auth'); });
@@ -42,8 +44,8 @@ it('keeps clinician content available when the optional CMS fails', async () => 
 it('detail uses only CMS adapter, escapes text and labels editorial provenance truthfully', async () => {
   const view = render(<KnowledgeBasePost />);
   expect(await screen.findByText('<script>Editorial fixture text</script>')).toBeInTheDocument();
-  expect(screen.getByText('MediConnect editorial team')).toBeInTheDocument(); expect(screen.getByText('Educational content')).toBeInTheDocument();
-  expect(screen.queryByText('Clinical Compliance Reviewer')).not.toBeInTheDocument(); expect(view.container.querySelector('script')).toBeNull();
+  expect(screen.getByText(cmsContent.sourceLabel)).toBeInTheDocument(); expect(view.container).not.toHaveTextContent(INVENTED);
+  expect(view.container.querySelector('script')).toBeNull();
   expect(mocks.api).not.toHaveBeenCalled(); expect(mocks.detail).toHaveBeenCalledWith('cms:test-editorial', expect.any(AbortSignal));
   const signal = mocks.detail.mock.calls[0][1] as AbortSignal; view.unmount(); expect(signal.aborted).toBe(true);
 });
@@ -74,5 +76,11 @@ it('keeps colliding clinician and CMS identities on distinct routes', async () =
   const library=render(<KnowledgeBase />); await screen.findByText(editorial.title);
   fireEvent.click(screen.getByText('Colliding clinician fixture')); expect(mocks.navigate).toHaveBeenCalledWith('/knowledge/clinical%3Acms%3Atest-editorial'); library.unmount();
   mocks.slug='clinical:cms:test-editorial'; mocks.api.mockResolvedValue({ ...editorial, id:'cms:test-editorial', _sourceCms:false }); render(<KnowledgeBasePost />);
-  await screen.findByText('MediConnect Medical Board'); expect(mocks.api).toHaveBeenCalledWith('/public/knowledge/cms%3Atest-editorial'); expect(mocks.detail).not.toHaveBeenCalled();
+  await screen.findByText('<script>Editorial fixture text</script>'); expect(mocks.api).toHaveBeenCalledWith('/public/knowledge/cms%3Atest-editorial'); expect(mocks.detail).not.toHaveBeenCalled();
+});
+it.each([['with a date', '2025-01-01T00:00:00.000Z', true], ['without a date', undefined, false]])('a clinical article %s names no author, review or reading time', async (_name, date, dated) => {
+  mocks.slug = 'clinical:test-1'; mocks.api.mockResolvedValue({ ...editorial, id: 'test-1', date, _sourceCms: false });
+  const view = render(<KnowledgeBasePost />); await screen.findByText('<script>Editorial fixture text</script>');
+  expect(view.container).not.toHaveTextContent(INVENTED);
+  expect(screen.queryByText('January 1, 2025') !== null).toBe(dated);
 });

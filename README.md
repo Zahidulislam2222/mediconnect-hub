@@ -1,19 +1,20 @@
 # MediConnect Hub
 
-React/TypeScript website and retained Android/iOS clients for MediConnect's patient, clinician, staff and administrator journeys.
+React/TypeScript website with Windows, Android and iOS clients for MediConnect's patient, clinician, staff and administrator journeys.
 
 **Website:** [mediconnect.zahidul-islam.com](https://mediconnect.zahidul-islam.com) · **Maintainer:** Zahidul Islam · **Support:** muhammadzahidulislam2222@gmail.com
 
-## Current delivery — 2026-10-13
+## Current delivery — 2026-12-24
 
-The public website and editorial/contact/legal routes are deployed. The reviewed public release passed 676 unit tests, 77 browser cases, explicit TypeScript checks, lint, configuration, build and security gates; 43 deployed files matched local hashes. Live external-request privacy acceptance remains open. Account, payment and clinical activation have separate provider, authorization and operational gates.
+Demonstration with synthetic data; it serves no patients. The public website shows the platform and its articles and has no sign-in by design. The signed-in application is complete, tested with synthetic accounts for all four roles in both regions, and not a public site.
 
-| Area | Source and acceptance |
+| Area | State |
 |---|---|
-| Public routes and articles | Public entry plus lazy application routes, preserved original articles and approved contact/legal content |
-| Authenticated web application | Shared API/session/storage boundaries and role routes; complete live role/region/provider journeys remain open |
-| Kotlin/Compose Android and Swift/SwiftUI iOS | Existing source and regional verification preserved; further native work follows non-mobile completion |
-| Capacitor Android | Earlier implementation retained until replacement acceptance |
+| Public website | Deployed; every release compares the served files with the reviewed build |
+| Signed-in web application | Patient, clinician, staff and administrator journeys, checked against the live services on 2026-12-24 |
+| Windows app (`native/windows`) | The signed-in application in a window of its own; installer without a signing certificate |
+| Android (Kotlin/Compose) and iOS (Swift/SwiftUI) | Built and tested on emulator and simulator; no store release and no check on real devices |
+| Capacitor Android | Earlier implementation, kept until the replacement is accepted |
 
 See the [release ledger](https://github.com/Zahidulislam2222/mediconnect-infrastructure-production/blob/main/docs/RELEASE-STATUS.md) for the exact scope and open phases.
 

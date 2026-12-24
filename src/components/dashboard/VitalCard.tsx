@@ -24,7 +24,7 @@ const colorMap = {
   green: {
     gradient: ["#22c55e", "#16a34a"],
     bg: "bg-green-500/10",
-    text: "text-green-600",
+    text: "text-green-700",
     chart: "#22c55e",
   },
   red: {

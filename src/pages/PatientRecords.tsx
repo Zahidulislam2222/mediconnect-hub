@@ -1,31 +1,38 @@
+import { errorName } from "@/lib/error-name";
 import { emptyVitals, clinicalNumber, parseMeasuredVitals, ageFromBirthDate, completeVitals } from '@/lib/clinical-inputs';
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { getCurrentUser, signOut, fetchAuthSession } from 'aws-amplify/auth';
+import { useNavigate } from "react-router-dom";
+import { useRequestedPatient } from "@/lib/patient-selection";
+import { useSignOut } from "@/hooks/use-sign-out";
+import { getCurrentUser, fetchAuthSession } from 'aws-amplify/auth';
 import {
     Search, FileText, Activity, Calendar, Clock,
     Save, Loader2, Brain, Thermometer, Heart,
     AlertTriangle, CheckCircle2, TrendingUp, User, ChevronLeft,
-    Image as ImageIcon, Plus, Server, Eye, Database, Upload, Lock,ScanLine
+    Image as ImageIcon, Plus, Server, Eye, Database, Upload, Lock
 } from "lucide-react";
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { ListLoadError } from "@/components/ListLoadError";
+import listFailures from "@/content/list-failures.json";
 import { Button } from "@/components/ui/button";
+import { controlLabels, labelFor } from "@/lib/control-labels";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { appointmentStatusLabel } from "@/lib/appointment-content";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api";
+import { api, serviceMessage } from "@/lib/api";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 
 export default function PatientRecords() {
     const navigate = useNavigate();
-    const [searchParams, setSearchParams] = useSearchParams();
+    const requestedPatientId = useRequestedPatient();
     const { toast } = useToast();
 
     // --- STATE ---
@@ -35,8 +42,13 @@ export default function PatientRecords() {
     // Data Storage
     const [allAppointments, setAllAppointments] = useState<any[]>([]); // Full History
     const [patientList, setPatientList] = useState<any[]>([]); // Unique Sidebar List
-    const [selectedPatientId, setSelectedPatientId] = useState<string | null>(searchParams.get("patientId"));
+    const [selectedPatientId, setSelectedPatientId] = useState<string | null>(requestedPatientId);
     const [selectedPatientProfile, setSelectedPatientProfile] = useState<any>(null); // Details (DOB, Email)
+
+    // What could not be read must not look empty.
+    const [patientsFailed, setPatientsFailed] = useState(false);
+    const [documentsState, setDocumentsState] = useState<'loading' | 'ready' | 'failed'>('loading');
+    const [detailsFailed, setDetailsFailed] = useState(false);
 
     // UI State
     const [searchQuery, setSearchQuery] = useState("");
@@ -54,7 +66,6 @@ export default function PatientRecords() {
     const [isUploading, setIsUploading] = useState(false);
     const vaultInputRef = useRef<HTMLInputElement>(null);
     const [noteTitle, setNoteTitle] = useState("");
-    const dicomInputRef = useRef<HTMLInputElement>(null);
 
     const [selectedNote, setSelectedNote] = useState<any>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -108,7 +119,7 @@ export default function PatientRecords() {
             if (uniqueIds.length > 0) {
                 // Fetch all profiles in parallel
                 const profilePromises = uniqueIds.map(pid =>
-                    api.get(`/register-patient?id=${pid}`).catch(() => null)
+                    api.get(`/patients/${encodeURIComponent(pid)}`).catch(() => null)
                 );
                 const profiles = await Promise.all(profilePromises);
 
@@ -127,11 +138,13 @@ export default function PatientRecords() {
             }
 
             setPatientList(Array.from(uniqueMap.values()));
+            setPatientsFailed(false);
 
             // ❌ DELETED THE DUPLICATE LOGIC BLOCK THAT WAS HERE ❌
 
         } catch (e) {
-            console.error("Load Error", e);
+            console.error("Load Error", errorName(e));
+            setPatientsFailed(true);
             toast({ variant: "destructive", title: "Connection Error", description: "Failed to load records." });
         } finally {
             setIsLoading(false);
@@ -143,14 +156,17 @@ export default function PatientRecords() {
         const version = ++detailsVersion.current;
         const current = () => version === detailsVersion.current && selectedIdRef.current === pid;
         const [profile, documents, measurements] = await Promise.allSettled([
-            api.get(`/register-patient?id=${encodeURIComponent(pid)}`),
-            api.post('/ehr', { action: 'list_records', patientId: pid }),
+            api.get(`/patients/${encodeURIComponent(pid)}`),
+            api.post('/ehr', { action: 'list_records', patientId: pid }, { reads: true }),
             api.get(`/vitals?patientId=${encodeURIComponent(pid)}`),
         ]);
         if (!current()) return;
         const patient = profile.status === 'fulfilled' ? profile.value : null;
         const files = documents.status === 'fulfilled' && Array.isArray(documents.value) ? documents.value : [];
         const data = measurements.status === 'fulfilled' ? measurements.value : null;
+        const documentsRead = documents.status === 'fulfilled' && Array.isArray(documents.value);
+        setDocumentsState(documentsRead ? 'ready' : 'failed');
+        setDetailsFailed(!documentsRead || profile.status === 'rejected' || measurements.status === 'rejected');
         setSelectedPatientProfile(patient);
         setRecords([...files].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
         setVitals({ ...parseMeasuredVitals(data?.vitals), age: ageFromBirthDate(patient?.dob) });
@@ -160,6 +176,8 @@ export default function PatientRecords() {
     useLayoutEffect(() => {
         detailsVersion.current++;
         setSelectedPatientProfile(null);
+        setDocumentsState('loading');
+        setDetailsFailed(false);
         setRecords([]);
         setVitals(emptyVitals());
         setPredictionResult(null);
@@ -175,15 +193,11 @@ export default function PatientRecords() {
     }, [selectedPatientId, loadPatientDetails]);
 
     useEffect(() => {
-        if (selectedPatientId && searchParams.get('patientId') !== selectedPatientId) {
-            setSearchParams({ patientId: selectedPatientId });
-        }
-    }, [selectedPatientId, searchParams, setSearchParams]);
+        // Kept with this history entry, so a reload opens the same patient.
+        if (requestedPatientId !== selectedPatientId) navigate('/patient-records', { replace: true, state: selectedPatientId ? { patientId: selectedPatientId } : null });
+    }, [selectedPatientId, requestedPatientId, navigate]);
 
-    const handleLogout = async () => {
-        await signOut();
-        navigate("/");
-    };
+    const handleLogout = useSignOut();
 
     // --- 3. FILTER LISTS ---
     const filteredPatients = patientList.filter(p =>
@@ -217,6 +231,8 @@ export default function PatientRecords() {
 
             toast({ title: "Securely Saved", description: "Note encrypted and added to history." });
 
+            // The doctor may be writing about another patient by now.
+            if (selectedIdRef.current !== selectedPatientId) return;
             // 🟢 Reset UI
             setNoteText("");
             setNoteTitle("");
@@ -276,8 +292,8 @@ export default function PatientRecords() {
             } else { throw new Error("Prediction API Failed"); }
         } catch (err) {
             if (!current()) return;
-            console.error(err);
-            toast({ variant: "destructive", title: "AI Error", description: "Failed to run predictive model." });
+            console.error("Prediction failed", errorName(err));
+            toast({ variant: "destructive", title: "AI Error", description: serviceMessage(err) ?? "Failed to run predictive model." });
         } finally { if (current()) setIsAnalyzing(false); }
     };
 
@@ -289,30 +305,6 @@ export default function PatientRecords() {
         if (r === "CRITICAL" || r === "HIGH") return "bg-red-500 hover:bg-red-600";
         if (r === "MODERATE") return "bg-orange-500 hover:bg-orange-600";
         return "bg-green-500 hover:bg-green-600";
-    };
-
-    const handleDicomUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || !e.target.files[0] || !selectedPatientId) return;
-    const file = e.target.files[0];
-    
-    setIsUploading(true);
-    toast({ title: "Clinical Upload", description: "Processing scan via DICOM engine..." });
-
-    try {
-        const formData = new FormData();
-        formData.append('dicom', file);
-
-        // 🟢 Routed to Doctor Service via updated api.ts
-        await api.post('/upload-scan', formData);
-
-        toast({ title: "Success", description: "Imaging study added to patient EHR." });
-        loadPatientDetails(selectedPatientId);
-    } catch (error) {
-        toast({ variant: "destructive", title: "Error", description: "Scan processing failed." });
-    } finally {
-        setIsUploading(false);
-        if (dicomInputRef.current) dicomInputRef.current.value = "";
-    }
     };
 
     // 🟢 ADD THIS FUNCTION:
@@ -327,6 +319,8 @@ export default function PatientRecords() {
                 patientId: selectedPatientId,
                 fileName: file.name,
                 fileType: file.type,
+                // T8-50: the size is signed into the upload link, so the store refuses a different or oversized body.
+                fileSize: file.size,
                 doctorId: doctorProfile.doctorId
             });
 
@@ -381,7 +375,7 @@ export default function PatientRecords() {
                 action: "get_view_url",
                 s3Key: s3Key,
                 doctorId: doctorProfile.doctorId // 🟢 SEND DOCTOR ID
-            });
+            }, { reads: true });
 
             // const data = await res.json();
 
@@ -395,7 +389,7 @@ export default function PatientRecords() {
                 throw new Error("No URL returned");
             }
         } catch (error) {
-            console.error("View Error:", error);
+            console.error("View Error:", errorName(error));
             toast({ variant: "destructive", title: "Access Denied", description: error.message });
         }
     };
@@ -423,6 +417,7 @@ export default function PatientRecords() {
                         <div className="relative">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                             <Input
+                                aria-label={controlLabels.findPatient}
                                 placeholder="Find patient..."
                                 className="pl-9 bg-slate-50"
                                 value={searchQuery}
@@ -431,22 +426,25 @@ export default function PatientRecords() {
                         </div>
                     </div>
                     <div className="flex-1 overflow-y-auto">
+                        {patientsFailed && <div className="p-4"><ListLoadError message={listFailures.patients} retryLabel={listFailures.retry} busy={isLoading} onRetry={() => { setIsLoading(true); void loadData(); }} /></div>}
                         {isLoading ? (
                             <div className="p-4 space-y-3">
                                 <div className="h-12 bg-muted animate-pulse rounded" />
                                 <div className="h-12 bg-muted animate-pulse rounded" />
                             </div>
-                        ) : filteredPatients.length === 0 ? (
+                        ) : filteredPatients.length === 0 ? patientsFailed ? null : (
                             <div className="p-8 text-center text-muted-foreground text-sm">
                                 No patients found in records.
                             </div>
                         ) : (
                             filteredPatients.map((p) => (
-                                <div
+                                <button
+                                    type="button"
                                     key={p.id}
                                     onClick={() => setSelectedPatientId(p.id)}
+                                    aria-current={selectedPatientId === p.id ? "true" : undefined}
                                     className={cn(
-                                        "p-4 flex items-center gap-3 cursor-pointer border-l-4 transition-all hover:bg-white border-b border-b-slate-100",
+                                        "w-full text-left p-4 flex items-center gap-3 cursor-pointer border-l-4 transition-all hover:bg-white border-b border-b-slate-100",
                                         selectedPatientId === p.id
                                             ? "bg-white border-l-primary shadow-sm"
                                             : "border-l-transparent"
@@ -461,10 +459,10 @@ export default function PatientRecords() {
                                         </AvatarFallback>
                                     </Avatar>
                                     <div className="flex-1 min-w-0">
-                                        <h4 className="font-semibold text-sm text-slate-900">{p.name}</h4>
+                                        <p className="font-semibold text-sm text-slate-900">{p.name}</p>
                                         <p className="text-[10px] text-muted-foreground">Last: {new Date(p.lastVisit).toLocaleDateString()}</p>
                                     </div>
-                                </div>
+                                </button>
                             ))
                         )}
                     </div>
@@ -485,6 +483,7 @@ export default function PatientRecords() {
                                         variant="ghost"
                                         size="icon"
                                         className="md:hidden -ml-3"
+                                        aria-label={controlLabels.backToPatients}
                                         onClick={() => setSelectedPatientId(null)}
                                     >
                                         <ChevronLeft className="h-5 w-5" />
@@ -515,6 +514,7 @@ export default function PatientRecords() {
 
                             {/* TABS INTERFACE */}
                             <div className="flex-1 p-6 overflow-y-auto">
+                                {detailsFailed && <ListLoadError message={listFailures.patientDetails} retryLabel={listFailures.retry} busy={false} onRetry={() => void loadPatientDetails(selectedPatientId)} />}
                                 <Tabs defaultValue="clinical-notes" className="space-y-6">
                                     <TabsList className="bg-slate-100 p-1">
                                         <TabsTrigger value="documents" className="gap-2"><Server className="h-4 w-4" /> Documents</TabsTrigger>
@@ -574,19 +574,11 @@ export default function PatientRecords() {
                                                 </div>
                                                 <div>
     <input type="file" ref={vaultInputRef} className="hidden" onChange={handleDoctorUpload} />
-    {/* 🟢 NEW DICOM INPUT */}
-    <input type="file" ref={dicomInputRef} className="hidden" accept=".dcm" onChange={handleDicomUpload} />
     
     <div className="flex gap-2">
         <Button size="sm" variant="outline" onClick={() => vaultInputRef.current?.click()} disabled={isUploading}>
             {isUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4 mr-2" />}
             Add Document
-        </Button>
-
-        {/* 🟢 NEW DICOM BUTTON */}
-        <Button size="sm" onClick={() => dicomInputRef.current?.click()} disabled={isUploading} className="bg-indigo-600">
-            {isUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanLine className="h-4 w-4 mr-2" />}
-            Upload Scan
         </Button>
     </div>
 </div>
@@ -594,7 +586,7 @@ export default function PatientRecords() {
                                             <CardContent>
                                                 {records.length === 0 ? (
                                                     <div className="text-center py-12 text-muted-foreground border-2 border-dashed rounded-xl bg-white/50">
-                                                        <p>No documents found for this patient.</p>
+                                                        <p>{documentsState === 'ready' ? "No documents found for this patient." : documentsState === 'failed' ? listFailures.patientDocuments : <Loader2 aria-hidden="true" className="mx-auto h-5 w-5 animate-spin" />}</p>
                                                     </div>
                                                 ) : (
                                                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -604,7 +596,7 @@ export default function PatientRecords() {
                                                                 {/* 🟢 CHANGE START: SMART ICON LOGIC */}
                                                                 <div className="aspect-square bg-slate-50 rounded-lg flex items-center justify-center mb-2">
                                                                     {doc.type === 'NOTE' ? (
-                                                                        <FileText className="h-8 w-8 text-amber-600" />
+                                                                        <FileText className="h-8 w-8 text-amber-700" />
                                                                     ) : doc.fileType?.includes("image") ? (
                                                                         <ImageIcon className="h-8 w-8 text-blue-400" />
                                                                     ) : (
@@ -621,7 +613,7 @@ export default function PatientRecords() {
                                                                 <p className="text-[10px] text-muted-foreground">{new Date(doc.createdAt).toLocaleDateString()}</p>
                                                                 {/* Open Button */}
                                                                 <div
-                                                                    className="absolute inset-0 bg-black/5 rounded-xl opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity cursor-pointer"
+                                                                    className="absolute inset-0 bg-black/5 rounded-xl opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center justify-center transition-opacity cursor-pointer"
                                                                     onClick={() => {
     if (doc.type === 'NOTE') {
         setSelectedNote(doc);
@@ -636,11 +628,11 @@ export default function PatientRecords() {
 }}
                                                                 >
                                                                     {isApproved ? (
-                                                                        <Button variant="secondary" size="icon" className="h-8 w-8 rounded-full shadow-sm">
+                                                                        <Button variant="secondary" size="icon" className="h-8 w-8 rounded-full shadow-sm" aria-label={labelFor('openItem', doc.resource?.description || doc.fileName || doc.type)}>
                                                                             <Eye className="h-4 w-4" />
                                                                         </Button>
                                                                     ) : (
-                                                                        <Button variant="destructive" size="icon" className="h-8 w-8 rounded-full shadow-sm">
+                                                                        <Button variant="destructive" size="icon" className="h-8 w-8 rounded-full shadow-sm" aria-label={labelFor('openRestricted', doc.resource?.description || doc.fileName || doc.type)}>
                                                                             <Lock className="h-4 w-4" />
                                                                         </Button>
                                                                     )}
@@ -671,7 +663,7 @@ export default function PatientRecords() {
                                                                         {new Date(apt.timeSlot).toLocaleDateString()} at {new Date(apt.timeSlot).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                                                     </p>
                                                                 </div>
-                                                                <Badge variant="outline">{apt.status}</Badge>
+                                                                <Badge variant="outline">{appointmentStatusLabel(apt.status)}</Badge>
                                                             </div>
                                                             {apt.notes && <p className="mt-2 text-sm text-slate-700">{apt.notes}</p>}
                                                         </CardContent>
@@ -772,7 +764,7 @@ export default function PatientRecords() {
                                                                 onClick={() => handleRunPrediction("NO_SHOW")}
                                                                 disabled={isAnalyzing || !completeVitals(vitals)}
                                                             >
-                                                                <Clock className="h-4 w-4 mr-2 text-orange-500" />
+                                                                <Clock className="h-4 w-4 mr-2 text-orange-700" />
                                                                 No-Show Probability
                                                             </Button>
                                                         </div>
@@ -828,7 +820,7 @@ export default function PatientRecords() {
                                                         <Brain className="h-12 w-12 mx-auto mb-3 text-slate-300" />
                                                         <p className="font-medium text-slate-500">Clinical Decision Support</p>
                                                         {!completeVitals(vitals) ? (
-                                                            <Badge variant="outline" className="mt-2 text-orange-500 border-orange-200">
+                                                            <Badge variant="outline" className="mt-2 text-orange-700 border-orange-200">
                                                                 Measurements incomplete
                                                             </Badge>
                                                         ) : (
@@ -860,7 +852,7 @@ export default function PatientRecords() {
                     <DialogContent className="max-w-2xl">
                         <DialogHeader>
                             <DialogTitle className="flex items-center gap-2">
-                                <FileText className="h-5 w-5 text-amber-500" />
+                                <FileText className="h-5 w-5 text-amber-700" />
                                 {selectedNote.resource?.description || selectedNote.fileName || "Clinical Note"}
                             </DialogTitle>
                             <DialogDescription>

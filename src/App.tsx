@@ -1,16 +1,20 @@
 import privacyNotices from '@/content/privacy-notices.json';
+import { idleSignOutMs } from '@/lib/session-policy';
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, HashRouter, Routes, Route, Outlet, Navigate, useNavigate, useLocation } from "react-router-dom";
+import { BrowserRouter, HashRouter, Routes, Route, Outlet, Navigate, useLocation } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import shellContent from "./content/application-shell.json";
 import { getGdprConsent, type GdprConsent } from "./lib/consent";
 import { PushInitializer } from './components/app/PushInitializer';
-import { signOut } from 'aws-amplify/auth';
-import { clearAllSensitive } from "./lib/secure-storage";
+import { useReservedBottomSpace } from './hooks/use-reserved-bottom-space';
+import { useSignOut } from './hooks/use-sign-out';
+import { SigningOutGate } from './components/app/SigningOutGate';
+import { sessionAccess } from './lib/session-identity';
+import { noteSessionActivity } from "./lib/signed-in-client";
 
 // Page Imports
 import { isJourneyApplicationPath } from './config/journey-routing';
@@ -62,6 +66,7 @@ import { CheckoutProvider } from "./context/CheckoutContext";
 import { SubscriptionProvider } from "./context/SubscriptionContext";
 import { VerifiedSession, VerifiedRole as RoleGuard } from "./context/VerifiedSession";
 import { ChatWidget } from "./components/chat/ChatWidget";
+import { IsolatedFeature } from "./components/IsolatedFeature";
 
 const Router = Capacitor.isNativePlatform() ? HashRouter : BrowserRouter;
 const queryClient = new QueryClient();
@@ -74,6 +79,8 @@ const GdprBanner = () => {
   const [showCustomize, setShowCustomize] = useState(false);
   const [functional, setFunctional] = useState(false);
   const [analytics, setAnalytics] = useState(false);
+  const banner = useRef<HTMLDivElement>(null);
+  useReservedBottomSpace(banner, !consent);
 
   if (consent) return null;
 
@@ -85,11 +92,11 @@ const GdprBanner = () => {
   };
 
   return (
-    <div className="fixed bottom-0 w-full z-[9999]">
+    <div ref={banner} className="fixed bottom-0 w-full z-[9999]">
       <div className="mx-4 mb-4 sm:mx-6 sm:mb-6 max-w-2xl sm:ml-auto">
         <div className="rounded-2xl bg-foreground/95 backdrop-blur-xl text-background p-5 shadow-elevated border border-white/10">
           <p className="text-sm mb-4 text-background/80 leading-relaxed">
-            {privacyNotices.cookieStorage}
+            {privacyNotices.cookieStorage}{' '}
             See our <a href="/privacy-policy" className="underline text-primary-foreground/90 hover:text-primary-foreground">Privacy Policy</a>.
           </p>
           {showCustomize ? (
@@ -119,9 +126,12 @@ const GdprBanner = () => {
                 Accept Selected
               </button>
             )}
-            <button onClick={() => saveConsent(true, true)} className="bg-accent px-5 py-2.5 rounded-xl font-semibold text-sm text-accent-foreground shadow-sm hover:shadow-md transition-all">
-              Accept All
-            </button>
+            {/* Refusing takes one click and looks the same as accepting. */}
+            {([[privacyNotices.essentialOnly, false], [privacyNotices.acceptAll, true]] as const).map(([label, optional]) => (
+              <button key={label} onClick={() => saveConsent(optional, optional)} className="bg-accent px-5 py-2.5 rounded-xl font-semibold text-sm text-accent-foreground shadow-sm hover:shadow-md transition-all">
+                {label}
+              </button>
+            ))}
           </div>
         </div>
       </div>
@@ -132,8 +142,9 @@ const GdprBanner = () => {
 // =========================================================================
 // 🏥 HIPAA GUARD: 15-Min Auto-Logout & Tab Blur Visual Privacy
 // =========================================================================
+const idleState = { message: sessionAccess.idleMessage };
 const HipaaGuard = ({ children }: { children: React.ReactNode }) => {
-  const navigate = useNavigate();
+  const endIdleSession = useSignOut(sessionAccess.loginPath, idleState);
   const [isBlurred, setIsBlurred] = useState(false);
 
   // 1. Tab Blur (Visual Privacy)
@@ -145,28 +156,17 @@ const HipaaGuard = ({ children }: { children: React.ReactNode }) => {
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, []);
 
-  // 2. 15-Minute Auto Logout (Session Security)
+  // 2. Idle sign-out (Session Security): the limit is a validated setting (T7-24, src/config/session-policy.json).
   useEffect(() => {
-    let timeoutId: NodeJS.Timeout;
-    const INACTIVITY_LIMIT = 15 * 60 * 1000; // 15 minutes
+    let timeoutId: ReturnType<typeof setTimeout>;
+    const INACTIVITY_LIMIT = idleSignOutMs();
 
     const resetTimer = () => {
       clearTimeout(timeoutId);
-      timeoutId = setTimeout(async () => { // 🟢 Make this async
-        try {
-          // 🟢 CRITICAL FIX: Tell AWS to end the session
-          await signOut(); 
-          console.log("Session inactivity timeout");
-        } catch (error) {
-          console.error("Error signing out:", error);
-        }
-
-        // ─── SECURE STORAGE FIX: Use centralized cleanup ───
-        clearAllSensitive();
+      noteSessionActivity();
+      timeoutId = setTimeout(() => {
+        void endIdleSession();
         localStorage.removeItem('userRegion');
-        
-        // Redirect
-        navigate('/auth', { replace: true, state: { message: 'Session expired due to inactivity.' } });
       }, INACTIVITY_LIMIT);
     };
 
@@ -178,7 +178,7 @@ const HipaaGuard = ({ children }: { children: React.ReactNode }) => {
       clearTimeout(timeoutId);
       events.forEach(event => window.removeEventListener(event, resetTimer));
     };
-  }, [navigate]);
+  }, [endIdleSession]);
 
   return (
     <div style={{ 
@@ -229,13 +229,14 @@ const AppContent = () => {
         {/* Patient Features */}
         <Route path="/patient-dashboard" element={<RoleGuard allowedRoles={['patient']}><PatientDashboard /></RoleGuard>} />
         <Route path="/billing" element={<RoleGuard allowedRoles={['patient']}><Billing /></RoleGuard>} />
-        <Route path="/subscription" element={<Subscription />} />
-        <Route path="/appointments" element={<Appointments />} />
-        <Route path="/consultation" element={<ConsultationRoom />} />
+        <Route path="/subscription" element={<RoleGuard allowedRoles={['patient']}><Subscription /></RoleGuard>} />
+        <Route path="/appointments" element={<RoleGuard allowedRoles={['patient']}><Appointments /></RoleGuard>} />
+        <Route path="/consultation" element={<RoleGuard allowedRoles={['patient', 'doctor']}><ConsultationRoom /></RoleGuard>} />
         <Route path="/symptom-checker" element={<RoleGuard allowedRoles={['patient']}><SymptomChecker /></RoleGuard>} />
         <Route path="/healthRecords" element={<RoleGuard allowedRoles={['patient']}><HealthRecords /></RoleGuard>} />
-        <Route path="/pharmacy" element={<Pharmacy />} />
-        <Route path="/pharmacy/scan" element={<PharmacyScanner />} />
+        <Route path="/pharmacy" element={<RoleGuard allowedRoles={['patient']}><Pharmacy /></RoleGuard>} />
+        {/* Only an approved clinician may record a pickup. */}
+        <Route path="/pharmacy/scan" element={<RoleGuard allowedRoles={['doctor']}><PharmacyScanner /></RoleGuard>} />
         <Route path="/patient/messages" element={<RoleGuard allowedRoles={['patient']}><Messages /></RoleGuard>} />
         <Route path="/patient/settings" element={<RoleGuard allowedRoles={['patient']}><Settings /></RoleGuard>} />
 
@@ -278,7 +279,7 @@ const AppContent = () => {
 const ApplicationExtras = () => {
   const { pathname } = useLocation();
   if (isJourneyApplicationPath(pathname)) return null;
-  return <><GdprBanner />{!shellContent.routesWithoutFloatingChat.includes(pathname) && <ChatWidget />}</>;
+  return <><GdprBanner />{!shellContent.routesWithoutFloatingChat.includes(pathname) && <IsolatedFeature><ChatWidget /></IsolatedFeature>}</>;
 };
 
 const App = () => (
@@ -286,9 +287,12 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
-      <Router>
-        <AppContent />
-        <ApplicationExtras />
+      {/* Otherwise the page a person left, or signed out from, stays until the next one has loaded. */}
+      <Router useTransitions={false}>
+        <SigningOutGate>
+          <AppContent />
+          <ApplicationExtras />
+        </SigningOutGate>
       </Router>
     </TooltipProvider>
   </QueryClientProvider>

@@ -3,15 +3,21 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Check } from 'lucide-react';
 import { PlanDisplay } from '@/lib/subscription';
+import membershipCopy from '@/content/membership';
+import { planChangeContent } from '@/lib/plan-change';
 
 interface PlanCardProps {
     plan: PlanDisplay;
     currentPlanId?: string;
+    /** The plan was chosen before, but its first payment never succeeded. */
+    unpaid?: boolean;
+    /** The member's plan cannot be changed now; the page says why. */
+    changeBlocked?: boolean;
     onSelect: (planId: string) => void;
     isLoading?: boolean;
 }
 
-export function PlanCard({ plan, currentPlanId, onSelect, isLoading }: PlanCardProps) {
+export function PlanCard({ plan, currentPlanId, unpaid = false, changeBlocked = false, onSelect, isLoading }: PlanCardProps) {
     const isCurrent = currentPlanId === plan.id;
     const isFree = plan.id === 'free';
 
@@ -58,20 +64,20 @@ export function PlanCard({ plan, currentPlanId, onSelect, isLoading }: PlanCardP
 
                 {isCurrent ? (
                     <Button variant="outline" className="w-full rounded-xl" disabled>
-                        Current Plan
+                        {membershipCopy.currentPlan}
                     </Button>
                 ) : isFree ? (
                     <Button variant="outline" className="w-full rounded-xl" disabled>
                         Default
                     </Button>
-                ) : (
+                ) : changeBlocked ? null : (
                     <Button
                         className={`w-full rounded-xl ${plan.highlighted ? 'bg-accent text-accent-foreground' : ''}`}
                         variant={plan.highlighted ? 'default' : 'outline'}
                         onClick={() => onSelect(plan.id)}
                         disabled={isLoading}
                     >
-                        {currentPlanId && currentPlanId !== 'free' ? 'Switch Plan' : 'Subscribe'}
+                        {unpaid ? membershipCopy.payForPlan : currentPlanId && currentPlanId !== 'free' ? planChangeContent.switchPlan : 'Subscribe'}
                     </Button>
                 )}
             </CardContent>

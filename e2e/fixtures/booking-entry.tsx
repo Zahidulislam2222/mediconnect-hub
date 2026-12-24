@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { AppointmentBookingForm } from '@/components/appointments/AppointmentBookingForm';
 import '@/index.css';
 
@@ -13,4 +14,4 @@ function Fixture() {
     <output aria-label="Test booking result">{result}</output>
   </main>;
 }
-createRoot(document.getElementById('root')!).render(<Fixture />);
+createRoot(document.getElementById('root')!).render(<MemoryRouter useTransitions={false}><Fixture /></MemoryRouter>);

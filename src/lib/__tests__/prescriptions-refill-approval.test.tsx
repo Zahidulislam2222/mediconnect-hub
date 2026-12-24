@@ -60,7 +60,15 @@ describe('doctor approval of a legacy refill request', () => {
     answer.resolve({ message: 'ignored', ...outcome });
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ title, description: template.replace('{medication}', 'test-med') }));
     expect(screen.queryByText('Refill Requested')).not.toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /active/i })).toHaveTextContent('Active (1)');
+    if (outcome.status === 'PENDING') {
+      // T3-12: a billed refill stays a refill request awaiting payment; the doctor may deny or cancel it, never approve.
+      expect(screen.getByText(copy.refillAwaitingPayment)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: copy.denyRefill })).toBeEnabled();
+      expect(screen.getByRole('tab', { name: /active/i })).toHaveTextContent('Active (0)');
+    } else {
+      expect(screen.getByRole('tab', { name: /active/i })).toHaveTextContent('Active (1)');
+    }
   });
 
   it.each([400, 403, 409])('shows the service reason for a %i rejection, and keeps the request', async code => {

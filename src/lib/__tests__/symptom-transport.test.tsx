@@ -57,10 +57,10 @@ it('aborts profile authentication before it can dispatch after unmount', async (
   await act(async () => { auth.resolve(session); }); expect(mocks.fetch).not.toHaveBeenCalled();
 });
 
-it('does not navigate when provider sign-out resolves after unmount', async () => {
+it('finishes a sign-out that was still running when the page was left', async () => {
   const view = await open(); const logout = deferred<void>(); mocks.logout.mockReturnValueOnce(logout.promise);
   fireEvent.click(screen.getByText('Sign out test')); view.unmount();
-  await act(async () => { logout.resolve(); }); expect(mocks.navigate).not.toHaveBeenCalled();
+  await act(async () => { logout.resolve(); }); expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith('/auth', { replace: true });
 });
 
 it('survives strict effect cleanup and renders only an explicit available response', async () => {
@@ -82,13 +82,12 @@ it('dispatches only one assessment during repeated submissions', async () => {
   expect(mocks.session).toHaveBeenCalledTimes(2); expect(mocks.fetch).toHaveBeenCalledTimes(2);
 });
 
-it('deduplicates pending sign-out but allows a retry after provider failure', async () => {
+it('sends one sign-out while it is pending and reaches the sign-in page after a provider failure', async () => {
   await open(); let reject!: (reason: Error) => void;
   mocks.logout.mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail; }));
   act(() => { screen.getByText('Sign out test').click(); screen.getByText('Sign out test').click(); });
   expect(mocks.logout).toHaveBeenCalledTimes(1);
   await act(async () => { reject(new Error('Synthetic failure')); });
-  fireEvent.click(screen.getByText('Sign out test'));
   await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
-  expect(mocks.logout).toHaveBeenCalledTimes(2);
+  expect(mocks.logout).toHaveBeenCalledTimes(1);
 });

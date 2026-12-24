@@ -1,6 +1,10 @@
 import React from "react";
 import { User, Mail, Phone, MapPin, Camera, Lock } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { controlLabels } from "@/lib/control-labels";
+import { useLocation } from "react-router-dom";
+import { BirthDateField } from "@/components/profile/BirthDateField";
+import { birthDateContent, birthDateFieldId } from "@/lib/birth-date";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -13,6 +17,7 @@ interface ProfileInformationCardProps {
     phone: string;
     address: string;
     avatar: string;
+    birthDate: string;
   };
   setFormData: React.Dispatch<React.SetStateAction<any>>;
   userRole: "patient" | "doctor";
@@ -27,7 +32,8 @@ export const ProfileInformationCard: React.FC<ProfileInformationCardProps> = ({
   fileInputRef,
   handleFileChange,
 }) => {
-  
+  const { hash } = useLocation();
+
   // FHIR-compliant Initials Helper
   const getInitials = (name: string) => {
     if (!name) return userRole === "doctor" ? "DR" : "PT";
@@ -62,13 +68,14 @@ export const ProfileInformationCard: React.FC<ProfileInformationCardProps> = ({
                 {getInitials(formData.name)}
               </AvatarFallback>
             </Avatar>
-            <div
+            <button
+              type="button"
+              aria-label={controlLabels.changePhoto}
               className="absolute bottom-0 right-0 p-2 bg-primary text-white rounded-full shadow-md cursor-pointer hover:bg-primary/90 transition-transform active:scale-95 z-10"
               onClick={() => fileInputRef.current?.click()}
-              title="Change Photo"
             >
-              <Camera className="h-4 w-4" />
-            </div>
+              <Camera aria-hidden="true" className="h-4 w-4" />
+            </button>
             <input
               type="file"
               ref={fileInputRef}
@@ -80,8 +87,7 @@ export const ProfileInformationCard: React.FC<ProfileInformationCardProps> = ({
           <div className="space-y-1">
             <h3 className="font-medium text-lg">Profile Picture</h3>
             <p className="text-sm text-muted-foreground">
-              JPG or PNG. Max size 2MB. <br />
-              <span className="text-xs italic text-primary/70">Secure regional storage active.</span>
+              JPG or PNG. Max size 2MB.
             </p>
           </div>
         </div>
@@ -149,6 +155,11 @@ export const ProfileInformationCard: React.FC<ProfileInformationCardProps> = ({
               />
             </div>
           </div>
+
+          {/* Date of birth - FHIR: Patient.birthDate */}
+          {userRole === "patient" && <BirthDateField id={birthDateFieldId} label={birthDateContent.label} why={birthDateContent.whyInSettings}
+            value={formData.birthDate} focusOnOpen={hash === `#${birthDateFieldId}`}
+            onChange={(birthDate) => setFormData({ ...formData, birthDate })} />}
         </div>
       </CardContent>
     </Card>

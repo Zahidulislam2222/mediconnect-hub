@@ -6,6 +6,8 @@ import { HttpResponseError } from './api';
 
 const text = z.string().min(1);
 export const nativeMfaContent = z.object({ completeEndpoint: z.string().regex(/^\/[A-Za-z0-9/_-]+$/),
+  // The service has no completion route yet (Phase 7 route check, 2026-12-22); true only once it is deployed.
+  stepUpAvailable: z.boolean(), unavailableTitle: text, unavailableDescription: text,
   title: text, description: text, passwordLabel: text, codeLabel: text, continueLabel: text,
   verifyLabel: text, cancelLabel: text, error: text, verifiedTitle: text, verifiedDescription: text, stepUpCode: text,
 }).strict().parse(rawContent);
@@ -14,7 +16,7 @@ const COGNITO_INITIATE_AUTH = 'AWSCognitoIdentityProviderService.InitiateAuth';
 const COGNITO_PASSWORD_FLOW = 'USER_PASSWORD_AUTH';
 const COGNITO_TOTP_CHALLENGE = 'SOFTWARE_TOKEN_MFA';
 const challenge = z.object({ ChallengeName: z.literal(COGNITO_TOTP_CHALLENGE), Session: z.string().min(20).max(2048),
-  AuthenticationResult: z.undefined(),
+  AuthenticationResult: z.undefined().optional(),
 });
 export function isMfaStepUpRequired(error: unknown): boolean {
   return error instanceof HttpResponseError && error.status === 403 &&

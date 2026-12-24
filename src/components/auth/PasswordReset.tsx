@@ -1,5 +1,6 @@
 import React from "react";
 import { KeyRound, Mail, Loader2, CheckCircle2 } from "lucide-react";
+import { PasswordRules } from "@/components/auth/PasswordRules";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -111,6 +112,8 @@ export const PasswordReset: React.FC<PasswordResetProps> = ({
               <Label htmlFor="new-password">Enter New Password</Label>
               <Input 
                 id="new-password"
+                autoComplete="new-password"
+                aria-describedby="new-password-rules"
                 type="password" 
                 value={newPassword} 
                 onChange={(e) => setNewPassword(e.target.value)} 
@@ -118,6 +121,7 @@ export const PasswordReset: React.FC<PasswordResetProps> = ({
                 className="bg-slate-50/50"
                 placeholder="••••••••"
               />
+              <PasswordRules id="new-password-rules" />
             </div>
 
             <div className="space-y-3">

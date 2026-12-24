@@ -1,0 +1,5 @@
+{
+  "suspended": "{count} suspended",
+  "notApproved": "{count} not reviewed or refused",
+  "loading": "Loading..."
+}

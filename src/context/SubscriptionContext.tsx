@@ -9,8 +9,10 @@
 import React, { createContext, useContext, useState, useLayoutEffect, useRef, useCallback, ReactNode } from 'react';
 import { subscriptionApi, SubscriptionInfo } from '@/lib/subscription';
 import { SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
+import { planConfirmed } from '@/lib/unconfirmed-payment';
 import { useVerifiedSession } from '@/context/VerifiedSession';
 import { Hub } from 'aws-amplify/utils';
+import { endsSession } from '@/lib/end-identity-session';
 import paymentCopy from '@/content/payment';
 import { subscriptionPlanName } from '@/content/subscription-plans';
 
@@ -62,6 +64,7 @@ export const SubscriptionProvider: React.FC<{ children: ReactNode }> = ({ childr
             const data = await subscriptionApi.getStatus();
             if (!current()) return false;
             if (!data) throw new Error('MISSING_SUBSCRIPTION_STATUS');
+            if (data.status === 'active') planConfirmed(data.planId);
             setSubscription(data);
             return data;
         } catch {
@@ -89,7 +92,7 @@ export const SubscriptionProvider: React.FC<{ children: ReactNode }> = ({ childr
         setIsLoading(false);
         setError(null);
         const unsubscribe = Hub.listen('auth', ({ payload }) => {
-            if (payload.event === 'signedOut' || payload.event === 'tokenRefresh_failure' || payload.event === 'signedIn') invalidate();
+            if (endsSession(payload) || payload.event === 'signedIn') invalidate();
         });
         window.addEventListener(SESSION_CLEARED_EVENT, invalidate);
         void refresh();

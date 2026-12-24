@@ -6,8 +6,8 @@ import { CMS_UPLOAD_PATH_PREFIX, CMS_WEB_LINK_PROTOCOLS } from '@/lib/cms-protoc
 
 export type CmsNode = { type: string; text?: string; children?: CmsNode[]; bold?: boolean; italic?: boolean;
   underline?: boolean; strikethrough?: boolean; code?: boolean; level?: number; format?: string; url?: string;
-  image?: { url?: string; alternativeText?: string } };
-const node: z.ZodType<CmsNode, z.ZodTypeDef, unknown> = z.lazy(() => z.object({
+  image?: { url?: string; alternativeText?: string | null } };
+const node: z.ZodType<CmsNode, unknown> = z.lazy(() => z.object({
   type: z.enum(['text', 'paragraph', 'heading', 'list', 'list-item', 'link', 'quote', 'code', 'image']),
   text: z.string().optional(), children: z.array(node).optional(),
   bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.boolean().optional(),
@@ -39,6 +39,7 @@ function normalizeNode(value: CmsNode, base: string): CmsNode {
   const normalized = { ...value, children: value.children?.map(child => normalizeNode(child, base)) };
   if (value.image?.url) normalized.image = { ...value.image, url: mediaUrl(value.image.url, base) };
   if (value.type === 'link') {
+    if (!value.url) throw new Error('INVALID_CMS_LINK');
     const url = new URL(value.url, base);
     if (!CMS_WEB_LINK_PROTOCOLS.some(protocol => protocol === url.protocol) || url.username || url.password) throw new Error('INVALID_CMS_LINK');
     normalized.url = url.href;

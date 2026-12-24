@@ -15,7 +15,6 @@ interface MfaManagerProps {
   loading: boolean;
   handleMfaSetupConfirm: () => void;
   handleMfaVerifyCode: () => void;
-  handleSkip: () => void;
 }
 
 export const MfaManager: React.FC<MfaManagerProps> = ({
@@ -26,8 +25,7 @@ export const MfaManager: React.FC<MfaManagerProps> = ({
   setOtpValue,
   loading,
   handleMfaSetupConfirm,
-  handleMfaVerifyCode,
-  handleSkip
+  handleMfaVerifyCode
 }) => {
   const { toast } = useToast();
   
@@ -104,9 +102,6 @@ export const MfaManager: React.FC<MfaManagerProps> = ({
               {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "Verify & Enable MFA"}
             </Button>
 
-            <Button variant="ghost" className="w-full text-muted-foreground text-[10px]" onClick={handleSkip}>
-              Skip Verification (Demo Mode)
-            </Button>
           </CardContent>
         </Card>
       )}
@@ -145,9 +140,6 @@ export const MfaManager: React.FC<MfaManagerProps> = ({
               {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "Sign In Securely"}
             </Button>
 
-            <Button variant="ghost" className="w-full text-muted-foreground text-[10px]" onClick={handleSkip}>
-              Skip Verification (Demo Mode)
-            </Button>
           </CardContent>
         </Card>
       )}

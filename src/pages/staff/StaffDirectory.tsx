@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { signOut } from 'aws-amplify/auth';
+import { useSignOut } from '@/hooks/use-sign-out';
 import { Users, Search } from "lucide-react";
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
@@ -11,11 +11,14 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 import { getUser, clearAllSensitive } from "@/lib/secure-storage";
+import { ListLoadError } from "@/components/ListLoadError";
+import listFailures from "@/content/list-failures.json";
+import copy from "@/content/staff-directory.json";
 
 interface StaffMember {
     id: string;
-    name: string;
-    department: string;
+    name: string | null; // null when the staff service cannot read the stored (encrypted) name
+    department: string | null;
     status: string;
 }
 
@@ -25,6 +28,8 @@ export default function StaffDirectory() {
 
     const [isLoading, setIsLoading] = useState(true);
     const [staff, setStaff] = useState<StaffMember[]>([]);
+    // A list that could not be read must not look empty.
+    const [loadFailed, setLoadFailed] = useState(false);
     const [searchQuery, setSearchQuery] = useState("");
     const [userProfile] = useState(() => {
         const saved = getUser();
@@ -36,12 +41,14 @@ export default function StaffDirectory() {
             setIsLoading(true);
             const res = await api.get("/directory");
             setStaff(res.staff || []);
+            setLoadFailed(false);
         } catch (err: any) {
             const msg = err?.message || String(err);
             if (msg.includes('401')) {
                 clearAllSensitive();
                 navigate("/auth");
             } else {
+                setLoadFailed(true);
                 toast({ variant: "destructive", title: "Error", description: msg });
             }
         } finally {
@@ -51,15 +58,10 @@ export default function StaffDirectory() {
 
     useEffect(() => { loadDirectory(); }, []);
 
-    const handleLogout = async () => {
-        await signOut();
-        clearAllSensitive();
-        navigate("/auth");
-    };
+    const handleLogout = useSignOut("/auth");
 
     const filtered = staff.filter(s =>
-        s.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        s.department?.toLowerCase().includes(searchQuery.toLowerCase())
+        [s.name ?? copy.nameUnavailable, s.department ?? ""].some(text => text.toLowerCase().includes(searchQuery.toLowerCase()))
     );
 
     const SkeletonRow = () => (
@@ -85,7 +87,7 @@ export default function StaffDirectory() {
                         <div className="flex items-center justify-between">
                             <CardTitle className="flex items-center gap-2">
                                 <Users className="h-5 w-5 text-primary" />
-                                Directory ({filtered.length})
+                                Directory {!loadFailed && `(${filtered.length})`}
                             </CardTitle>
                             <div className="relative w-64">
                                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -99,6 +101,7 @@ export default function StaffDirectory() {
                         </div>
                     </CardHeader>
                     <CardContent>
+                        {loadFailed && <ListLoadError message={listFailures.directory} retryLabel={listFailures.retry} busy={isLoading} onRetry={() => void loadDirectory()} />}
                         <Table>
                             <TableHeader>
                                 <TableRow>
@@ -110,7 +113,7 @@ export default function StaffDirectory() {
                             <TableBody>
                                 {isLoading ? (
                                     Array.from({ length: 5 }).map((_, i) => <SkeletonRow key={i} />)
-                                ) : filtered.length === 0 ? (
+                                ) : filtered.length === 0 ? loadFailed ? null : (
                                     <TableRow>
                                         <TableCell colSpan={3} className="text-center text-muted-foreground py-8">
                                             No staff members found.
@@ -119,7 +122,7 @@ export default function StaffDirectory() {
                                 ) : (
                                     filtered.map((member) => (
                                         <TableRow key={member.id}>
-                                            <TableCell className="font-medium">{member.name}</TableCell>
+                                            <TableCell className="font-medium">{member.name ?? copy.nameUnavailable}</TableCell>
                                             <TableCell>{member.department}</TableCell>
                                             <TableCell>
                                                 <Badge className={

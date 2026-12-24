@@ -1,6 +1,7 @@
+import { errorName } from "@/lib/error-name";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { signOut } from 'aws-amplify/auth';
+import { useSignOut } from "@/hooks/use-sign-out";
 import {
   Users,
   UserCheck,
@@ -14,6 +15,7 @@ import {
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
+import overviewCopy from "@/content/admin-overview.json";
 import { api } from "@/lib/api";
 import { getUser, clearAllSensitive } from "@/lib/secure-storage";
 
@@ -21,7 +23,7 @@ import { getUser, clearAllSensitive } from "@/lib/secure-storage";
 
 interface OverviewData {
   patients: { total: number; verified: number; unverified: number };
-  doctors: { total: number; approved: number; pending: number; suspended: number };
+  doctors: { total: number; approved: number; pending: number; suspended: number; notApproved?: number };
   appointments: { total: number };
 }
 
@@ -113,6 +115,12 @@ const STATUS_COLORS: Record<string, string> = {
   REJECTED: "bg-gray-100 text-gray-800",
 };
 
+/** `notApproved` (not reviewed yet, or refused) is missing from older releases of the service. */
+const doctorsSubtitle = ({ suspended, notApproved }: OverviewData["doctors"]) => [
+  overviewCopy.suspended.replace("{count}", String(suspended)),
+  ...(typeof notApproved === "number" ? [overviewCopy.notApproved.replace("{count}", String(notApproved))] : []),
+].join(", ");
+
 // --- Component ---
 
 export default function AdminDashboard() {
@@ -178,7 +186,7 @@ export default function AdminDashboard() {
   };
 
   const handleApiError = (error: any) => {
-    console.error("Admin Dashboard Error:", error);
+    console.error("Admin Dashboard Error:", errorName(error));
     const msg = error?.message || String(error);
 
     if (msg.includes("401")) {
@@ -189,11 +197,7 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleLogout = async () => {
-    await signOut();
-    clearAllSensitive();
-    navigate("/auth");
-  };
+  const handleLogout = useSignOut("/auth");
 
   // --- KPI Card Component ---
 
@@ -263,14 +267,14 @@ export default function AdminDashboard() {
             value={overview ? formatNumber(overview.patients.verified) : "0"}
             subtitle="Identity confirmed"
             icon={UserCheck}
-            iconColor="text-emerald-600"
+            iconColor="text-emerald-700"
             iconBg="bg-emerald-50"
             loading={isLoading}
           />
           <KpiCard
             title="Total Doctors"
             value={overview ? formatNumber(overview.doctors.total) : "0"}
-            subtitle={overview ? `${formatNumber(overview.doctors.suspended)} suspended` : "Loading..."}
+            subtitle={overview ? doctorsSubtitle(overview.doctors) : overviewCopy.loading}
             icon={Stethoscope}
             iconColor="text-violet-600"
             iconBg="bg-violet-50"
@@ -281,7 +285,7 @@ export default function AdminDashboard() {
             value={overview ? formatNumber(overview.doctors.approved) : "0"}
             subtitle="Credentialed & active"
             icon={ShieldCheck}
-            iconColor="text-emerald-600"
+            iconColor="text-emerald-700"
             iconBg="bg-emerald-50"
             loading={isLoading}
           />
@@ -293,7 +297,7 @@ export default function AdminDashboard() {
             value={overview ? formatNumber(overview.doctors.pending) : "0"}
             subtitle="Awaiting approval"
             icon={Activity}
-            iconColor="text-amber-600"
+            iconColor="text-amber-700"
             iconBg="bg-amber-50"
             loading={isLoading}
           />
@@ -311,7 +315,7 @@ export default function AdminDashboard() {
             value={revenue ? formatCurrency(revenue.netRevenue) : "$0.00"}
             subtitle={`Period: ${PERIOD_LABELS[revenuePeriod]}`}
             icon={DollarSign}
-            iconColor="text-emerald-600"
+            iconColor="text-emerald-700"
             iconBg="bg-emerald-50"
             loading={isLoading}
           />
@@ -332,10 +336,10 @@ export default function AdminDashboard() {
           {/* Revenue Breakdown */}
           <Card className="shadow-card border-border/50">
             <CardHeader className="pb-3 border-b mb-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-1">
                   <CardTitle className="text-lg flex items-center gap-2">
-                    <DollarSign className="h-5 w-5 text-emerald-600" />
+                    <DollarSign className="h-5 w-5 text-emerald-700" />
                     Revenue Breakdown
                   </CardTitle>
                   <CardDescription>Financial summary for the selected period</CardDescription>
@@ -376,7 +380,7 @@ export default function AdminDashboard() {
                   </div>
                   <div className="flex justify-between items-center py-2 border-b border-border/50">
                     <span className="text-sm text-muted-foreground">Net Revenue</span>
-                    <span className="text-lg font-bold text-emerald-600">
+                    <span className="text-lg font-bold text-emerald-700">
                       {formatCurrency(revenue.netRevenue)}
                     </span>
                   </div>
@@ -420,14 +424,14 @@ export default function AdminDashboard() {
                       const colorClass = STATUS_COLORS[status] || "bg-gray-100 text-gray-800";
 
                       return (
-                        <div key={status} className="flex items-center justify-between py-2 border-b border-border/50 last:border-b-0">
+                        <div key={status} className="flex flex-wrap items-center justify-between gap-y-1 py-2 border-b border-border/50 last:border-b-0">
                           <div className="flex items-center gap-3">
                             <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${colorClass}`}>
                               {STATUS_LABELS[status] || status}
                             </span>
                           </div>
                           <div className="flex items-center gap-4">
-                            <div className="w-32 h-2 bg-slate-100 rounded-full overflow-hidden">
+                            <div className="w-20 sm:w-32 h-2 bg-slate-100 rounded-full overflow-hidden">
                               <div
                                 className="h-full bg-slate-400 rounded-full transition-all duration-500"
                                 style={{ width: `${percentage}%` }}

@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import routing from '@/config/pharmacy-routing.json';
 import paymentCopy from '@/content/payment';
+import { FINISHED_BILL_STATUSES, isPayableBill } from '@/lib/billing-status';
 
 const route = z.string().regex(/^\/[A-Za-z0-9/-]+$/);
-export const pharmacyRoutes = z.object({ profile: route, prescriptions: route, billing: route, pay: route, pickup: route, refill: route,
+export const pharmacyRoutes = z.object({ profile: route, prescriptions: route, billing: route, pay: route, pickup: route, refill: route, denyRefill: route,
   cancelPrescription: z.string().regex(/^\/[A-Za-z0-9/-]+\/\{prescriptionId\}\/[A-Za-z0-9/-]+$/),
 }).strict().parse(routing);
 
@@ -16,6 +17,15 @@ export function prescriptionCancellationFrom(value: unknown, prescriptionId: str
 }
 
 // The pharmacy service records a completed pickup as DISPENSED; PICKED_UP is the legacy name for the same state.
+// T3-12: the prescriber denies a refill that is still awaiting payment. The service closes the unpaid refill bill and
+// returns the prescription to its last dispensed state; only that confirmed answer may change the page.
+export function refillDenialFrom(value: unknown, prescriptionId: string) {
+  return z.object({ status: z.literal('DISPENSED'), prescriptionId: z.literal(prescriptionId) }).parse(value);
+}
+
+// A refill the patient requested that is billed but not yet paid; the prescriber may deny or cancel it, never approve it.
+export function isRefillAwaitingPayment(status: unknown) { return status === 'PENDING'; }
+
 export function isDispensed(status: string) { return status === 'DISPENSED' || status === 'PICKED_UP'; }
 
 // A first fill is paid while ISSUED. A refill is PENDING until its own bill is paid, even when it still carries the
@@ -57,17 +67,24 @@ export function refillApprovalFrom(value: unknown) {
   return refillApproval.parse(value);
 }
 const bill = z.object({ billId: text, referenceId: text, patientId: text, amount: number, status: text,
-  paymentAttemptId: z.unknown().optional(), paymentIntentId: z.unknown().optional() });
+  paymentAttemptId: z.unknown().optional(), paymentIntentId: z.unknown().optional(), reviewReason: z.unknown().optional() });
+/**
+ * The bills of one prescription, never cut into pages by the service (D-35). An older release ignores `referenceId` and
+ * answers with a page of all bills, so payableBillFrom still filters and still refuses an incomplete list.
+ */
+export const prescriptionBillsPath = (prescriptionId: string, patientId: string) =>
+  `${pharmacyRoutes.billing}?${new URLSearchParams({ patientId, referenceId: prescriptionId })}`;
 export function payableBillFrom(value: unknown, prescriptionId: string, patientId: string) {
   const response = z.object({ transactions: z.array(bill), currency: z.literal('USD'), lastEvaluatedKey: z.unknown().optional() }).parse(value);
   // An incomplete billing list cannot establish a unique payable bill.
   if (response.lastEvaluatedKey != null) throw new Error('INCOMPLETE_BILLING');
-  const candidates = response.transactions.filter(row => row.referenceId === prescriptionId && row.status !== 'PAID');
+  const candidates = response.transactions.filter(row => row.referenceId === prescriptionId && !FINISHED_BILL_STATUSES.includes(row.status));
   if (candidates.length !== 1) throw new Error('AMBIGUOUS_BILL');
   const selected = candidates[0];
   const cents = selected.amount * 100;
-  if (selected.patientId !== patientId || !['PENDING', 'DUE', 'UNPAID', 'FAILED'].includes(selected.status) ||
-      selected.paymentAttemptId != null || selected.paymentIntentId != null || selected.amount <= 0 ||
+  // The service's own rule (payBill): a declined bill keeps its payment, which the next try continues. A started attempt
+  // without a payment, or a bill under review, needs a person.
+  if (selected.patientId !== patientId || !isPayableBill(selected) || (selected.paymentAttemptId != null && selected.paymentIntentId == null) ||
       !Number.isSafeInteger(Math.round(cents)) || Math.abs(cents - Math.round(cents)) > Number.EPSILON * Math.abs(cents)) {
     throw new Error('BILL_REQUIRES_REVIEW');
   }

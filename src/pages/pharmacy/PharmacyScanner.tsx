@@ -1,140 +1,110 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { QrCode, Search, CheckCircle2, AlertTriangle, Pill, Loader2 } from "lucide-react";
+import { CheckCircle2, Loader2, QrCode } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import {
+    AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+    AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { useToast } from "@/hooks/use-toast";
+import { Label } from "@/components/ui/label";
+import copy from "@/content/pickup-scan.json";
+import { useSignOut } from "@/hooks/use-sign-out";
+import { api, isRejection, rejectionReason } from "@/lib/api";
+import { getUser } from "@/lib/secure-storage";
 
-import { api } from "@/lib/api";
+/** The code the prescription service issues; the id after it is case-sensitive, so the text is sent as entered. */
+const PICKUP_CODE = /^PICKUP-\S+$/;
 
-// Mock user for Pharmacy View
-const pharmacistUser = {
-    name: "CVS Pharmacy #1234",
-    avatar: "RX",
-    role: "pharmacist"
-};
+interface Dispensed { medication?: string; dosage?: string; patientName?: string; doctorName?: string; dispensedAt?: string; status?: string }
 
 export default function PharmacyScanner() {
-    const navigate = useNavigate();
-    const { toast } = useToast();
+    const signOut = useSignOut();
+    const user = getUser<{ name?: string; avatar?: string }>();
+    const [code, setCode] = useState("");
+    const [confirming, setConfirming] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [problem, setProblem] = useState("");
+    const [recorded, setRecorded] = useState<Dispensed | null>(null);
 
-    const [rxToken, setRxToken] = useState("");
-    const [loading, setLoading] = useState(false);
-    const [scanResult, setScanResult] = useState<any>(null);
+    const review = (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!PICKUP_CODE.test(code.trim())) { setProblem(copy.invalidCode); return; }
+        setProblem("");
+        setConfirming(true);
+    };
 
-    const handleLogout = () => navigate("/");
-
-    const handleScan = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!rxToken) return;
-
-        setLoading(true);
-        setScanResult(null);
-
+    const record = async () => {
+        setSaving(true);
         try {
-            // Phase 2/3: Real API Call
-            // Phase 2/3: Real API Call
-            const data: any = await api.post('/pharmacy/fulfill', { token: rxToken });
-
-            if (!data) throw new Error("Invalid Token");
-
-            setScanResult(data);
-            toast({ title: "Success", description: "Prescription retrieved successfully." });
-
-        } catch (error: any) {
-            console.error(error);
-            toast({
-                variant: "destructive",
-                title: "Scan Failed",
-                description: error.message || "Could not verify prescription token."
-            });
+            const answer: { prescription?: Dispensed } | null = await api.post('/pharmacy/fulfill', { token: code.trim() });
+            if (answer?.prescription?.status !== 'DISPENSED') throw new Error('UNEXPECTED_ANSWER');
+            setRecorded(answer.prescription);
+            setCode("");
+        } catch (error) {
+            setProblem(isRejection(error) ? rejectionReason(error) ?? copy.rejected : copy.unconfirmed);
         } finally {
-            setLoading(false);
+            setSaving(false);
         }
     };
 
-    const fulfillOrder = async () => {
-        // In a real app, this would be a second confirmation step
-        toast({ title: "Order Fulfilled", description: "Patient has been notified." });
-        setScanResult(null);
-        setRxToken("");
-    };
-
+    const recordedAt = recorded?.dispensedAt && !Number.isNaN(Date.parse(recorded.dispensedAt)) ? new Date(recorded.dispensedAt).toLocaleString() : undefined;
     return (
-        <DashboardLayout
-            title="Pharmacy Portal"
-            subtitle="Scan and fulfill e-prescriptions"
-            userRole="doctor" // reusing doctor layout for professional view
-            userName={pharmacistUser.name}
-            userAvatar={pharmacistUser.avatar}
-            onLogout={handleLogout}
-        >
+        <DashboardLayout title={copy.title} subtitle={copy.subtitle} userRole="doctor"
+            userName={user?.name || copy.userFallback} userAvatar={user?.avatar ?? ""} onLogout={signOut}>
             <div className="max-w-2xl mx-auto space-y-8 animate-fade-in pt-10">
-
-                {/* Scanner Input */}
-                <Card className="shadow-lg border-2 border-primary/20">
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <QrCode className="h-6 w-6 text-primary" />
-                            Scan Prescription
-                        </CardTitle>
-                        <CardDescription>Enter the alpha-numeric code from the patient's app</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <form onSubmit={handleScan} className="flex gap-4">
-                            <Input
-                                placeholder="RX-2026-ABCD"
-                                value={rxToken}
-                                onChange={(e) => setRxToken(e.target.value.toUpperCase())}
-                                className="text-lg tracking-widest font-mono uppercase h-12"
-                            />
-                            <Button type="submit" size="lg" disabled={loading} className="w-32">
-                                {loading ? <Loader2 className="animate-spin" /> : "Verify"}
-                            </Button>
-                        </form>
-                    </CardContent>
-                </Card>
-
-                {/* Results Info */}
-                {scanResult && (
-                    <Card className="bg-success/5 border-success/30 shadow-md animate-fade-in-up">
+                {recorded ? (
+                    <Card>
                         <CardHeader>
-                            <div className="flex items-center justify-between">
-                                <CardTitle className="text-success flex items-center gap-2">
-                                    <CheckCircle2 className="h-6 w-6" />
-                                    Verified Valid
-                                </CardTitle>
-                                <span className="font-mono text-sm text-muted-foreground">{scanResult.id}</span>
-                            </div>
+                            <CardTitle role="status" className="flex items-center gap-2">
+                                <CheckCircle2 aria-hidden="true" className="h-6 w-6 text-success" /> {copy.recordedTitle}
+                            </CardTitle>
                         </CardHeader>
-                        <CardContent className="space-y-4">
-                            <div className="flex items-start gap-4 p-4 bg-white rounded-lg border border-border">
-                                <div className="h-12 w-12 bg-primary/10 rounded-full flex items-center justify-center text-primary">
-                                    <Pill className="h-6 w-6" />
+                        <CardContent className="space-y-6">
+                            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                                {([[copy.medication, recorded.medication], [copy.dosage, recorded.dosage], [copy.patient, recorded.patientName],
+                                    [copy.prescriber, recorded.doctorName], [copy.recordedAt, recordedAt]] as const).map(([label, value]) => (
+                                    <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="font-medium">{value || copy.notRecorded}</dd></div>
+                                ))}
+                            </dl>
+                            <Button variant="outline" onClick={() => setRecorded(null)}>{copy.next}</Button>
+                        </CardContent>
+                    </Card>
+                ) : (
+                    <Card>
+                        <CardHeader>
+                            <CardTitle className="flex items-center gap-2"><QrCode aria-hidden="true" className="h-6 w-6 text-primary" /> {copy.formTitle}</CardTitle>
+                            <CardDescription id="pickup-help">{copy.formDescription}</CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            <form onSubmit={review} className="space-y-3" noValidate>
+                                <Label htmlFor="pickup-code">{copy.inputLabel}</Label>
+                                <div className="flex flex-col sm:flex-row gap-3">
+                                    <Input id="pickup-code" value={code} placeholder={copy.placeholder} className="font-mono" autoComplete="off" spellCheck={false}
+                                        aria-describedby={problem ? "pickup-help pickup-problem" : "pickup-help"} aria-invalid={problem === copy.invalidCode}
+                                        onChange={event => { setCode(event.target.value); setProblem(""); }} />
+                                    <Button type="submit" disabled={saving || !code.trim()}>
+                                        {saving && <Loader2 aria-hidden="true" className="h-4 w-4 mr-2 animate-spin" />}{saving ? copy.submitting : copy.submit}
+                                    </Button>
                                 </div>
-                                <div>
-                                    <h3 className="font-bold text-lg">{scanResult.medicationName || "Lisinopril"}</h3>
-                                    <p className="text-muted-foreground">{scanResult.dosage || "10mg"} • {scanResult.frequency || "Once Daily"}</p>
-                                    <div className="flex gap-4 mt-2 text-sm">
-                                        <span className="font-medium text-foreground">Patient: {scanResult.patientName || "John Doe"}</span>
-                                        <span className="text-muted-foreground">Prescribed by: {scanResult.doctorName || "Dr. Chen"}</span>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="flex justify-end gap-3 pt-2">
-                                <Button variant="outline" onClick={() => setScanResult(null)}>Cancel</Button>
-                                <Button className="bg-success hover:bg-success/90 text-white gap-2" onClick={fulfillOrder}>
-                                    <CheckCircle2 className="h-4 w-4" />
-                                    Mark Fulfilled
-                                </Button>
-                            </div>
+                                {problem && <p id="pickup-problem" role="alert" className="text-sm border-l-4 border-destructive pl-2">{problem}</p>}
+                            </form>
                         </CardContent>
                     </Card>
                 )}
-
+                <AlertDialog open={confirming} onOpenChange={setConfirming}>
+                    <AlertDialogContent>
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>{copy.confirmTitle}</AlertDialogTitle>
+                            <AlertDialogDescription>{copy.confirmDescription}</AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                            <AlertDialogCancel>{copy.dismiss}</AlertDialogCancel>
+                            <AlertDialogAction onClick={() => void record()}>{copy.confirm}</AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
             </div>
         </DashboardLayout>
     );

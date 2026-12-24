@@ -2,13 +2,15 @@ import { FileText, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { appointmentStatusLabel } from "@/lib/appointment-content";
+import { isClosedAppointment } from "@/lib/appointment-policy";
 
-export function PastAppointments({ appointments, doctors, onReceipt, lastEvaluatedKey, isLoadingMore, onLoadMore }: any) {
+export function PastAppointments({ appointments, doctors, loading, onReceipt, lastEvaluatedKey, isLoadingMore, onLoadMore }: any) {
     const past = appointments.filter((apt: any) => {
         const timeSlot = apt.resource?.start || apt.timeSlot;
         if (!timeSlot) return false;
         const isPast = new Date(timeSlot) < new Date();
-        const isDone = apt.status === 'CANCELLED' || apt.status === 'COMPLETED';
+        const isDone = isClosedAppointment(apt);
         return (isPast || isDone);
     });
 
@@ -22,11 +24,11 @@ export function PastAppointments({ appointments, doctors, onReceipt, lastEvaluat
 
                 return (
                     <Card key={i} className="opacity-75 bg-secondary/50 hover:opacity-100 transition-opacity rounded-2xl border-border">
-                        <CardContent className="p-4 flex flex-col sm:flex-row justify-between sm:items-center gap-3">
-                            <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                        <CardContent className="p-4 flex flex-wrap justify-between items-center gap-3">
+                            <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1 basis-60">
                                 <div className="bg-muted p-2 rounded-xl text-center min-w-[46px] sm:min-w-[50px] flex-shrink-0">
                                     <div className="font-bold text-muted-foreground font-display">{dateObj.getDate()}</div>
-                                    <div className="text-[10px] font-bold uppercase text-muted-foreground/70">{dateObj.toLocaleString('default', { month: 'short' })}</div>
+                                    <div className="text-[10px] font-bold uppercase text-muted-foreground">{dateObj.toLocaleString('default', { month: 'short' })}</div>
                                 </div>
                                 <div className="min-w-0">
                                     <div className="font-semibold text-base sm:text-lg truncate">{docName}</div>
@@ -38,12 +40,12 @@ export function PastAppointments({ appointments, doctors, onReceipt, lastEvaluat
                                 </div>
                             </div>
 
-                            <div className="flex items-center gap-2 sm:gap-3 sm:flex-shrink-0">
+                            <div className="flex flex-wrap items-center gap-2 sm:gap-3 max-w-full">
                                 <Button variant="outline" size="sm" className="h-8 rounded-xl border-border flex-1 sm:flex-none" onClick={() => onReceipt(apt.appointmentId)}>
                                     <FileText className="h-4 w-4 mr-2" /> Receipt
                                 </Button>
                                 <Badge variant={apt.status === 'CANCELLED' ? 'destructive' : 'outline'} className="rounded-lg">
-                                    {apt.status || 'COMPLETED'}
+                                    {appointmentStatusLabel(apt.status)}
                                 </Badge>
                             </div>
                         </CardContent>
@@ -51,7 +53,7 @@ export function PastAppointments({ appointments, doctors, onReceipt, lastEvaluat
                 );
             })}
 
-            {past.length === 0 && <div className="text-center text-muted-foreground py-10">No past appointments.</div>}
+            {past.length === 0 && !loading && <div className="text-center text-muted-foreground py-10">No past appointments.</div>}
 
             {lastEvaluatedKey && (
                 <Button variant="outline" className="w-full mt-4 rounded-xl" onClick={onLoadMore} disabled={isLoadingMore}>

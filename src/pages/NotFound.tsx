@@ -5,7 +5,7 @@ const NotFound = () => {
   const location = useLocation();
 
   useEffect(() => {
-    console.error("404 Error: User attempted to access non-existent route:", location.pathname);
+    console.error("404: this address does not exist"); // Not the address itself: an old link can hold an id.
   }, [location.pathname]);
 
   return (

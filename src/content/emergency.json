@@ -1,0 +1,14 @@
+{
+  "numbers": { "US": "911", "EU": "112" },
+  "sentTitle": "Emergency alert sent",
+  "sentDescription": "The ER Team has been notified.",
+  "alertId": "Alert ID: {id}.",
+  "notNeededTitle": "No alert was sent",
+  "notNeededDescription": "The service rated the measured values as normal, so nobody was notified.",
+  "refusedTitle": "No alert was sent",
+  "refusedDescription": "Only the patient or a doctor who treats this patient can send this alert.",
+  "refusedOther": "The service did not accept the alert.",
+  "unconfirmedTitle": "Alert not confirmed",
+  "unconfirmedDescription": "We could not confirm that anybody was notified. Do not rely on this alert.",
+  "call": "In an emergency, call {number} now."
+}

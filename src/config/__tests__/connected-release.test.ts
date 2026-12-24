@@ -18,6 +18,9 @@ describe('connected release packaging', () => {
       expect(application?.id.replace(/\\/g, '/')).toMatch(/\/src\/content\/journey\.ts$/);
     } finally { await server.close(); }
   });
+  it('keeps sign-in: the showcase flag is explicitly false in the connected release (T7-21)', () => {
+    expect((config as { define?: Record<string, string> }).define?.__MEDICONNECT_STATIC_SHOWCASE__).toBe('false');
+  });
   it('keeps the public entry, root-relative assets and critical no-script fallback', () => {
     expect(config.base).toBe('/');
     const names = config.plugins?.flat().filter(Boolean).map(plugin => typeof plugin === 'object' && 'name' in plugin ? plugin.name : '');

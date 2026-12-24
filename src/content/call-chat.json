@@ -1,0 +1,20 @@
+{
+  "inputLabel": "Message to the other person",
+  "placeholder": "Type a secure message...",
+  "send": "Send",
+  "you": "You",
+  "other": "The other person",
+  "tab": "Secure Chat",
+  "unread": "{count} new",
+  "arrived": "New message in the chat.",
+  "openPanel": "Show the side panel with the chat",
+  "closePanel": "Hide the side panel with the chat",
+  "logLabel": "Messages with the other person",
+  "empty": "No messages yet. New messages appear here after a few seconds.",
+  "notSent": "Not sent.",
+  "unconfirmed": "Not confirmed. It may have arrived.",
+  "tryAgain": "Send again",
+  "unavailable": "The chat cannot be opened at the moment. Speak to the other person in the call.",
+  "refreshFailed": "New messages could not be loaded. Trying again.",
+  "unreadable": "This message cannot be shown."
+}

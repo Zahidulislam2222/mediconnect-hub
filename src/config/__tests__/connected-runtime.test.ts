@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { pageFolder } from '../../../native/windows/tools/settings.mjs';
 import { validatePublicSettings, parsePublicSettingsJson, connectedContentSecurityPolicy, connectedViteEnvironment } from '../../../deploy/connected/runtime-settings.mjs';
 
 function fixture(): Record<string, string> {
@@ -60,6 +61,9 @@ describe('connected public configuration boundary', () => {
       expect(() => validatePublicSettings({ ...fixture(), VITE_API_PRIMARY_TIMEOUT_MS: value })).toThrow('timeout');
     }
   });
+  it('lets an upload wait longer than the service waits for the imaging service (60 s, DICOM_UPLOAD_TIMEOUT_MS)', () => {
+    expect(httpDefaults.VITE_API_UPLOAD_TIMEOUT_MS).toBeGreaterThan(60_000);
+  });
   it('uses the existing central timeout defaults when omitted and refuses explicit blanks', () => {
     const input = fixture();
     for (const name of Object.keys(httpDefaults)) delete input[name];
@@ -108,6 +112,11 @@ describe('connected public configuration boundary', () => {
     expect(csp).not.toContain('*');
     expect(csp).not.toContain('unsafe-eval');
     expect(csp).toContain("form-action 'self'; object-src 'none'; base-uri 'self'");
+  });
+  it('gives the Windows build a relative page folder, because a full path is read as a web address', () => {
+    expect(URL.canParse('D:/work/local-tests/one/dist')).toBe(true);
+    expect(pageFolder('D:\\my work\\native\\windows\\src-tauri', 'D:\\my work\\local-tests\\one\\dist')).toBe('../../../local-tests/one/dist');
+    expect(() => pageFolder('C:\\work\\src-tauri', 'D:\\work\\dist')).toThrow('drive of the project');
   });
   it('disables installed Vite environment discovery and defines only the public allowlist', async () => {
     vi.stubEnv('VITE_CONNECTED_UNEXPECTED', 'test-value');
