@@ -13,6 +13,8 @@ const clientNames: Record<Role, string> = {
   patient: 'VITE_COGNITO_CLIENT_PATIENT_US', doctor: 'VITE_COGNITO_CLIENT_DOCTOR_US',
   admin: 'VITE_COGNITO_CLIENT_ADMIN_US', staff: 'VITE_COGNITO_CLIENT_STAFF_US',
 };
+/** The page under test itself: the local test server, or the pages bundled in the Windows app. */
+const ownHosts = ['127.0.0.1', 'localhost', 'tauri.localhost'];
 const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const token = (claims: object) => `${encode({ alg: 'none', typ: 'JWT' })}.${encode(claims)}.${encode({ test: true })}`;
 
@@ -74,7 +76,7 @@ export async function openSignedIn(page: Page, options: SessionOptions) {
 
   const unanswered: string[] = [];
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
-  await page.route(url => !['127.0.0.1', 'localhost'].includes(url.hostname), async route => {
+  await page.route(url => !ownHosts.includes(url.hostname), async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
@@ -97,6 +99,6 @@ export async function openSignedIn(page: Page, options: SessionOptions) {
     if (!answer) { unanswered.push(`${call.method} ${call.path}`); return json({ error: 'No synthetic answer' }, 404); }
     return json(answer.body, answer.status ?? 200);
   });
-  await page.routeWebSocket(url => !['127.0.0.1', 'localhost'].includes(url.hostname), socket => socket.close());
+  await page.routeWebSocket(url => !ownHosts.includes(url.hostname), socket => socket.close());
   return { unanswered };
 }
