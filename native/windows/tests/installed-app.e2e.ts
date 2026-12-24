@@ -166,12 +166,16 @@ test('a phone number opens the phone program of Windows, and the app stays where
 
 test('a web address outside the app opens in the browser of Windows', async () => {
   test.skip(!onGitHub, 'Opens a page in the browser of the person at this computer');
-  const opened = (address: string) => shell(`Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*${address}*' } | ForEach-Object Name`).trim() !== '';
+  const browsers = (address: string) => shell(`Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*${address}*' } | ForEach-Object Name`)
+    .split(/\s+/u).filter(Boolean);
   shell('Start-Process https://windows.example.test/');
-  notProven(await within(20, () => opened('windows.example.test')), 'This Windows has no browser that opens an address, not even without the app');
+  notProven(await within(20, () => browsers('windows.example.test').length > 0), 'This Windows has no browser that opens an address, not even without the app');
+  // A running browser takes the next address over within a moment and nothing is left to see. So both times it starts anew.
+  for (const name of new Set(browsers('windows.example.test'))) spawnSync('taskkill', ['/F', '/T', '/IM', name]);
+  expect(await within(10, () => browsers('windows.example.test').length === 0)).toBe(true);
   const page = await start();
   await follow(page, 'https://outside.example.test/');
-  expect(await within(20, () => opened('outside.example.test'))).toBe(true);
+  expect(await within(30, () => browsers('outside.example.test').length > 0), shell('Get-Process | Sort-Object StartTime -Descending -ErrorAction SilentlyContinue | Select-Object -First 25 Name, StartTime | Out-String')).toBe(true);
   expect(page.url()).toBe(`${HOME}/auth`);
 });
 
