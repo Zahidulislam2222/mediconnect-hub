@@ -1,4 +1,7 @@
 // Third review N1: tab 1 still holds person A in memory, and the session now belongs to person B, who signed in in tab 2.
+import type * as AmplifyAuthModule from 'aws-amplify/auth';
+import type * as ApiModule from '@/lib/api';
+import type * as EnvModule from '@/config/env';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { cleanup, render, waitFor } from '@testing-library/react';
@@ -10,11 +13,11 @@ import { clearAllSensitive, getUser, setUser } from '@/lib/secure-storage';
 import { noteUnconfirmedBooking, unconfirmedBooking } from '@/lib/unconfirmed-booking';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
-vi.mock('aws-amplify/auth', async importOriginal => ({ ...await importOriginal<typeof import('aws-amplify/auth')>(), signOut: vi.fn(),
+vi.mock('aws-amplify/auth', async importOriginal => ({ ...await importOriginal<typeof AmplifyAuthModule>(), signOut: vi.fn(),
   getCurrentUser: async () => ({ userId: 'patient-b' }),
   fetchAuthSession: async () => ({ tokens: { idToken: { toString: () => 'test-token', payload: { sub: 'patient-b', email: 'b@example.test', name: 'Person B', 'cognito:groups': ['patient'] } } } }) }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: vi.fn(async () => []) } }));
-vi.mock('@/config/env', async importOriginal => ({ ...await importOriginal<typeof import('@/config/env')>(), isStaticShowcaseBuild: false,
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: vi.fn(async () => []) } }));
+vi.mock('@/config/env', async importOriginal => ({ ...await importOriginal<typeof EnvModule>(), isStaticShowcaseBuild: false,
   publicEnv: (name: string) => name.includes('USER_POOL_ID') ? 'us-east-1_Test' : name }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 

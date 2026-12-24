@@ -1,3 +1,4 @@
+import type * as SecureStorageModule from '@/lib/secure-storage';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Appointments from '@/pages/Appointments';
@@ -12,7 +13,7 @@ vi.mock('@/config/env', async importOriginal => {
   const original = await importOriginal<Record<string, unknown>>();
   return { ...original, publicEnv: () => 'https://service.example.test', optionalBackupUrl: () => '' };
 });
-vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(), getUser: () => ({ role: 'patient' }), clearAllSensitive: vi.fn() }));
+vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof SecureStorageModule>(), getUser: () => ({ role: 'patient' }), clearAllSensitive: vi.fn() }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('@/components/appointments/AppointmentBookingForm', () => ({ AppointmentBookingForm: () => null }));

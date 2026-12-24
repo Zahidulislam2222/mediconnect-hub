@@ -1,4 +1,5 @@
 // Batch 3 G16 (D-38): the next page is asked for with a real cursor, an incomplete log says so, and both entry formats are shown.
+import type * as ApiModule from '@/lib/api';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,7 +9,7 @@ import { auditContent as copy } from '@/lib/audit-log';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), toast: vi.fn() }));
 vi.mock('aws-amplify/auth', () => ({ signOut: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get } }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 afterEach(() => { cleanup(); vi.resetAllMocks(); });

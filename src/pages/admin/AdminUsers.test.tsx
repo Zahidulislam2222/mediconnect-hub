@@ -1,4 +1,7 @@
 // Batch 2 A and B: an administrator reviews new doctors; stored ciphertext is never shown; "verified" reads the real field.
+import type * as ReactRouterDomModule from 'react-router-dom';
+import type * as ApiModule from '@/lib/api';
+import type * as SecureStorageModule from '@/lib/secure-storage';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,10 +12,10 @@ import lists from '@/content/admin-users.json';
 import { auditContent } from '@/lib/audit-log';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), toast: vi.fn(), navigate: vi.fn(), clear: vi.fn() }));
-vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof import('react-router-dom')>(), useNavigate: () => mocks.navigate }));
+vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof ReactRouterDomModule>(), useNavigate: () => mocks.navigate }));
 vi.mock('aws-amplify/auth', () => ({ signOut: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post } }));
-vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(), getUser: () => ({ name: 'Ari Admin' }), clearAllSensitive: mocks.clear }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
+vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof SecureStorageModule>(), getUser: () => ({ name: 'Ari Admin' }), clearAllSensitive: mocks.clear }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 

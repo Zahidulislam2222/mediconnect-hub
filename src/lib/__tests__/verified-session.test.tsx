@@ -1,3 +1,5 @@
+import type * as ApiModule from '@/lib/api';
+import type * as SignInRecoveryModule from '@/lib/sign-in-recovery';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,8 +14,8 @@ import policy from '@/content/session-policy.json';
 
 const mocks = vi.hoisted(() => ({ session: vi.fn(), signOut: vi.fn(), get: vi.fn(), auth: null as null | ((event: { payload: { event: string; data?: { error: Error } } }) => void) }));
 vi.mock('aws-amplify/auth', () => ({ fetchAuthSession: mocks.session, signOut: mocks.signOut }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get } }));
-vi.mock('@/lib/sign-in-recovery', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/sign-in-recovery')>(),
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get } }));
+vi.mock('@/lib/sign-in-recovery', async importOriginal => ({ ...await importOriginal<typeof SignInRecoveryModule>(),
   sessionRecovery: { profileReadRetryDelaysMs: [0] } }));
 vi.mock('aws-amplify/utils', () => ({ Hub: { listen: (_channel: string, callback: typeof mocks.auth) => { mocks.auth = callback; return () => {}; } } }));
 function view() {

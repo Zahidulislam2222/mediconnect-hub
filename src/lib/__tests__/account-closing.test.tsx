@@ -1,5 +1,7 @@
 // A patient whose account is being erased gets 403 { code: 'ACCOUNT_CLOSING', error } for a profile change or an identity
 // check: the page shows the text and signs the person out, and the sign-in page says why. A suspended account stays signed in.
+import type * as ApiModule from '@/lib/api';
+import type * as IdentityVerificationModule from '@/components/auth/IdentityVerification';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -15,12 +17,12 @@ vi.mock('aws-amplify/auth', () => ({
   fetchAuthSession: async () => mocks.signedIn ? { tokens: { idToken: { toString: () => 'test-token', payload: { sub: 'patient-1', email: 'p@example.test', 'cognito:groups': ['patient'] } } } } : {},
   fetchUserAttributes: async () => ({ sub: 'patient-1' }), signOut: mocks.signOut, signIn: vi.fn(), signUp: vi.fn(), confirmSignUp: vi.fn(), confirmSignIn: vi.fn(),
   resetPassword: vi.fn(), confirmResetPassword: vi.fn(), resendSignUpCode: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post, put: mocks.put } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post, put: mocks.put } }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/PublicHeader', () => ({ PublicHeader: () => null }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 // The real card, plus a button that stands for a finished form: this environment cannot scale photos.
-vi.mock('@/components/auth/IdentityVerification', async importOriginal => { const { IdentityVerification: Card } = await importOriginal<typeof import('@/components/auth/IdentityVerification')>();
+vi.mock('@/components/auth/IdentityVerification', async importOriginal => { const { IdentityVerification: Card } = await importOriginal<typeof IdentityVerificationModule>();
   return { IdentityVerification: (props: React.ComponentProps<typeof Card>) => <><Card {...props} /><button type="button" onClick={props.handleSubmitIdentity}>Test identity check</button></> }; });
 
 const TEXT = 'Service text: this account is being closed.';

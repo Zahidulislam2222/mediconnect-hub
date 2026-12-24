@@ -1,5 +1,6 @@
 // G4: the real subscription context reports "loading" while the status is read again after a payment. The page must keep
 // its open payment window then: a window that is closed and opened afresh forgets what was sent and offers to pay again.
+import type * as ApiModule from '@/lib/api';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -11,7 +12,7 @@ import { describePlanChange, planChangeContent as copy } from '@/lib/plan-change
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), confirm: vi.fn(), toast: vi.fn(), identity: { id: 'patient-1', role: 'patient' } }));
 vi.mock('aws-amplify/auth', () => ({ signOut: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
 vi.mock('@/context/VerifiedSession', () => ({ useVerifiedSession: () => mocks.identity }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/lib/payment-client', () => ({ getPaymentClient: async () => ({}) }));

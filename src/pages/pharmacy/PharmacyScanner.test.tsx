@@ -1,5 +1,7 @@
 // The pickup page records a dispensing (POST /pharmacy/fulfill). It must send the code unchanged, ask first, show only
 // what the service returned, and never claim a result it does not have.
+import type * as ApiModule from '@/lib/api';
+import type * as SecureStorageModule from '@/lib/secure-storage';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,8 +10,8 @@ import { HttpResponseError, MutationOutcomeUnknownError } from '@/lib/api';
 import copy from '@/content/pickup-scan.json';
 
 const mocks = vi.hoisted(() => ({ post: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { post: mocks.post } }));
-vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(), getUser: () => ({ name: 'Dr. Test' }) }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { post: mocks.post } }));
+vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof SecureStorageModule>(), getUser: () => ({ name: 'Dr. Test' }) }));
 vi.mock('@/hooks/use-sign-out', () => ({ useSignOut: () => vi.fn() }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 

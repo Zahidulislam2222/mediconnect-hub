@@ -1,4 +1,5 @@
 // The chat beside a call: stored by the messages service, looked for again at an interval, and never lost silently.
+import type * as ApiModule from '@/lib/api';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CallChat } from '@/components/consultation/CallChat';
@@ -7,7 +8,7 @@ import copy from '@/content/call-chat.json';
 import { HttpResponseError, MutationOutcomeUnknownError } from '@/lib/api';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
 let history: () => unknown;
 const visits = [{ appointmentId: 'other', patientId: 'pat-9', doctorId: 'doc-9' }, { appointmentId: 'apt-1', patientId: 'pat-1', doctorId: 'doc-1' }];
 beforeEach(() => {

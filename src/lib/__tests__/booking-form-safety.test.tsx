@@ -1,3 +1,4 @@
+import type * as ApiModule from '@/lib/api';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppointmentBookingForm } from '@/components/appointments/AppointmentBookingForm';
@@ -10,7 +11,7 @@ import { unconfirmedBooking } from '@/lib/unconfirmed-booking';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), payment: vi.fn(), toast: vi.fn(),
   success: vi.fn(), cancel: vi.fn(), lifetime: { current: new AbortController() } }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
 vi.mock('@/context/CheckoutContext', () => ({ useCheckout: () => ({ requestPayment: mocks.payment }) }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/hooks/use-payment-lifetime', () => ({ usePaymentLifetime: () => mocks.lifetime }));

@@ -1,5 +1,6 @@
 // A person must never read "nothing here" when the service did not answer: each page says that the list could not be
 // loaded, offers another try, and shows its normal empty text only for a list that really is empty.
+import type * as ApiModule from '@/lib/api';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { ComponentType } from 'react';
@@ -16,7 +17,7 @@ import lists from '@/content/list-failures.json';
 
 const mocks = vi.hoisted(() => ({ down: '', get: vi.fn(), post: vi.fn(), toast: vi.fn() }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: async () => ({ userId: 'user-1' }), fetchAuthSession: async () => ({}), fetchUserAttributes: async () => ({ sub: 'user-1', name: 'Test' }), signOut: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 

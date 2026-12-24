@@ -1,4 +1,5 @@
 // Batch 2 F-a, F-b, F-c: an unpaid plan can be paid again, a refused purchase says why, and nothing is sold that does not exist.
+import type * as ApiModule from '@/lib/api';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +12,7 @@ import { birthDateContent } from '@/lib/birth-date';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), toast: vi.fn(), confirm: vi.fn(), subscription: {} as Record<string, unknown> }));
 vi.mock('aws-amplify/auth', () => ({ signOut: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/lib/payment-client', () => ({ getPaymentClient: async () => ({}) }));
 vi.mock('@stripe/react-stripe-js', () => ({ CardElement: () => <p>Card</p>, Elements: ({ children }: { children: React.ReactNode }) => <>{children}</>,

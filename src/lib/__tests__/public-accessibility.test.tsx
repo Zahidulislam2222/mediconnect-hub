@@ -1,13 +1,14 @@
 // Regressions for the 2026-12-04 axe-core WCAG 2.2 AA scan of the public pages (memory/a11y-20261204):
 // muted text contrast, the unnamed assistant launcher and phone navigation toggle, unlabeled admin sign-in fields
 // and tab triggers that pointed aria-controls at panels that are never rendered.
+import type * as ReactRouterDomModule from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const mocks = vi.hoisted(() => ({ currentUser: vi.fn(), navigate: vi.fn(), toast: vi.fn() }));
-vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof import('react-router-dom')>(), useNavigate: () => mocks.navigate, useLocation: () => ({ state: null }) }));
+vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof ReactRouterDomModule>(), useNavigate: () => mocks.navigate, useLocation: () => ({ state: null }) }));
 vi.mock('aws-amplify', () => ({ Amplify: { configure: vi.fn(), getConfig: () => ({}) } }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: mocks.currentUser, fetchAuthSession: vi.fn(), signIn: vi.fn(), signOut: vi.fn(), confirmSignIn: vi.fn() }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));

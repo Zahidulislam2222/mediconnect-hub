@@ -1,4 +1,6 @@
 // Review R2: a section that could not be loaded is never shown as empty and never sent back.
+import type * as ApiModule from '@/lib/api';
+import type * as SecureStorageModule from '@/lib/secure-storage';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,8 +10,8 @@ import lists from '@/content/list-failures.json';
 
 const mocks = vi.hoisted(() => ({ role: 'doctor', down: [] as string[], get: vi.fn(), put: vi.fn(), toast: vi.fn() }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: async () => ({ userId: 'user-1' }), fetchAuthSession: async () => ({}), fetchUserAttributes: async () => ({}), signOut: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, put: mocks.put } }));
-vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(), getUser: () => ({ role: mocks.role, name: 'Test Person' }) }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, put: mocks.put } }));
+vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof SecureStorageModule>(), getUser: () => ({ role: mocks.role, name: 'Test Person' }) }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 

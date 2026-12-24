@@ -1,4 +1,6 @@
 // Batch 2 S4: working hours are saved with the doctor's time zone; without one the service stores UTC and patients are offered shifted times.
+import type * as ApiModule from '@/lib/api';
+import type * as SecureStorageModule from '@/lib/secure-storage';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,8 +10,8 @@ import { scheduleContent } from '@/lib/time-zone';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: async () => ({ userId: 'doctor-1' }), fetchAuthSession: async () => ({}), fetchUserAttributes: async () => ({}) }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, put: mocks.put } }));
-vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(), getUser: () => ({ role: 'doctor', name: 'Dr. Test' }) }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, put: mocks.put } }));
+vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof SecureStorageModule>(), getUser: () => ({ role: 'doctor', name: 'Dr. Test' }) }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 

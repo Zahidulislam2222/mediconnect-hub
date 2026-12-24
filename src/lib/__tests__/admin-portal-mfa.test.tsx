@@ -1,5 +1,6 @@
 // T8-88/T8-89 (2026-12-12): the admin/staff portal must complete sign-in without the identity pool, ask for the
 // authenticator code at every sign-in, and never let a password-only session in. Patient code screens offer no skip.
+import type * as ApiModule from '@/lib/api';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type * as RouterModule from 'react-router-dom';
@@ -29,7 +30,7 @@ vi.mock('aws-amplify/auth/cognito', () => ({
   cognitoUserPoolsTokenProvider: { tokenOrchestrator: { getDeviceMetadata: mocks.deviceMetadata } },
 }));
 vi.mock('aws-amplify/utils', () => ({ Hub: { listen: () => () => {} } }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(),
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(),
   api: { get: async (path: string) => ({ patientId: path.split('/').pop() }), post: vi.fn() } }));
 vi.mock('@/lib/secure-storage', () => ({
   setUser: mocks.setUser, getUser: () => null, markAuthenticated: mocks.markAuthenticated, clearAllSensitive: vi.fn(),

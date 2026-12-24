@@ -1,3 +1,5 @@
+import type * as ApiModule from '@/lib/api';
+import type * as SecureStorageModule from '@/lib/secure-storage';
 import { cleanup, fireEvent, render, screen, waitFor, act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Appointments from '@/pages/Appointments';
@@ -6,8 +8,8 @@ import { HttpResponseError } from '@/lib/api';
 const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), navigate: vi.fn(), toast: vi.fn(), confirm: vi.fn() }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }));
 vi.mock('aws-amplify/auth', () => ({ fetchUserAttributes: async () => ({ sub: 'test-patient', name: 'Test person' }) }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, put: mocks.put, post: mocks.post } }));
-vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(), getUser: () => null, clearAllSensitive: vi.fn() }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, put: mocks.put, post: mocks.post } }));
+vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof SecureStorageModule>(), getUser: () => null, clearAllSensitive: vi.fn() }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('@/components/appointments/AppointmentBookingForm', () => ({ AppointmentBookingForm: () => null }));

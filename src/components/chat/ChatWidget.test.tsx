@@ -1,5 +1,6 @@
 // Phase 7 assistant criteria C9/C10: AI identity, stop, restart, announcements, contact path, optional sources and
 // the emergency alert, and a page that keeps working when the assistant is down.
+import type * as ApiModule from '@/lib/api';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +12,7 @@ import { clearAllSensitive } from '@/lib/secure-storage';
 import { publicSiteRoutes } from '@/config/public-site-routing';
 
 const mocks = vi.hoisted(() => ({ post: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { post: mocks.post, get: vi.fn() } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { post: mocks.post, get: vi.fn() } }));
 
 const greeting = { sessionId: 'session-1', message: 'Hello from the service', intent: 'greeting', cached: false, remaining: 9 };
 const answer = (extra: object = {}) => ({ sessionId: 'session-1', message: 'Open Appointments to book.', intent: 'faq', cached: false, remaining: 8, ...extra });

@@ -1,5 +1,8 @@
 // The visit note is a doctor's document: only a doctor sees it, "saved" is said only when the service confirms it, and a
 // refusal does not end the session.
+import type * as ApiModule from '@/lib/api';
+import type * as SecureStorageModule from '@/lib/secure-storage';
+import type * as ReactRouterDomModule from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -20,11 +23,11 @@ vi.mock('amazon-chime-sdk-js', () => ({ ConsoleLogger: class {}, DefaultDeviceCo
     transcriptionController: { subscribeToTranscriptEvent: (listener: (event: unknown) => void) => { mocks.transcript = listener; } } }; } }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: async () => ({ userId: 'user-1' }) }));
 vi.mock('@/components/consultation/CallChat', () => ({ CallChat: ({ onArrival, ...visit }: { onArrival: (count: number) => void }) => <><p>{JSON.stringify(visit)}</p><button onClick={() => onArrival(2)}>Test arrival</button></> }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { post: mocks.post, delete: mocks.remove } }));
-vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(), clearAllSensitive: mocks.clear }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { post: mocks.post, delete: mocks.remove } }));
+vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof SecureStorageModule>(), clearAllSensitive: mocks.clear }));
 vi.mock('@/context/VerifiedSession', () => ({ useVerifiedSession: () => ({ id: 'user-1', role: mocks.role }) }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
-vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof import('react-router-dom')>(), useNavigate: () => mocks.navigate }));
+vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof ReactRouterDomModule>(), useNavigate: () => mocks.navigate }));
 let note: () => Promise<unknown>;
 const everything = ['camera', 'meeting', 'microphone'];
 beforeEach(() => { mocks.role = 'doctor'; mocks.ended = []; mocks.microphone = async () => {}; mocks.camera = async () => {}; vi.spyOn(console, 'error').mockImplementation(() => undefined);

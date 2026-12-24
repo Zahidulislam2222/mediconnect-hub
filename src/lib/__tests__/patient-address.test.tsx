@@ -1,4 +1,5 @@
 // Second review m7: a patient's id never stands in the address bar (browser history, screenshots, shared screens).
+import type * as ApiModule from '@/lib/api';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -12,7 +13,7 @@ import { queueText } from '@/lib/appointment-policy';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('aws-amplify/auth', () => ({ signOut: vi.fn(), getCurrentUser: async () => ({ userId: 'doctor-1' }), fetchAuthSession: async () => ({ tokens: { idToken: { toString: () => 'test-token' } } }) }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: vi.fn(async () => []) } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: vi.fn(async () => []) } }));
 vi.mock('@/lib/monitoring-socket', () => ({ monitoringConnection: async () => { throw new Error('test offline'); } }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock('@/components/subscription/DoctorEarnings', () => ({ DoctorEarnings: () => null }));

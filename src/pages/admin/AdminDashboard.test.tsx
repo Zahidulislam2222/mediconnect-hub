@@ -1,5 +1,6 @@
 // Batch 3 G7 (D-27, website side): refused and not yet reviewed doctors are named as such, and an older service that does
 // not send the number still works.
+import type * as ApiModule from '@/lib/api';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -7,7 +8,7 @@ import AdminDashboard from '@/pages/admin/AdminDashboard';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('aws-amplify/auth', () => ({ signOut: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get } }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 

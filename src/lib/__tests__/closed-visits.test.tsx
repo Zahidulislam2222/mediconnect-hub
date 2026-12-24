@@ -1,4 +1,5 @@
 // Batch 3 G2 (D-19) and G6 (D-26): finished and missed visits are over: no Cancel, no Join, not counted.
+import type * as ApiModule from '@/lib/api';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -12,7 +13,7 @@ import { isClosedAppointment } from '@/lib/appointment-policy';
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('aws-amplify/auth', () => ({ signOut: vi.fn(), getCurrentUser: async () => ({ userId: 'doctor-1' }),
   fetchAuthSession: async () => ({ tokens: { idToken: { toString: () => 'test-token' } } }) }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get } }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock('@/components/subscription/DoctorEarnings', () => ({ DoctorEarnings: () => null }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });

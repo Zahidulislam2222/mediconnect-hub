@@ -1,3 +1,4 @@
+import type * as ApiModule from '../api';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -11,7 +12,7 @@ vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: mocks.currentUser }));
 // The sign-out itself is tested in sign-out.test.tsx with the real library.
 vi.mock('@/lib/end-identity-session', () => ({ endIdentitySession: mocks.signOut }));
-vi.mock('../api', async importOriginal => ({ ...await importOriginal<typeof import('../api')>(), api: { post: mocks.post, get: mocks.get } }));
+vi.mock('../api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { post: mocks.post, get: mocks.get } }));
 vi.mock('../secure-storage', () => ({ getUser: () => ({ name: 'Synthetic Patient', role: 'patient' }), setUser: mocks.store, clearAllSensitive: mocks.clear }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children, onLogout }: { children: ReactNode; onLogout: () => void }) => <main><button onClick={onLogout}>Test sign out</button>{children}</main> }));

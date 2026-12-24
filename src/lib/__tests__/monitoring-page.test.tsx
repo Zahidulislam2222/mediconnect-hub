@@ -1,3 +1,4 @@
+import type * as ApiModule from '@/lib/api';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
@@ -7,7 +8,7 @@ import { HttpResponseError, MutationOutcomeUnknownError } from '@/lib/api';
 import { emergencyContent as emergency } from '@/lib/emergency';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), toast: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: mocks }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: mocks }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: async () => ({ userId: 'test-doctor' }), fetchAuthSession: async () => ({}), signOut: vi.fn() }));
 vi.mock('@/lib/monitoring-socket', () => ({ monitoringConnection: async () => { throw new Error('test offline'); } }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));

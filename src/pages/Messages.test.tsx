@@ -1,5 +1,8 @@
 // T7-22, T7-23, T8-56: the Messages page sends what the chat API validates, never shows an unconfirmed message as sent,
 // never moves a message into another conversation, loses no text, and never shows the encrypted FHIR copy.
+import type * as ApiModule from '@/lib/api';
+import type * as SecureStorageModule from '@/lib/secure-storage';
+import type * as ReactRouterDomModule from 'react-router-dom';
 import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -11,9 +14,9 @@ import { CHAT_MESSAGE_MAX_LENGTH } from '@/lib/chat-contract';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), toast: vi.fn(), navigate: vi.fn(), socketUrl: vi.fn(), signOut: vi.fn() }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: async () => ({ userId: 'patient-1' }) }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
 vi.mock('@/lib/socket-ticket', () => ({ authorizedSocketUrl: mocks.socketUrl }));
-vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(),
+vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof SecureStorageModule>(),
   getUser: () => ({ role: 'patient', name: 'Test Patient' }), clearAllSensitive: vi.fn() }));
 vi.mock('@/hooks/use-sign-out', () => ({ useSignOut: () => mocks.signOut }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
@@ -21,7 +24,7 @@ vi.mock('@/components/layout/DashboardLayout', () => ({
   DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 vi.mock('react-router-dom', async importOriginal => ({
-  ...await importOriginal<typeof import('react-router-dom')>(), useNavigate: () => mocks.navigate,
+  ...await importOriginal<typeof ReactRouterDomModule>(), useNavigate: () => mocks.navigate,
 }));
 
 const bookings = { existingBookings: [

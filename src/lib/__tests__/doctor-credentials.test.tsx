@@ -1,4 +1,7 @@
 // Batch 2 S6 and E: a rejected or waiting doctor learns what it means, can upload again, and the check gets the profile's name.
+import type * as ReactRouterDomModule from 'react-router-dom';
+import type * as ApiModule from '@/lib/api';
+import type * as EnvModule from '@/config/env';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,14 +14,14 @@ import { rememberSignedInClient } from '@/lib/signed-in-client';
 import { SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), navigate: vi.fn(), toast: vi.fn(), stored: vi.fn(), production: true }));
-vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof import('react-router-dom')>(), useNavigate: () => mocks.navigate }));
+vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof ReactRouterDomModule>(), useNavigate: () => mocks.navigate }));
 vi.mock('aws-amplify/auth', () => ({
   getCurrentUser: async () => ({ userId: 'doctor-1' }), signOut: vi.fn(), signIn: vi.fn(),
   fetchAuthSession: async () => ({ credentials: {}, tokens: { idToken: { payload: { sub: 'doctor-1', email: 'mailbox@example.test', 'cognito:groups': ['doctor'] }, toString: () => 'token' } } }),
 }));
 vi.mock('@aws-sdk/client-s3', () => ({ S3Client: class { send = mocks.stored; }, PutObjectCommand: class {} }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post } }));
-vi.mock('@/config/env', async importOriginal => ({ ...await importOriginal<typeof import('@/config/env')>(), publicEnv: () => 'test', isStaticShowcaseBuild: false, get isProductionBuild() { return mocks.production; } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
+vi.mock('@/config/env', async importOriginal => ({ ...await importOriginal<typeof EnvModule>(), publicEnv: () => 'test', isStaticShowcaseBuild: false, get isProductionBuild() { return mocks.production; } }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/PublicHeader', () => ({ PublicHeader: () => null }));
 

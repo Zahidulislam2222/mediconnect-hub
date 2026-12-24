@@ -1,4 +1,5 @@
 // Second review B1: older visits come page by page, with the service's own cursor; an expired cursor loads the list again.
+import type * as ApiModule from '@/lib/api';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,7 +9,7 @@ import { HttpResponseError } from '@/lib/api';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), toast: vi.fn() }));
 vi.mock('aws-amplify/auth', () => ({ fetchUserAttributes: async () => ({ sub: 'patient-1', name: 'Test' }), signOut: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get } }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 

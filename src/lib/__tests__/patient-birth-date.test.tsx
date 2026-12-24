@@ -1,4 +1,7 @@
 // Batch 2 F-a: the date of birth is asked at sign-up, sent once with the new profile, and can be added in Settings.
+import type * as ReactRouterDomModule from 'react-router-dom';
+import type * as ApiModule from '@/lib/api';
+import type * as EnvModule from '@/config/env';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +12,7 @@ import { birthDateContent as copy, birthDateFieldId, birthDateSettingsLink, isBi
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), navigate: vi.fn(), toast: vi.fn(), signUp: vi.fn(),
   session: null as null | { id: string; email: string; groups: string[] } }));
-vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof import('react-router-dom')>(), useNavigate: () => mocks.navigate }));
+vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof ReactRouterDomModule>(), useNavigate: () => mocks.navigate }));
 vi.mock('aws-amplify/auth', () => ({
   getCurrentUser: async () => { if (!mocks.session) throw Object.assign(new Error('none'), { name: 'UserUnAuthenticatedException' }); return { userId: mocks.session.id }; },
   fetchAuthSession: async () => ({ tokens: { idToken: { payload: { sub: mocks.session?.id, email: mocks.session?.email, name: 'New Person', 'cognito:groups': mocks.session?.groups }, toString: () => 'token' } } }),
@@ -18,8 +21,8 @@ vi.mock('aws-amplify/auth', () => ({
     mocks.session = { id: 'new-1', email: username, groups: ['patient'] }; return { isSignedIn: true, nextStep: { signInStep: 'DONE' } };
   },
 }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post, put: mocks.put } }));
-vi.mock('@/config/env', async importOriginal => ({ ...await importOriginal<typeof import('@/config/env')>(), publicEnv: () => 'test', isStaticShowcaseBuild: false }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post, put: mocks.put } }));
+vi.mock('@/config/env', async importOriginal => ({ ...await importOriginal<typeof EnvModule>(), publicEnv: () => 'test', isStaticShowcaseBuild: false }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/PublicHeader', () => ({ PublicHeader: () => null }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));

@@ -1,5 +1,6 @@
 // Batch 3 G4 (D-21): an active member's plan change uses the change-plan route, says what is charged and when, and is
 // never sent twice.
+import type * as ApiModule from '@/lib/api';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -12,7 +13,7 @@ import { describePlanChange, planChangeContent as copy } from '@/lib/plan-change
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), confirm: vi.fn(), refresh: vi.fn(), subscription: {} as Record<string, unknown> }));
 vi.mock('aws-amplify/auth', () => ({ signOut: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('@/lib/payment-client', () => ({ getPaymentClient: async () => ({}) }));
 vi.mock('@stripe/react-stripe-js', () => ({ CardElement: () => <p>Card field</p>, Elements: ({ children }: { children: React.ReactNode }) => <>{children}</>,

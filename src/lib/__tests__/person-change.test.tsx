@@ -1,4 +1,8 @@
 // Second review M2, m2, m8: nothing of one person stays for the next one on this browser.
+import type * as AmplifyAuthModule from 'aws-amplify/auth';
+import type * as PortalMfaModule from '@/lib/portal-mfa';
+import type * as EnvModule from '@/config/env';
+import type * as ApiModule from '@/lib/api';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -15,14 +19,14 @@ import { clearAllSensitive, getUser, setUser } from '@/lib/secure-storage';
 import { noteUnconfirmedBooking, unconfirmedBooking } from '@/lib/unconfirmed-booking';
 
 const mocks = vi.hoisted(() => ({ session: null as null | object, signOut: vi.fn(), post: vi.fn(), get: vi.fn() }));
-vi.mock('aws-amplify/auth', async importOriginal => ({ ...await importOriginal<typeof import('aws-amplify/auth')>(),
+vi.mock('aws-amplify/auth', async importOriginal => ({ ...await importOriginal<typeof AmplifyAuthModule>(),
   getCurrentUser: async () => { if (!mocks.session) throw new Error('TEST_NO_SESSION'); return { userId: 'staff-1' }; },
   fetchAuthSession: async () => mocks.session ?? {}, signOut: mocks.signOut, signIn: async () => ({ isSignedIn: false, nextStep: { signInStep: 'CONFIRM_SIGN_IN_WITH_TOTP_CODE' } }),
   confirmSignIn: async () => { mocks.session = tokens(['staff']); return { isSignedIn: true }; } }));
-vi.mock('@/lib/portal-mfa', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/portal-mfa')>(), stopRememberingThisBrowser: async () => true }));
-vi.mock('@/config/env', async importOriginal => ({ ...await importOriginal<typeof import('@/config/env')>(), isStaticShowcaseBuild: false,
+vi.mock('@/lib/portal-mfa', async importOriginal => ({ ...await importOriginal<typeof PortalMfaModule>(), stopRememberingThisBrowser: async () => true }));
+vi.mock('@/config/env', async importOriginal => ({ ...await importOriginal<typeof EnvModule>(), isStaticShowcaseBuild: false,
   publicEnv: (name: string) => name.includes('USER_POOL_ID') ? 'us-east-1_Test' : name }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ onLogout }: { onLogout: () => void }) => <button onClick={onLogout}>Test sign out</button> }));
 
 const tokens = (groups: string[]) => ({ tokens: { idToken: { payload: { sub: 'staff-1', email: 'staff@example.test', name: 'Staff Person', amr: ['mfa', 'otp', 'pwd'], 'cognito:groups': groups } } } });

@@ -1,3 +1,4 @@
+import type * as SecureStorageModule from '@/lib/secure-storage';
 import { SESSION_CLEARED_EVENT } from '@/lib/secure-storage';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -34,7 +35,7 @@ vi.mock('@/lib/api', () => ({
   isTransientFailure: (error: unknown) => error instanceof mocks.TransientError,
 }));
 vi.mock('@/config/session-recovery.json', () => ({ default: { profileReadRetryDelaysMs: [0] } }));
-vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(),
+vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof SecureStorageModule>(),
   setUser: mocks.setUser, getUser: () => null, markAuthenticated: vi.fn(),
 }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));

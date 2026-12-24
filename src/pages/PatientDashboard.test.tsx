@@ -1,5 +1,7 @@
 // Patient dashboard: check-in follows the booking contract and a refusal is shown; a failed load is never shown as
 // "nothing owed" or "no appointments"; the newest vitals are read from the shape the service sends.
+import type * as ApiModule from '@/lib/api';
+import type * as ReactRouterDomModule from 'react-router-dom';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,10 +14,10 @@ import copy from '@/content/patient-dashboard.json';
 const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), toast: vi.fn(), navigate: vi.fn(), signOut: vi.fn() }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: async () => ({ userId: 'patient-1' }), signOut: mocks.signOut,
   fetchAuthSession: async () => ({ tokens: { idToken: { toString: () => 'test-token' } } }) }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, put: mocks.put } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, put: mocks.put } }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
-vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof import('react-router-dom')>(), useNavigate: () => mocks.navigate }));
+vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof ReactRouterDomModule>(), useNavigate: () => mocks.navigate }));
 
 const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 const visit = (extra: object = {}) => ({ appointmentId: 'apt-1', doctorId: 'doctor-1', doctorName: 'Dr. Test', status: 'CONFIRMED', timeSlot: inMinutes(5), ...extra });

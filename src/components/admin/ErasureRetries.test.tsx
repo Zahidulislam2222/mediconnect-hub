@@ -1,4 +1,5 @@
 // Batch 2 K4: an administrator repeats the failed steps of a doctor's erasure; only the fresh list proves the result.
+import type * as ApiModule from '@/lib/api';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ErasureRetries } from '@/components/admin/ErasureRetries';
@@ -6,7 +7,7 @@ import { HttpResponseError, MutationOutcomeUnknownError } from '@/lib/api';
 import { erasureContent as copy } from '@/lib/erasure-retry';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), toast: vi.fn(), authError: vi.fn() }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 const open = { erasures: [{ doctorId: 'erased-1', steps: ['Graph-data cleanup failed'], startedAt: null }] };
 beforeEach(() => { mocks.get.mockResolvedValueOnce(open); mocks.post.mockResolvedValue({}); mocks.authError.mockReturnValue(false); });

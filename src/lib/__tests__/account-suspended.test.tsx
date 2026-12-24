@@ -1,5 +1,8 @@
 // Batch 3 G15 (D-37): the services refuse a suspended patient with 403 { error: 'ACCOUNT_SUSPENDED', message }. The page
 // shows that message and leads nowhere else, least of all to identity verification.
+import type * as ApiModule from '@/lib/api';
+import type * as SecureStorageModule from '@/lib/secure-storage';
+import type * as ReactRouterDomModule from 'react-router-dom';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -13,11 +16,11 @@ import { bookingRefusal } from '@/lib/booking-refusal';
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), toast: vi.fn(), navigate: vi.fn() }));
 vi.mock('aws-amplify/auth', () => ({ getCurrentUser: async () => ({ userId: 'patient-1' }), signOut: vi.fn(),
   fetchAuthSession: async () => ({ tokens: { idToken: { toString: () => 'test-token', payload: {} } } }), fetchUserAttributes: async () => ({ sub: 'patient-1' }) }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { get: mocks.get, post: mocks.post, put: mocks.put } }));
-vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/secure-storage')>(), getUser: () => ({ id: 'patient-1', role: 'patient', name: 'Test Person' }) }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post, put: mocks.put } }));
+vi.mock('@/lib/secure-storage', async importOriginal => ({ ...await importOriginal<typeof SecureStorageModule>(), getUser: () => ({ id: 'patient-1', role: 'patient', name: 'Test Person' }) }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
-vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof import('react-router-dom')>(), useNavigate: () => mocks.navigate }));
+vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof ReactRouterDomModule>(), useNavigate: () => mocks.navigate }));
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
 const MESSAGE = 'Service text: this account is suspended. Contact support.';

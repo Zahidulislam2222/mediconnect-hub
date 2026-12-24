@@ -1,3 +1,4 @@
+import type * as ApiModule from '@/lib/api';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -12,7 +13,7 @@ vi.mock('aws-amplify/auth', () => ({ getCurrentUser: async () => ({ userId: 'tes
 vi.mock('aws-amplify/utils', () => ({ Hub: { listen: (_channel: string, callback: (event: { payload: { event: string } }) => void) => {
   mocks.listeners.add(callback); return () => mocks.listeners.delete(callback);
 } } }));
-vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: { post: mocks.post, get: mocks.get } }));
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { post: mocks.post, get: mocks.get } }));
 vi.mock('@/lib/secure-storage', () => ({ getUser: () => ({ id: 'test-patient', name: 'Synthetic Patient' }),
   setUser: vi.fn(), clearAllSensitive: vi.fn(), SESSION_CLEARED_EVENT: 'test-session-cleared' }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
