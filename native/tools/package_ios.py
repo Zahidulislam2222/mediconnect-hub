@@ -54,7 +54,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     settings = check(json.loads((NATIVE / "ios/Resources/mobile-config.json").read_text(encoding="utf-8")), json.loads(EXAMPLE.read_text(encoding="utf-8")))
     if settings["signUp"] != "closed":
-        raise SystemExit("The demonstration is by invitation: the package needs signUp closed.")
+        raise SystemExit("Accounts are by invitation: the package needs signUp closed.")
     project, data = NATIVE / "ios/MediConnect.xcodeproj", NATIVE / "ios/DerivedData"
     data.mkdir(exist_ok=True)
     prepare_packages(project, data)

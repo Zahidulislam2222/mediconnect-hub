@@ -1,6 +1,6 @@
-# Connected application release
+# Signed-in application
 
-Reviewed 2026-10-13. Current platform acceptance is tracked in the [release ledger](https://github.com/Zahidulislam2222/mediconnect-infrastructure-production/blob/main/docs/RELEASE-STATUS.md); this guide retains its bounded component contract.
+Reviewed 2026-12-25. This build is the content of the Windows app; it has no public web address. Current platform acceptance is tracked in the [release ledger](https://github.com/Zahidulislam2222/mediconnect-infrastructure-production/blob/main/docs/RELEASE-STATUS.md); this guide retains its bounded component contract.
 
 This compiler preserves the public entry, critical fallback and lazy application
 routes while resolving the installed Stripe loader. The static release remains

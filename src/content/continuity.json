@@ -1,7 +1,7 @@
 {
   "brand": "MediConnect",
-  "notice": "Interactive portfolio demo. Fictional people and records. No real appointments or medical services.",
-  "noScript": "Enable JavaScript to explore the local patient, clinician and staff demonstrations. This preview does not provide medical care.",
+  "notice": "Interactive preview. Fictional people and records. No real appointments or medical services.",
+  "noScript": "Enable JavaScript to explore the local patient, clinician and staff previews. This preview does not provide medical care.",
   "navigation": {
     "journey": "The care journey",
     "workspace": "Explore the platform",
@@ -14,7 +14,7 @@
     "title": "Care is a conversation.",
     "emphasis": "Keep it connected.",
     "description": "From finding a time to knowing what comes next. A shared space for patients, clinicians and the people who bring care together.",
-    "primary": "Explore patient demo",
+    "primary": "Explore the patient view",
     "secondary": "View clinician workspace",
     "footnote": "No account needed · All sample data",
     "caption": "A familiar face. A clearer next step.",
@@ -70,7 +70,7 @@
     "description": "Follow Alex’s appointment as the same details move from a patient’s day into a clinician’s workspace — and back again.",
     "sampleLabel": "FICTIONAL CARE JOURNEY",
     "anchorLabel": "ONE SHARED APPOINTMENT",
-    "readMore": "Try this in the demo",
+    "readMore": "Try this in the preview",
     "motionOn": "Turn motion off",
     "motionOff": "Turn motion on",
     "stages": [
@@ -122,7 +122,7 @@
         "name": "Patient",
         "title": "Your health. Your day.",
         "body": "Choose a sample appointment time and explore what comes next.",
-        "action": "Open patient demo",
+        "action": "Open the patient view",
         "greeting": "Good morning, Alex.",
         "subtitle": "A little clarity for the day ahead."
       },
@@ -131,7 +131,7 @@
         "name": "Clinician",
         "title": "Start with the whole picture.",
         "body": "Review a sample queue, visit context and consultation space.",
-        "action": "Open clinician demo",
+        "action": "Open the clinician view",
         "greeting": "Your day, Dr Chen.",
         "subtitle": "The people behind today’s appointments."
       },
@@ -140,12 +140,12 @@
         "name": "Staff",
         "title": "Keep care moving.",
         "body": "Coordinate the same appointment and see its status update everywhere.",
-        "action": "Open staff demo",
+        "action": "Open the staff view",
         "greeting": "Bring the day together.",
         "subtitle": "One shared appointment. Clear coordination."
       }
     ],
-    "demoLabel": "LOCAL DEMO",
+    "demoLabel": "LOCAL PREVIEW",
     "reset": "Reset sample",
     "resetFeedback": "Sample restored to 10:30, needs confirmation.",
     "appointment": "Your next appointment",
@@ -174,7 +174,7 @@
     "hideFollowup": "Close sample follow-up",
     "timezoneLabel": "All times in the sample timezone",
     "noteLabel": "Fictional patient note",
-    "connected": "Shared with all three demo views",
+    "connected": "Shared with all three views",
     "empty": "No other appointments in this sample.",
     "noNotification": "Local state only. No notification sent.",
     "staffInitials": "CT",
@@ -236,7 +236,7 @@
     "fallback": "MC",
     "play": "Play room film",
     "pause": "Pause room film",
-    "failed": "Room image unavailable — the demo still works."
+    "failed": "Room image unavailable — the preview still works."
   },
   "motion": {
     "stageStops": [0, 0.32, 0.64, 1],

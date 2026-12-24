@@ -24,7 +24,7 @@
   },
   "engineering": {
     "eyebrow": "Behind the experience", "title": "Thoughtful on the surface.\nSubstantial underneath.", "body": "This portfolio preserves the engineering behind the interface. Infrastructure source is retained for inspection; retired cloud resources are not running.",
-    "items": [{ "title": "Role-aware application", "body": "Patient, clinician, administrator and staff workflows remain in the application source." }, { "title": "Infrastructure as code", "body": "Kubernetes, Terraform and CI/CD definitions are preserved as implementation evidence—not claims of live resources." }, { "title": "A transparent preview", "body": "Sign-in and records here are local interface demonstrations. No clinical service, payment or cloud resource is activated." }]
+    "items": [{ "title": "Role-aware application", "body": "Patient, clinician, administrator and staff workflows remain in the application source." }, { "title": "Infrastructure as code", "body": "Kubernetes, Terraform and CI/CD definitions are preserved as implementation evidence—not claims of live resources." }, { "title": "A transparent preview", "body": "Sign-in and records here are local interface previews. No clinical service, payment or cloud resource is activated." }]
   },
   "closing": { "eyebrow": "Take a closer look", "title": "A more human\nkind of connection.", "action": "Explore your workspace", "note": "A local design preview. Not a medical service." },
   "auth": {

@@ -1,6 +1,6 @@
 # MediConnect for Windows
 
-The reviewed website build in a window of its own (Tauri 2, shown by the WebView2 that is part of Windows). Demonstration with synthetic data; not signed. Published versions, if any, are on the releases page of this repository.
+The reviewed website build in a window of its own (Tauri 2, shown by the WebView2 that is part of Windows). Accounts are by invitation with synthetic test data; the installer is not signed. Published versions are on the [release page](https://github.com/Zahidulislam2222/mediconnect-hub/releases/latest).
 
 ## How it works
 - `tools/build.mjs` runs the connected website build (`deploy/connected`), puts its pages into the program and uses that build's own content rules (CSP). Nothing is loaded from the website.

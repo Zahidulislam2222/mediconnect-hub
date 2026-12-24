@@ -419,7 +419,7 @@ export default function AdminStaffAuth() {
                         id="admin-email"
                         type="email"
                         autoComplete="username"
-                        placeholder="admin@mediconnect.com"
+                        placeholder="name@example.org"
                         value={email}
                         onChange={e => setEmail(e.target.value)}
                         required

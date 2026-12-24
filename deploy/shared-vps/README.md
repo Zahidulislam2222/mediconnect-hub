@@ -1,6 +1,6 @@
 # Public website release package
 
-Updated 2026-10-13. The current public website is https://mediconnect.zahidul-islam.com. The reviewed release has 43 matching local/live artifact files. Editorial/contact/legal content is verified; external-request privacy acceptance remains open. Account, payment and clinical activation have separate gates.
+Reviewed 2026-12-25. This package makes the public website https://mediconnect.zahidul-islam.com. After every release all served files are compared with the build. Sign-in is not part of it: accounts work in the apps.
 
 This package serves the locally compiled frontend. It does not activate backend services or provision infrastructure. A static health result covers delivery only; verify each enabled journey separately.
 

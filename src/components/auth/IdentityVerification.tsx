@@ -21,7 +21,7 @@ interface IdentityVerificationProps {
   statusMessage: string;
   gender: string;                          
   setGender: (value: string) => void;
-  /** Demo builds only: a production build gets none, so the button is not shown. */
+  /** Development builds only: a production build gets none, so the button is not shown. */
   handleSkip?: () => void;
 }
 
@@ -200,7 +200,7 @@ export const IdentityVerification: React.FC<IdentityVerificationProps> = ({
           onClick={handleSkip}
           disabled={loading}
         >
-          Skip Verification (Demo Mode)
+          Skip Verification (Development Build)
         </Button>}
       </CardContent>
     </Card>
