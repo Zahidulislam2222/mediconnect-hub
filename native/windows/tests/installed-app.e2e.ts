@@ -142,6 +142,12 @@ const within = async (seconds: number, seen: () => boolean) => {
   return false;
 };
 
+/** A skipped test must be seen: the run stays green, so the reason goes to the front page of the run. */
+const notProven = (possible: boolean, reason: string) => {
+  if (!possible) console.log(`::warning title=Outside links not proven::${reason}`);
+  test.skip(!possible, reason);
+};
+
 test('a phone number opens the phone program of Windows, and the app stays where it is', async () => {
   test.skip(!onGitHub, 'Changes which program Windows uses for phone numbers; only on a machine that is thrown away');
   const file = path.join(process.env.RUNNER_TEMP ?? '', 'phone.txt');
@@ -151,7 +157,7 @@ test('a phone number opens the phone program of Windows, and the app stays where
   }
   const dialled = (number: string) => existsSync(file) && readFileSync(file, 'utf8').includes(number);
   shell('Start-Process tel:111');
-  test.skip(!await within(15, () => dialled('tel:111')), 'This Windows does not start a newly registered phone program, not even without the app');
+  notProven(await within(15, () => dialled('tel:111')), 'This Windows does not start a newly registered phone program, not even without the app');
   const page = await start();
   await follow(page, 'tel:112');
   expect(await within(15, () => dialled('tel:112'))).toBe(true);
@@ -162,7 +168,7 @@ test('a web address outside the app opens in the browser of Windows', async () =
   test.skip(!onGitHub, 'Opens a page in the browser of the person at this computer');
   const opened = (address: string) => shell(`Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*${address}*' } | ForEach-Object Name`).trim() !== '';
   shell('Start-Process https://windows.example.test/');
-  test.skip(!await within(20, () => opened('windows.example.test')), 'This Windows has no browser that opens an address, not even without the app');
+  notProven(await within(20, () => opened('windows.example.test')), 'This Windows has no browser that opens an address, not even without the app');
   const page = await start();
   await follow(page, 'https://outside.example.test/');
   expect(await within(20, () => opened('outside.example.test'))).toBe(true);
