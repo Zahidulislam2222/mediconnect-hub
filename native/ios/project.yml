@@ -117,7 +117,24 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: MediConnectApp
+  PackagedAppTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - PackagedAppTests
+      - UITests/Typing.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mediconnect.nativeapp.packagedtests
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
+  PackagedApp:
+    build:
+      targets:
+        PackagedAppTests: [test]
+    test:
+      config: USDebug
+      targets: [PackagedAppTests]
   MediConnect-US:
     build:
       targets:

@@ -13,6 +13,7 @@ from public_config import EXAMPLE, check
 from run_ios_gates import CONFIG, NATIVE, prepare_packages
 
 START_SECONDS = 20
+TEST_SECONDS = 600
 
 
 def run(*command, **options):
@@ -31,11 +32,16 @@ def check_app(info, residency):
     return info["CFBundleIdentifier"]
 
 
-def drive(*command, **options):
-    """Runs the test of the packed app. Xcode counts a skipped test as a success, so the log must say that it passed."""
-    done = subprocess.run(command, check=False, timeout=CONFIG["gateTimeoutSeconds"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **options)
-    print(done.stdout, flush=True)
-    if done.returncode or not passed(done.stdout):
+def drive(project, phone, data, bundle, log):
+    """Runs the test of the installed app. Xcode counts a skipped test as a success, so the log must say that it passed."""
+    with log.open("w", encoding="utf-8") as output:
+        subprocess.run(["xcodebuild", "-project", str(project), "-scheme", "PackagedApp", "-destination", f"platform=iOS Simulator,id={phone}",
+                        "-derivedDataPath", str(data / "packaged"), "-clonedSourcePackagesDirPath", str(data / "SourcePackages"), "-parallel-testing-enabled", "NO",
+                        "-test-timeouts-enabled", "YES", "-maximum-test-execution-time-allowance", str(TEST_SECONDS), "CODE_SIGNING_ALLOWED=NO", "test"],
+                       check=False, timeout=CONFIG["gateTimeoutSeconds"], stdout=output, stderr=subprocess.STDOUT, env={**os.environ, "TEST_RUNNER_PACKAGED_APP": bundle})
+    text = log.read_text(encoding="utf-8", errors="replace")
+    print(text[-4000:], flush=True)
+    if not passed(text):
         raise SystemExit("The packed app was not shown to reach its sign-in service.")
 
 
@@ -55,8 +61,8 @@ def main():
     phone = simulator()
     subprocess.run(["xcrun", "simctl", "boot", phone], check=False)
     run("xcrun", "simctl", "bootstatus", phone, "-b")
-    schemes = {scheme.rsplit("-", 1)[1]: scheme for scheme in CONFIG["iosSchemes"]}
-    for residency, scheme in schemes.items():
+    for scheme in CONFIG["iosSchemes"]:
+        residency = scheme.rsplit("-", 1)[1]
         # Signed locally ("-"), which needs no account; without any signature the app could not store its sign-in.
         run("xcodebuild", "-project", str(project), "-scheme", scheme, "-configuration", f"{residency}Release", "-destination", "generic/platform=iOS Simulator",
             "-derivedDataPath", str(data), "CODE_SIGN_IDENTITY=-", "CODE_SIGN_STYLE=Manual", "DEVELOPMENT_TEAM=", "build")
@@ -69,10 +75,7 @@ def main():
         run("xcrun", "simctl", "io", phone, "screenshot", str(output / f"ios-{residency}.png"))
         # Fails when the app is no longer running.
         run("xcrun", "simctl", "terminate", phone, bundle)
-        other = next(value for key, value in schemes.items() if key != residency)
-        drive("xcodebuild", "-project", str(project), "-scheme", other, "-destination", f"platform=iOS Simulator,id={phone}", "-derivedDataPath", str(data),
-            "-parallel-testing-enabled", "NO", "-only-testing:NativeUITests/PackagedAppUITests", "CODE_SIGNING_ALLOWED=NO", "test",
-            env={**os.environ, "TEST_RUNNER_PACKAGED_APP": bundle})
+        drive(project, phone, data, bundle, output / f"reach-{residency}.log")
     print("Both simulator packages were built, started, packed and reached their sign-in service.")
 
 
