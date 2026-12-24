@@ -32,8 +32,8 @@
     }
   },
   "roles": {
-    "patient": ["patient-dashboard", "appointments", "billing", "subscription", "health-records", "pharmacy", "patient-messages", "assistant", "patient-settings", "consultation", "symptom-checker", "pharmacy-scan"],
-    "doctor": ["doctor-dashboard", "patient-queue", "analytics", "doctor-messages", "prescriptions", "clinical-drugs", "clinical-snomed", "clinical-ndc", "doctor-profile", "assistant", "doctor-knowledge", "consultation", "live-monitoring", "patient-records"],
+    "patient": ["patient-dashboard", "appointments", "billing", "subscription", "health-records", "pharmacy", "patient-messages", "assistant", "patient-settings", "consultation", "symptom-checker"],
+    "doctor": ["doctor-dashboard", "patient-queue", "analytics", "doctor-messages", "prescriptions", "clinical-drugs", "clinical-snomed", "clinical-ndc", "doctor-profile", "assistant", "doctor-knowledge", "consultation", "live-monitoring", "patient-records", "pharmacy-scan"],
     "staff": ["staff-shifts", "staff-announcements", "staff-schedule", "staff-tasks", "staff-directory", "assistant"],
     "admin": ["admin-overview", "admin-patients", "admin-doctors", "admin-closures", "admin-audit", "admin-system", "assistant"]
   },
