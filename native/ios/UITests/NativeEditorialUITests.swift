@@ -32,7 +32,7 @@ final class NativeEditorialUITests: XCTestCase {
         let link = app.buttons[source.navigation.knowledge]
         XCTAssertTrue(link.waitForExistence(timeout: 10)); link.tap()
         let search = app.textFields[source.library.search]
-        search.tapAndType(article.title.uppercased() + "\n")
+        enter(article.title.uppercased() + "\n", into: search)
         let card = app.buttons["editorial-article-\(article.slug)"]
         reveal(card, in: app); card.tap()
         let lastBody = text(try XCTUnwrap(article.sections.last).body, in: app)
@@ -51,7 +51,7 @@ final class NativeEditorialUITests: XCTestCase {
         app.buttons[source.navigation.knowledge].tap()
         app.buttons[article.category].tap()
         let search = app.textFields[source.library.search]
-        search.tapAndType("missing-test-search\n")
+        enter("missing-test-search\n", into: search)
         reveal(app.staticTexts[source.library.empty], in: app)
         app.buttons[source.library.clear].tap()
         XCTAssertFalse(app.staticTexts[source.library.empty].exists)

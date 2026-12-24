@@ -77,10 +77,10 @@ final class PatientSettingsUITests: XCTestCase {
         let source = try loadSettingsContent(); let app = try open(source, large: true)
         XCTAssertFalse(app.textFields[source.email].exists)
         let phone = field(try source.text("phone"), in: app)
-        reveal(phone, in: app); phone.tapAndType("5550100")
+        reveal(phone, in: app); enter("5550100", into: phone)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         let address = field(try source.text("address"), in: app)
-        reveal(address, in: app); address.tapAndType("Test address")
+        reveal(address, in: app); enter("Test address", into: address)
         let preference = app.buttons[NativeUITestProtocol.settingsPreferencePrefix + "sms"]
         reveal(preference, in: app); preference.tap()
         app.buttons[try source.text("enabled")].tap()
@@ -96,7 +96,7 @@ final class PatientSettingsUITests: XCTestCase {
     func testUncertainSaveRequiresReloadAndCloseDiscardsUnsavedDraft() throws {
         let source = try loadSettingsContent(); let app = try open(source, lostReadback: true)
         let phone = field(try source.text("phone"), in: app)
-        reveal(phone, in: app); phone.tapAndType("5550100")
+        reveal(phone, in: app); enter("5550100", into: phone)
         tap(try source.text("save"), in: app)
         let uncertain = app.staticTexts[try source.status("SAVE_UNCERTAIN")]
         reveal(uncertain, in: app, down: true); XCTAssertTrue(uncertain.exists)
@@ -104,7 +104,7 @@ final class PatientSettingsUITests: XCTestCase {
         XCTAssertFalse(app.buttons[try source.text("discard")].isEnabled)
         tap(try source.text("reload"), in: app)
         reveal(phone, in: app, down: true); XCTAssertEqual(phone.value as? String, "5550100")
-        phone.tapAndType("99")
+        enter("99", into: phone)
         tap(try source.text("close"), in: app)
         let entry = app.buttons[try source.text("open")]
         XCTAssertTrue(entry.waitForExistence(timeout: 5)); entry.tap()
