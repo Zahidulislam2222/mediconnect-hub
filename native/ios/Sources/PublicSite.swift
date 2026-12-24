@@ -104,7 +104,7 @@ struct PublicSitePage: View {
                             .background(content.color("surface"), in: RoundedRectangle(cornerRadius: 24))
                     }
                     NavigationLink(page.actionLabel) { PublicSitePage(site: site, id: page.related, content: content) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).foregroundStyle(content.color("onAccent"))
                 }
             }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)

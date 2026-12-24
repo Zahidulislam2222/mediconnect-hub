@@ -46,6 +46,21 @@ extension MobileContent {
         return Color(.sRGB, red: Double((rgb >> 16) & 255) / 255,
                      green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255, opacity: 1)
     }
+    var prominent: ProminentButton { ProminentButton(label: color("onAccent")) }
+}
+
+/// The system's filled button with its own text color. Without it the button takes the dark text color of the page around it.
+struct ProminentButton: PrimitiveButtonStyle {
+    let label: Color
+    func makeBody(configuration: Configuration) -> some View { Filled(configuration: configuration, label: label) }
+    private struct Filled: View {
+        let configuration: Configuration
+        let label: Color
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            Button(configuration).buttonStyle(.borderedProminent).foregroundStyle(enabled ? label : .secondary)
+        }
+    }
 }
 
 struct WorkspaceView: View {
@@ -122,7 +137,7 @@ struct WorkspaceView: View {
                 }
             }
         }
-        .textFieldStyle(.roundedBorder).buttonStyle(.borderedProminent).disabled(model.busy)
+        .textFieldStyle(.roundedBorder).buttonStyle(content.prominent).disabled(model.busy)
     }
     @ViewBuilder private func workspace(_ identity: Identity) -> some View {
         HStack {
@@ -201,6 +216,6 @@ struct RecoveryView: View {
             }
             if model.state.busy { ProgressView(content.text("loading")) }
             Button(content.text("backToSignIn")) { email = ""; password = ""; code = ""; model.close() }
-        }.textFieldStyle(.roundedBorder).buttonStyle(.borderedProminent)
+        }.textFieldStyle(.roundedBorder).buttonStyle(content.prominent)
     }
 }

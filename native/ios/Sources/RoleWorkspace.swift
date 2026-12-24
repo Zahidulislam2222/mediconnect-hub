@@ -96,7 +96,7 @@ struct RecordSectionView: View {
                         .textFieldStyle(.roundedBorder).autocorrectionDisabled().textInputAutocapitalization(.never)
                         .submitLabel(.search).onSubmit(runSearch)
                         .accessibilityIdentifier(NativeUITestProtocol.workspaceSearchPrefix + section.id)
-                    Button(copy.ui(.search), action: runSearch).buttonStyle(.borderedProminent)
+                    Button(copy.ui(.search), action: runSearch).buttonStyle(content.prominent)
                         .disabled(!searchable || state.phase == .loading)
                     if state.phase == .idle {
                         Text(WorkspaceCopy.fill(copy.ui(.searchHint), ["min": section.search?.minLength ?? 1])).font(.footnote)
@@ -210,10 +210,10 @@ struct PatientPrivacyView: View {
                 Text(copy.privacy(.title)).font(.largeTitle).accessibilityAddTraits(.isHeader)
                 Text(copy.privacy(.exportBody))
                 Button(copy.privacy(.export)) { saveResult = nil; model.export() }
-                    .buttonStyle(.borderedProminent).disabled(model.busy || model.step == .confirmErasure)
+                    .buttonStyle(content.prominent).disabled(model.busy || model.step == .confirmErasure)
                 if let exportStatus { Text(copy.privacy(exportStatus)) }
                 if model.exportData != nil {
-                    Button(copy.privacy(.save)) { saving = true }.buttonStyle(.borderedProminent)
+                    Button(copy.privacy(.save)) { saving = true }.buttonStyle(content.prominent)
                     Button(copy.privacy(.discard)) { saveResult = nil; model.discardExport() }.buttonStyle(.bordered)
                 }
                 if let saveResult { Text(copy.privacy(saveResult)) }
@@ -223,14 +223,14 @@ struct PatientPrivacyView: View {
                     Text(copy.privacy(.confirmTitle)).font(.title2).accessibilityAddTraits(.isHeader)
                     Text(copy.privacy(.confirmBody))
                     Button(copy.privacy(.confirm), role: .destructive, action: model.confirmErasure).buttonStyle(.bordered)
-                    Button(copy.privacy(.keep), action: model.keepAccount).buttonStyle(.borderedProminent)
+                    Button(copy.privacy(.keep), action: model.keepAccount).buttonStyle(content.prominent)
                 } else if model.step != .erasure(.erased) {
                     Button(copy.privacy(.erase), role: .destructive) { saveResult = nil; model.askErasure() }
                         .buttonStyle(.bordered).disabled(model.busy)
                 }
                 if let erasureStatus { Text(copy.privacy(erasureStatus)) }
                 if model.step == .erasure(.erased) {
-                    Button(content.text("signOut"), action: signOut).buttonStyle(.borderedProminent)
+                    Button(content.text("signOut"), action: signOut).buttonStyle(content.prominent)
                 }
             }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -277,7 +277,7 @@ struct AssistantView: View {
                         .accessibilityIdentifier(NativeUITestProtocol.publicPagePrefix + PublicPageID.contact.rawValue)
                 }
                 if !model.started && model.step != .sending {
-                    Button(copy.assistant(.start), action: model.start).buttonStyle(.borderedProminent).disabled(!model.available)
+                    Button(copy.assistant(.start), action: model.start).buttonStyle(content.prominent).disabled(!model.available)
                 }
                 ForEach(model.turns) { turn in
                     VStack(alignment: .leading, spacing: 4) {
@@ -302,7 +302,7 @@ struct AssistantView: View {
                     TextField(copy.assistant(.placeholder), text: $draft, axis: .vertical)
                         .textFieldStyle(.roundedBorder).accessibilityIdentifier(NativeUITestProtocol.assistantInput)
                     Button(copy.assistant(.send)) { if model.send(draft) { draft = "" } }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(content.prominent)
                         .disabled(model.step == .sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Button(copy.assistant(.restart)) { draft = ""; model.restart() }.buttonStyle(.bordered)
                 }
@@ -351,7 +351,7 @@ struct CareMessagesView: View {
                         .disabled(model.busy)
                     // The draft stays until the server confirms the send, so an unconfirmed message is not lost.
                     Button(copy.messages(.send)) { model.send(draft) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(content.prominent)
                         .disabled(model.busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } else {
                     Text(copy.messages(.contacts)).font(.title2).accessibilityAddTraits(.isHeader)

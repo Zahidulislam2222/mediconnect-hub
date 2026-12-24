@@ -30,6 +30,6 @@ struct ProfileSetupView: View {
             case .checking: ProgressView(content.text("loading"))
             default: EmptyView()
             }
-        }.textFieldStyle(.roundedBorder).buttonStyle(.borderedProminent)
+        }.textFieldStyle(.roundedBorder).buttonStyle(content.prominent)
     }
 }

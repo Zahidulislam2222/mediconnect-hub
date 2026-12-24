@@ -45,7 +45,7 @@ struct JourneyLibrary: View {
                 }
                 if articles.isEmpty {
                     Text(editorial.empty).font(.title2).accessibilityAddTraits(.isHeader)
-                    Button(editorial.clear) { query = ""; category = nil }.buttonStyle(.borderedProminent)
+                    Button(editorial.clear) { query = ""; category = nil }.buttonStyle(content.prominent)
                 }
                 Text(copy.disclaimer).font(.footnote)
             }.padding(24).frame(maxWidth: .infinity, alignment: .leading)

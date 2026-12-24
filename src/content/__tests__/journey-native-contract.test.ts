@@ -15,6 +15,7 @@ const swift = import.meta.glob<string>("../../../native/ios/Sources/NativeJourne
   import: "default",
   eager: true,
 });
+const swiftViews = import.meta.glob<string>("../../../native/ios/Sources/*.swift", { query: "?raw", import: "default", eager: true });
 const document = raw as Record<string, unknown>;
 const filled = (value: unknown) => typeof value === "string" && value.trim().length > 0;
 
@@ -63,5 +64,12 @@ describe("shared content contract with the native clients", () => {
     // Same pattern as NativeJourney.kt, NativeJourney.swift and the Android asset copy task.
     for (const image of [journey.media.poster, journey.media.homePoster]) expect(image).toMatch(/^\/media\/journey\/[A-Za-z0-9_-]+\.webp$/);
     expect(filled(journey.media.alt)).toBe(true);
+  });
+
+  it("gives every filled iPhone button its own text color", () => {
+    // A page sets its dark text color for everything in it; on the blue button that was too little contrast.
+    const lines = Object.values(swiftViews).flatMap((source) => source.split("\n")).filter((line) => line.includes(".borderedProminent"));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line).toMatch(/\.borderedProminent\)\.foregroundStyle\((enabled \? label|content\.color\("onAccent"\))/);
   });
 });

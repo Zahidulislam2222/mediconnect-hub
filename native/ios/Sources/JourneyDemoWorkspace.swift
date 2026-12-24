@@ -64,7 +64,7 @@ struct JourneyDemoWorkspace: View {
             if state.role == .staff {
                 Button(copy.toggle) { state.ready.toggle() }.buttonStyle(.bordered)
             } else {
-                Button(copy.consult) { editing = false; state.visit = true }.buttonStyle(.borderedProminent)
+                Button(copy.consult) { editing = false; state.visit = true }.buttonStyle(content.prominent)
             }
         }
     }
