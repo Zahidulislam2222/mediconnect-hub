@@ -5,6 +5,7 @@ from pathlib import Path
 import json
 import os
 import plistlib
+import re
 import subprocess
 import sys
 import time
@@ -28,6 +29,18 @@ def check_app(info, residency):
     if info.get("MediConnectResidency") != residency or not info.get("CFBundleShortVersionString"):
         raise SystemExit(f"The {residency} app was built without its region or version.")
     return info["CFBundleIdentifier"]
+
+
+def drive(*command, **options):
+    """Runs the test of the packed app. Xcode counts a skipped test as a success, so the log must say that it passed."""
+    done = subprocess.run(command, check=False, timeout=CONFIG["gateTimeoutSeconds"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **options)
+    print(done.stdout, flush=True)
+    if done.returncode or not passed(done.stdout):
+        raise SystemExit("The packed app was not shown to reach its sign-in service.")
+
+
+def passed(log):
+    return re.search(r"testPackedAppReachesItsSignInService\]?'? passed", log) is not None
 
 
 def main():
@@ -57,7 +70,7 @@ def main():
         # Fails when the app is no longer running.
         run("xcrun", "simctl", "terminate", phone, bundle)
         other = next(value for key, value in schemes.items() if key != residency)
-        run("xcodebuild", "-project", str(project), "-scheme", other, "-destination", f"platform=iOS Simulator,id={phone}", "-derivedDataPath", str(data),
+        drive("xcodebuild", "-project", str(project), "-scheme", other, "-destination", f"platform=iOS Simulator,id={phone}", "-derivedDataPath", str(data),
             "-parallel-testing-enabled", "NO", "-only-testing:NativeUITests/PackagedAppUITests", "CODE_SIGNING_ALLOWED=NO", "test",
             env={**os.environ, "TEST_RUNNER_PACKAGED_APP": bundle})
     print("Both simulator packages were built, started, packed and reached their sign-in service.")

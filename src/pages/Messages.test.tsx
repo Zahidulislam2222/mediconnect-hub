@@ -343,6 +343,17 @@ describe('history and live updates', () => {
     fireEvent.click(screen.getByRole('button', { name: copy.refresh }));
     const after = await within(log()).findByText('Written after it'), announced = within(log()).getByText('Just announced');
     expect(announced.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // An answer that starts after it leaves a gap before it, so it goes with the others of that time.
+    answers(() => [{ messageId: 'm-3', senderId: 'doctor-a', text: 'Much later', timestamp: '2026-12-24T12:00:00Z' }]);
+    fireEvent.click(screen.getByRole('button', { name: copy.refresh }));
+    expect(await within(log()).findByText('Much later')).toBeVisible(); expect(within(log()).queryByText('Just announced')).toBeNull();
+  });
+  it('shows messages by their time, also when they are announced in another order', async () => {
+    const socket = fakeSocket(); mocks.socket.mockResolvedValue({ url: 'wss://socket.example.invalid', push: true });
+    await openAlpha(alphaHistory); await waitFor(() => expect(socket.all).toHaveLength(1));
+    const announce = (messageId: string, text: string, timestamp: string) => act(() => { socket.all[0].onmessage?.({ data: JSON.stringify({ type: 'message', messageId, senderId: 'doctor-a', text, timestamp }) }); });
+    announce('m-5', 'Second line', '2026-12-24T12:02:00Z'); announce('m-4', 'First line', '2026-12-24T12:01:00Z');
+    expect(within(log()).getByText('First line').compareDocumentPosition(within(log()).getByText('Second line')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
   // Second review, 2026-12-24: both ways ended with "live" on screen and a message missing.
   it('asks from the last complete history, not from a later message that was announced or sent', async () => {
