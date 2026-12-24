@@ -1,6 +1,6 @@
 # MediConnect for Windows
 
-The reviewed website build in a window of its own (Tauri 2, shown by the WebView2 that is part of Windows). Demonstration with synthetic data; not published, not signed.
+The reviewed website build in a window of its own (Tauri 2, shown by the WebView2 that is part of Windows). Demonstration with synthetic data; not signed. Published versions, if any, are on the releases page of this repository.
 
 ## How it works
 - `tools/build.mjs` runs the connected website build (`deploy/connected`), puts its pages into the program and uses that build's own content rules (CSP). Nothing is loaded from the website.
@@ -17,12 +17,18 @@ Needs Node 24, Rust (MSVC) and the Microsoft C++ Build Tools with "Desktop devel
     npm ci --prefix native/windows
     node native/windows/tools/build.mjs PUBLIC_CONFIG_JSON NEW_RELEASE_NAME
 
-The installer is in `native/windows/src-tauri/target/release/bundle/nsis`. It installs for the current user without administrator rights. The settings file holds public names only; the build refuses secrets.
+The installer is in `native/windows/src-tauri/target/release/bundle/nsis`. It installs for the current user without administrator rights. The settings file holds public names only; the build refuses unknown names, Stripe secret keys and private keys. It cannot recognise another secret typed into a known name, so check the file.
+
+The page folder goes to Tauri as a relative path. Tauri reads a full Windows path as a web address and would build a program without pages (`pageFolder` in `tools/settings.mjs`).
 
 ## Tests
-`.github/workflows/native-windows.yml` builds with reserved addresses on a free GitHub Windows machine, runs the address rules (`cargo test --test links`), installs the app, drives the installed window (`tests/installed-app.e2e.ts`), updates it and removes it (`tests/install.ps1`).
+`.github/workflows/native-windows.yml` builds with reserved addresses on a free GitHub Windows machine, runs the address rules (`cargo test --test links`), scans the Rust packages (`cargo audit`), installs an older version and updates it (`tests/install.ps1`), drives the installed window (`tests/installed-app.e2e.ts`) and removes the app. `src-tauri/rust-toolchain.toml` fixes the compiler.
+
+The window is driven through the web view's debugging port, which Windows opens for any program of this kind when an environment variable of the same user asks for it.
 
 ## Limits
+- Checked by hand only, if at all: printing, the real camera question, a card payment with 3-D Secure.
+- Connecting Google Calendar opens the normal browser and ends there; go back to the app and reload the settings.
 - Unsigned: Windows shows "Windows protected your PC", and Smart App Control can block it. A certificate costs money.
 - No automatic updates. Removing the app keeps the web view's data folder (`%LOCALAPPDATA%\com.mediconnect.desktop`), which can hold a sign-in; sign out before removing it on a shared computer.
 - Anybody who can start programs as the same Windows user can read that data, as with a browser.

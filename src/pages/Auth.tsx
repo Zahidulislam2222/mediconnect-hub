@@ -619,6 +619,8 @@ export default function Auth() {
     try {
 
       const user = await getCurrentUser();
+      // Another person may have signed in since the click: these photos are not sent for them.
+      if (asked !== person.current) return;
       const payload = { selfieImage, idImage, gender };
 
       const endpoint = userType === 'provider' 
@@ -691,6 +693,7 @@ export default function Auth() {
       const fileName = `doctor/${user.userId}/diploma.${fileExtension}`;
 
       const fileBuffer = new Uint8Array(await diplomaFile.arrayBuffer());
+      if (asked !== person.current) return; // As above: never one person's document on another one's account.
       
       // 🟢 SECURITY FIX 2: Add metadata tags for AWS Macie / Antivirus tracking
       await s3Client.send(new PutObjectCommand({ 
@@ -701,6 +704,7 @@ export default function Auth() {
         Tagging: "ScanStatus=Pending" 
       }));
 
+      if (asked !== person.current) return;
       toast({ title: "Scanning", description: "AI is verifying your diploma..." });
 
       const response = await api.post(`/doctors/${user.userId}/verify-diploma`, { 

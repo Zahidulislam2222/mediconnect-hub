@@ -35,6 +35,7 @@ jobs:
       - name: Build the app and its installer with reserved test addresses
         run: |
           node native/windows/tests/test-settings.mjs native/windows/local/test-settings.json
+          node native/windows/tools/build.mjs native/windows/local/test-settings.json windows-ci-older --version=0.0.9; if ($LASTEXITCODE) { exit 1 }
           node native/windows/tools/build.mjs native/windows/local/test-settings.json windows-ci
       - name: Check the source
         working-directory: native/windows/src-tauri
@@ -43,15 +44,23 @@ jobs:
           cargo fmt --check; if ($LASTEXITCODE) { exit 1 }
           cargo clippy --locked -- -D warnings; if ($LASTEXITCODE) { exit 1 }
           cargo test --locked --test links; if ($LASTEXITCODE) { exit 1 }
-      - name: Install for this user, without administrator rights
-        run: ./native/windows/tests/install.ps1 -Step install
+      - name: Look for known weaknesses in the Rust packages
+        working-directory: native/windows/src-tauri
+        run: |
+          cargo install cargo-audit --version 0.23.0 --locked; if ($LASTEXITCODE) { exit 1 }
+          cargo audit; if ($LASTEXITCODE) { exit 1 }
+      - name: Install an older version for this user, then update it
+        run: |
+          $version = (Get-Content -Raw native/windows/src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          ./native/windows/tests/install.ps1 -Step install -Version 0.0.9
+          ./native/windows/tests/install.ps1 -Step update -Version $version
       - name: Drive the installed app
         run: |
           $env:MEDICONNECT_APP = "$env:LOCALAPPDATA\MediConnect\mediconnect-windows.exe"
           $env:MEDICONNECT_SETTINGS = "native/windows/local/test-settings.json"
           npx playwright test -c native/windows/tests/playwright.config.ts
-      - name: Install again over it, then remove it
+      - name: Remove the app
         run: |
-          ./native/windows/tests/install.ps1 -Step update
-          ./native/windows/tests/install.ps1 -Step remove
+          $version = (Get-Content -Raw native/windows/src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          ./native/windows/tests/install.ps1 -Step remove -Version $version
       # No upload: the test build uses reserved addresses and is not for anybody.

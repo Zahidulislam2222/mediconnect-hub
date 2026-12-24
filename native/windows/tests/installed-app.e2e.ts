@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import path from 'node:path';
 import controls from '../../../src/content/control-labels.json' with { type: 'json' };
@@ -23,24 +23,53 @@ let browser: Browser | undefined;
 const listening = () => new Promise<boolean>(resolve => {
   const socket = connect(PORT, '127.0.0.1', () => { socket.destroy(); resolve(true); }).on('error', () => resolve(false));
 });
+const onGitHub = process.env.GITHUB_ACTIONS === 'true';
+const shell = (script: string) => { const done = spawnSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8' }); return done.stdout + done.stderr; };
+/** GitHub's machine runs everything as administrator, and there the web view may take its options from the machine's rules only. */
+function optionsForGitHub(options: string) {
+  const key = 'HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments';
+  const done = spawnSync('reg', ['add', key, '/v', path.basename(program), '/t', 'REG_SZ', '/d', options, '/f'], { encoding: 'utf8' });
+  if (done.status !== 0) throw new Error(done.stderr);
+}
 async function start(...flags: string[]): Promise<Page> {
-  app = spawn(program, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: [`--remote-debugging-port=${PORT}`, ...flags].join(' ') }, stdio: 'ignore' });
-  await expect.poll(listening, { timeout: 60_000 }).toBe(true);
+  const options = [`--remote-debugging-port=${PORT}`, ...flags].join(' ');
+  if (onGitHub) optionsForGitHub(options);
+  app = spawn(program, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: options }, stdio: 'ignore' });
+  await expect.poll(listening, { timeout: 60_000 }).toBe(true).catch(error => {
+    console.log(`Program ended: ${app?.exitCode ?? 'no'}\n${shell("Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'mediconnect|msedgewebview2' } | Select-Object -First 4 -ExpandProperty CommandLine; Get-WinEvent -FilterHashtable @{LogName='Application';Level=2} -MaxEvents 5 -ErrorAction SilentlyContinue | ForEach-Object Message")}`);
+    throw error;
+  });
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
   const page = browser.contexts()[0].pages()[0] ?? await browser.contexts()[0].waitForEvent('page');
-  await page.waitForLoadState('domcontentloaded');
+  await page.waitForURL(url => url.origin === HOME, { waitUntil: 'domcontentloaded' }); // The window is empty for a moment.
   return page;
 }
 async function stop() {
   await browser?.close().catch(() => undefined);
   const running = app;
   app = undefined; browser = undefined;
-  if (!running || running.exitCode !== null) return;
-  const ended = new Promise(resolve => running.once('exit', resolve));
-  spawnSync('taskkill', ['/PID', String(running.pid)]); // Asks the window to close, as a person does.
-  const closed = await Promise.race([ended.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 10_000))]);
-  if (!closed) spawnSync('taskkill', ['/F', '/T', '/PID', String(running.pid)]);
-  expect(closed, 'the app closes when its window is closed').toBe(true);
+  if (!running) return;
+  if (running.exitCode === null) {
+    const ended = new Promise(resolve => running.once('exit', resolve));
+    spawnSync('taskkill', ['/PID', String(running.pid)]); // Asks the window to close, as a person does.
+    const closed = await Promise.race([ended.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 10_000))]);
+    if (!closed) spawnSync('taskkill', ['/F', '/T', '/PID', String(running.pid)]);
+    expect(closed, 'the app closes when its window is closed').toBe(true);
+  }
+  await expect.poll(listening, { message: 'the web view ends with the app' }).toBe(false);
+}
+/** Asks the older of the two windows to close; Windows lists the one opened last first. */
+function closeMainWindow(pid: number) {
+  const script = `Add-Type -Namespace Test -Name Win -MemberDefinition '
+[DllImport("user32.dll")] public static extern System.IntPtr FindWindowEx(System.IntPtr p, System.IntPtr a, string c, string t);
+[DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(System.IntPtr w, out int id);
+[DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr w, uint m, System.IntPtr a, System.IntPtr b);'
+$none=[IntPtr]::Zero; $found=@(); $at=$none
+while (($at=[Test.Win]::FindWindowEx($none,$at,[NullString]::Value,'MediConnect')) -ne $none) { $id=0; [void][Test.Win]::GetWindowThreadProcessId($at,[ref]$id); if ($id -eq ${pid}) { $found+=$at } }
+if ($found.Count -ne 2) { throw "Expected two windows, found $($found.Count)" }
+[void][Test.Win]::PostMessage($found[1],0x0010,$none,$none)`;
+  const result = spawnSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(result.stderr);
 }
 /** The app keeps a sign-in when it is closed, so the next person starts without the one before. */
 async function clearSession() {
@@ -89,11 +118,44 @@ test('the window does not leave the app, and terms open in a second window', asy
     await page.waitForTimeout(1000);
     expect(page.url()).toBe(`${HOME}/auth`);
   }
-  const second = page.context().waitForEvent('page');
   await page.evaluate(() => { window.open('/terms-of-service', '_blank'); });
-  const terms = await second;
-  await expect.poll(() => terms.url()).toBe(`${HOME}/terms-of-service`);
-  await expect(terms.getByRole('heading', { level: 1 })).toBeVisible();
+  // The web view gives the new window a page of its own, which only a new connection sees.
+  const windows = await browser!.newBrowserCDPSession();
+  const opened = async () => (await windows.send('Target.getTargets')).targetInfos.filter(target => target.type === 'page').map(target => target.url).sort();
+  await expect.poll(opened).toEqual([`${HOME}/auth`, `${HOME}/terms-of-service`]);
+  const again = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
+  const terms = again.contexts()[0].pages().find(one => one.url().endsWith('/terms-of-service'));
+  await expect(terms!.getByRole('heading', { level: 1 })).toBeVisible();
+  await again.close();
+  expect(page.url()).toBe(`${HOME}/auth`);
+  // Closing the main window ends the app although the second one is open.
+  const ended = new Promise(resolve => app!.once('exit', () => resolve(true)));
+  closeMainWindow(app!.pid!);
+  expect(await Promise.race([ended, new Promise(resolve => setTimeout(() => resolve(false), 10_000))]), 'the app ends with its main window').toBe(true);
+});
+
+test('a phone number opens the phone program of Windows, and the app stays where it is', async () => {
+  test.skip(!onGitHub, 'Changes which program Windows uses for phone numbers; only on a machine that is thrown away');
+  const seen = path.join(process.env.RUNNER_TEMP ?? '', 'phone.txt');
+  const phone = 'HKCU\\Software\\Classes\\tel';
+  for (const args of [[phone, '/ve', '/d', 'URL:tel'], [phone, '/v', 'URL Protocol', '/d', ''], [`${phone}\\shell\\open\\command`, '/ve', '/d', `cmd /c echo %1> "${seen}"`]]) {
+    expect(spawnSync('reg', ['add', ...args, '/f']).status).toBe(0);
+  }
+  const page = await start();
+  await page.evaluate(() => { const link = document.createElement('a'); link.href = 'tel:112'; document.body.append(link); link.click(); });
+  await expect.poll(() => existsSync(seen) && readFileSync(seen, 'utf8').trim()).toBe('tel:112');
+  expect(page.url()).toBe(`${HOME}/auth`);
+});
+
+test('a file the page makes can be saved', async () => {
+  const page = await start();
+  const saved = page.waitForEvent('download');
+  await page.evaluate(() => {
+    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob(['synthetic record'], { type: 'text/plain' })); link.download = 'record.txt'; document.body.append(link); link.click();
+  });
+  const file = await saved;
+  expect(file.suggestedFilename()).toBe('record.txt');
+  expect(await file.failure()).toBeNull();
 });
 
 test('a second start shows the running app', async () => {

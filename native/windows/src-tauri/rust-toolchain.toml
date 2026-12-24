@@ -1,0 +1,5 @@
+# The compiler of the verified builds. Changing it is a change like any other: run the workflow afterwards.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-pc-windows-msvc"]

@@ -6,7 +6,7 @@ mod links;
 use links::{destination, Destination};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tauri::webview::{NewWindowFeatures, NewWindowResponse, PermissionKind, PermissionResponse};
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, Wry};
+use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
 
 const MAIN_WINDOW: &str = "main";
 const BLANK_PAGE: &str = "about:blank";
@@ -143,6 +143,12 @@ fn main() {
             let settings = settings(app.handle())?;
             main_window(app.handle(), settings)?;
             Ok(())
+        })
+        // The app ends with its main window: a terms page left open would keep it running, and a new start would show nothing.
+        .on_window_event(|window, event| {
+            if window.label() == MAIN_WINDOW && matches!(event, WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
         })
         .run(tauri::generate_context!())
         .expect("MediConnect could not start");
