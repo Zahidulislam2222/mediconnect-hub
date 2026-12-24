@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 const mocks = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), navigate: vi.fn(), api: vi.fn(), fetch: vi.fn(), media: vi.fn(), slug: 'cms:test-editorial' }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate, useParams: () => ({ slug: mocks.slug }) }));
@@ -15,6 +15,9 @@ const editorial = { id: 'cms:test-editorial', title: 'Published editorial fixtur
   legacyData: { content, category: 'Wellness' }, date: '2025-01-01T00:00:00.000Z', coverImage: null, _sourceCms: true };
 /** Nobody named an author or reviewer of these articles, and nobody measured how long they take to read. */
 const INVENTED = /Medical Board|Reviewer|editorial team|\d+ min|Duration|Recently published/i;
+// Resolve the declared mock before cases; cold dependency discovery is fixture
+// setup. This loads the mock factory without invoking an identity/provider call.
+beforeAll(async () => { await import('aws-amplify/auth'); });
 beforeEach(() => {
   vi.clearAllMocks(); mocks.slug = 'cms:test-editorial'; mocks.list.mockResolvedValue([editorial]); mocks.detail.mockResolvedValue(editorial);
   mocks.media.mockResolvedValue(new Blob(['test-image'], { type: 'image/png' }));
