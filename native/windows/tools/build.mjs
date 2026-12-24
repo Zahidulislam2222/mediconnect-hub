@@ -3,6 +3,7 @@
 // The version is the one of tauri.conf.json; another one is for the test of an update.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { documentHosts, pageFolder } from './settings.mjs';
@@ -14,9 +15,11 @@ if (!input || !/^[a-z0-9][a-z0-9.-]*$/u.test(name ?? '') || options.some(option 
   throw new Error('Usage: node native/windows/tools/build.mjs PUBLIC_CONFIG_JSON NEW_RELEASE_NAME [--no-bundle] [--version=X.Y.Z]');
 }
 const output = path.join(root, 'local-tests', name);
+// Rust writes source paths into its error texts. The folders of the person who builds do not belong in a program for others.
+const compilerOptions = [[homedir(), '~'], [root.replace(/[\\/]$/u, ''), '.']].map(([from, to]) => `--remap-path-prefix=${from}=${to}`).join('\u001f');
 /** @param {string[]} args @param {string} cwd */
 const run = (args, cwd) => {
-  const result = spawnSync(process.execPath, args, { cwd, stdio: 'inherit' });
+  const result = spawnSync(process.execPath, args, { cwd, stdio: 'inherit', env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: compilerOptions } });
   if (result.status !== 0) throw new Error(`Step failed: ${path.basename(args[0])}`);
 };
 

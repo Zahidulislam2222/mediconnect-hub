@@ -5,8 +5,9 @@ $ErrorActionPreference = 'Stop'
 $place = Join-Path $env:LOCALAPPDATA 'MediConnect'
 $program = Join-Path $place 'mediconnect-windows.exe'
 $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MediConnect'
-$setup = @(Get-ChildItem (Join-Path $PSScriptRoot '..\src-tauri\target\release\bundle\nsis\MediConnect_$($Version)_*-setup.exe'))
-if ($setup.Count -ne 1) { throw "Expected one installer, found $($setup.Count)" }
+$folders = @('..\src-tauri\target\release\bundle\nsis', '..\local\older') | ForEach-Object { Join-Path $PSScriptRoot $_ } | Where-Object { Test-Path $_ }
+$setup = @(Get-ChildItem $folders -Filter "MediConnect_$($Version)_*-setup.exe")
+if ($setup.Count -ne 1) { throw "Expected one installer for $Version, found: $((Get-ChildItem $folders).Name)" }
 function Run($file) {
   $process = Start-Process -FilePath $file -ArgumentList '/S' -PassThru -Wait
   if ($process.ExitCode -ne 0) { throw "Exit code $($process.ExitCode)" }

@@ -36,6 +36,9 @@ jobs:
         run: |
           node native/windows/tests/test-settings.mjs native/windows/local/test-settings.json
           node native/windows/tools/build.mjs native/windows/local/test-settings.json windows-ci-older --version=0.0.9; if ($LASTEXITCODE) { exit 1 }
+          # The next build empties the installer folder.
+          New-Item -ItemType Directory native/windows/local/older | Out-Null
+          Move-Item native/windows/src-tauri/target/release/bundle/nsis/*-setup.exe native/windows/local/older
           node native/windows/tools/build.mjs native/windows/local/test-settings.json windows-ci
       - name: Check the source
         working-directory: native/windows/src-tauri

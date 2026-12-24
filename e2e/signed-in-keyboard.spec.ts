@@ -32,7 +32,7 @@ test('phone menu', async ({ page }) => {
 test('skip link moves past the side menu', async ({ page }) => {
   await openSignedIn(page, { role: 'patient' });
   await page.goto('/billing');
-  await expect(page.getByRole('main')).toBeVisible();
+  await expect(page.getByRole('link', { name: layout.skipToContent })).toBeAttached(); // A built page first shows its start picture, which has a heading and a main part as well.
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: layout.skipToContent })).toBeFocused();
   await page.keyboard.press('Enter');
