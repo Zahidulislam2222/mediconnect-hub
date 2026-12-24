@@ -5,7 +5,7 @@ final class EmailMfaSetupUITests: XCTestCase {
         let app = XCUIApplication(); app.launchArguments = [NativeUITestProtocol.emailMfaSetup]; app.launch()
         let email = app.textFields["Email for verification"]
         XCTAssertTrue(email.waitForExistence(timeout: 10)); XCTAssertFalse(app.buttons["Verify"].isEnabled)
-        email.tap(); email.typeText(" test-user@example.invalid "); app.buttons["Verify"].tap()
+        enter(" test-user@example.invalid ", into: email); app.buttons["Verify"].tap()
         XCTAssertTrue(app.secureTextFields["Verification code"].waitForExistence(timeout: 5))
         XCTAssertFalse(email.exists); XCTAssertFalse(app.buttons["Verify"].isEnabled)
     }
@@ -18,7 +18,7 @@ final class EmailMfaSetupUITests: XCTestCase {
     func testCancelClearsEmailSetup() {
         let app = XCUIApplication(); app.launchArguments = [NativeUITestProtocol.emailMfaSetup]; app.launch()
         let email = app.textFields["Email for verification"]; XCTAssertTrue(email.waitForExistence(timeout: 10))
-        email.tap(); email.typeText("test-user@example.invalid"); app.buttons["Cancel"].tap()
+        enter("test-user@example.invalid", into: email); app.buttons["Cancel"].tap()
         XCTAssertTrue(app.staticTexts["Sign in"].waitForExistence(timeout: 5)); XCTAssertFalse(email.exists)
     }
 }

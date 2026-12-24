@@ -27,6 +27,7 @@ struct PatientSettingsView: View {
         case .saveUncertain: return "SAVE_UNCERTAIN"
         case .denied: return "DENIED"
         case .missing: return "MISSING"
+        case .suspended: return "SUSPENDED"
         }
     }
     private func text(_ key: String) -> String { content.label("settings", key) }

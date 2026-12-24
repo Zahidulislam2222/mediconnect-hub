@@ -14,7 +14,8 @@ final class NativeJourneyTests: XCTestCase {
         let content = try journey(source)
         XCTAssertEqual(content.hero.title, (source["hero"] as? [String: String])?["title"])
         XCTAssertEqual(content.chapters.count, (source["stages"] as? [[String: Any]])?.count)
-        XCTAssertTrue(content.notice.contains("Fictional"))
+        // The notice is canonical website copy (src/content/journey.json); it must decode verbatim and non-empty.
+        XCTAssertEqual(content.notice, source["notice"] as? String); XCTAssertFalse(content.notice.isEmpty)
         for name in [content.poster, content.homePoster] {
             let image = try XCTUnwrap(JourneyPoster.image(name))
             XCTAssertGreaterThan(image.size.width, 0); XCTAssertGreaterThan(image.size.height, 0)

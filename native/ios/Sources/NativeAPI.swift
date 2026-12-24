@@ -9,6 +9,21 @@ enum NativeHTTPMethod: String {
     case get = "GET", post = "POST", put = "PUT", delete = "DELETE"
 }
 
+/// The service's refusal code: `code`, or `error` when that is itself a code. Text for people is never retained.
+enum ServerCode {
+    static let accountClosing = "ACCOUNT_CLOSING"
+    static let accountSuspended = "ACCOUNT_SUSPENDED"
+    static let invalidCursor = "INVALID_CURSOR"
+
+    static func decode(_ data: Data) -> String? {
+        guard NativeFailureOutcome.hasUnambiguousJSONStructure(data),
+              let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        return [value["code"] as? String, value["error"] as? String].compactMap { $0 }.first {
+            $0.count <= 64 && $0.range(of: "^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$", options: .regularExpression) != nil
+        }
+    }
+}
+
 // Fixed backend wire outcomes; arbitrary server text is never retained in failures.
 enum NativeFailureOutcome {
     case erasureInProgress, erasureRequestChanged, erasureRetryRequired, exportIncomplete
@@ -29,7 +44,7 @@ enum NativeFailureOutcome {
 
     // Foundation supplies value/escape validation. Reject syntax it can normalize
     // away before decoding: duplicate top-level keys and trailing commas.
-    private static func hasUnambiguousJSONStructure(_ data: Data) -> Bool {
+    fileprivate static func hasUnambiguousJSONStructure(_ data: Data) -> Bool {
         guard String(data: data, encoding: .utf8) != nil else { return false }
         let bytes = Array(data)
         var depth = 0
@@ -77,6 +92,8 @@ struct NativeResponse {
 }
 
 final class NativeAPI {
+    /// Upper bound for a contract-raised response cap (data export); ordinary requests use configuration.
+    static let maxRaisedResponseBytes = 64 * 1024 * 1024
     private let config: MobileConfiguration
     private let session: URLSession
     init(config: MobileConfiguration, protocolClasses: [AnyClass]? = nil) {
@@ -98,7 +115,9 @@ final class NativeAPI {
         return response.body
     }
 
-    func requestResponse(access: SessionAccess, service: String, path: String, query: [String: String] = [:], body: [String: Any]? = nil, method: NativeHTTPMethod? = nil) async throws -> NativeResponse {
+    func requestResponse(access: SessionAccess, service: String, path: String, query: [String: String] = [:], body: [String: Any]? = nil, method: NativeHTTPMethod? = nil, maxBytes: Int? = nil) async throws -> NativeResponse {
+        // A caller may raise the response cap only for a contract-bounded download such as the data export.
+        let limit = max(config.maxResponseBytes, min(maxBytes ?? 0, Self.maxRaisedResponseBytes))
         let selectedMethod = method ?? (body == nil ? .get : .post)
         switch selectedMethod {
         case .get: guard body == nil else { throw MobileFailure.configuration }
@@ -111,7 +130,9 @@ final class NativeAPI {
               !path.contains("//"), !path.split(separator: "/").contains("..") else { throw MobileFailure.forbidden }
         url.path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path
         if !url.path.hasPrefix("/") { url.path = "/" + url.path }
-        url.queryItems = query.isEmpty ? nil : query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        url.queryItems = query.isEmpty ? nil : query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        // URLComponents leaves "+" as is, and servers decode it as a space; cursors and search terms need it literal.
+        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let endpoint = url.url else { throw MobileFailure.configuration }
         var request = URLRequest(url: endpoint)
         request.httpMethod = selectedMethod.rawValue
@@ -129,10 +150,10 @@ final class NativeAPI {
         let successful = (200..<300).contains(response.statusCode)
         var data = Data()
         do {
-            guard response.expectedContentLength <= config.maxResponseBytes else { throw MobileFailure.response }
+            guard response.expectedContentLength <= limit else { throw MobileFailure.response }
             for try await byte in bytes {
                 try Task.checkCancellation()
-                guard data.count < config.maxResponseBytes else { throw MobileFailure.response }
+                guard data.count < limit else { throw MobileFailure.response }
                 data.append(byte)
             }
         } catch {
@@ -143,7 +164,8 @@ final class NativeAPI {
         try Task.checkCancellation()
         if !successful {
             throw HTTPFailure(status: response.statusCode,
-                              outcome: NativeFailureOutcome.decode(status: response.statusCode, data: data))
+                              outcome: NativeFailureOutcome.decode(status: response.statusCode, data: data),
+                              code: ServerCode.decode(data))
         }
         return NativeResponse(body: data, status: response.statusCode,
                               exportIntegrity: response.value(forHTTPHeaderField: "X-Export-Integrity"))

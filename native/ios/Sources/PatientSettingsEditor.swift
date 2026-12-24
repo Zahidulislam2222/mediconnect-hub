@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-enum SettingsStep: Equatable { case closed, loading, editing, saving, saved, loadFailed, saveUncertain, denied, missing }
+enum SettingsStep: Equatable { case closed, loading, editing, saving, saved, loadFailed, saveUncertain, denied, missing, suspended }
 struct SettingsState: Equatable {
     var step: SettingsStep = .closed
     var snapshot: PatientSettingsSnapshot?
@@ -18,6 +18,8 @@ struct SettingsState: Equatable {
     private var identity: Identity?
     private(set) var operation: Task<Void, Never>?
     private var generation = 0
+    /// The server refused the change because the account is being erased or is erased.
+    var accountClosing: (@MainActor () -> Void)?
     init(service: PatientSettingsService, maxNameLength: Int) {
         self.service = service; self.maxNameLength = maxNameLength
     }
@@ -82,8 +84,11 @@ struct SettingsState: Equatable {
             } catch is CancellationError { return }
             catch {
                 guard generation == current, !Task.isCancelled else { return }
-                let status = (error as? HTTPFailure)?.status
-                if status == 401 || status == 403 { state = SettingsState(step: .denied) }
+                let failure = error as? HTTPFailure
+                let status = failure?.status
+                if failure?.code == ServerCode.accountClosing { state = SettingsState(step: .denied); accountClosing?() }
+                else if failure?.code == ServerCode.accountSuspended { state = before; state.step = .suspended }
+                else if status == 401 || status == 403 { state = SettingsState(step: .denied) }
                 else { state = before; state.step = .saveUncertain }
             }
         }

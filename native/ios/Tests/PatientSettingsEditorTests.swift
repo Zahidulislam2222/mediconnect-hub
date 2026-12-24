@@ -42,6 +42,22 @@ final class PatientSettingsEditorTests: XCTestCase {
         await observe(model, step: .editing) { model.reload() }
         XCTAssertEqual(model.state.draft?.name, own.name); model.close()
     }
+    @MainActor func testSuspendedSaveKeepsReadableSettingsAndClosingAccountIsReported() async {
+        let service = Fake(snapshot: own); let model = PatientSettingsEditor(service: service, maxNameLength: 200)
+        var closing = 0
+        model.accountClosing = { closing += 1 }
+        await observe(model, step: .editing) { model.open(identity) }
+        var draft = PatientSettingsDraft(snapshot: own); draft.name = "Changed"; model.edit(draft)
+        service.write = { _ in throw HTTPFailure(status: 403, code: ServerCode.accountSuspended) }
+        await observe(model, step: .suspended) { model.save() }
+        XCTAssertEqual(model.state.snapshot, own); XCTAssertFalse(model.state.editable); XCTAssertEqual(closing, 0)
+        await observe(model, step: .editing) { model.reload() }
+        model.edit(draft)
+        service.write = { _ in throw HTTPFailure(status: 403, code: ServerCode.accountClosing) }
+        await observe(model, step: .denied) { model.save() }
+        await model.operation?.value
+        XCTAssertEqual(closing, 1); XCTAssertNil(model.state.snapshot); XCTAssertEqual(service.writes, 2); model.close()
+    }
     @MainActor func testUnchangedBindingValuePreservesVerifiedSavedState() async throws {
         let service = Fake(snapshot: own); let model = PatientSettingsEditor(service: service, maxNameLength: 200)
         await observe(model, step: .editing) { model.open(identity) }

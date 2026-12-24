@@ -9,14 +9,14 @@ final class AuthenticatorSetupUITests: XCTestCase {
     func testRevealRequiresActionAndSubmitHidesKeyAndClearsCode() {
         let app = launch(); XCTAssertFalse(app.staticTexts["test-key"].exists)
         app.buttons["Reveal setup key"].tap(); XCTAssertTrue(app.staticTexts["test-key"].exists)
-        let field = app.secureTextFields["Verification code"]; field.tap(); field.typeText("123456")
+        let field = app.secureTextFields["Verification code"]; enter("123456", into: field)
         app.buttons["Verify"].tap()
         XCTAssertTrue(app.staticTexts[NativeUITestProtocol.authenticatorCodeAccepted].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["test-key"].exists); XCTAssertFalse(app.buttons["Verify"].isEnabled)
     }
     func testAppSwitchRetainsEnrollmentWithHiddenKeyAndEmptyCode() {
         let app = launch(); app.buttons["Reveal setup key"].tap()
-        let field = app.secureTextFields["Verification code"]; field.tap(); field.typeText("123456")
+        let field = app.secureTextFields["Verification code"]; enter("123456", into: field)
         XCUIDevice.shared.press(.home); app.activate()
         XCTAssertTrue(app.buttons["Reveal setup key"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["test-key"].exists); XCTAssertFalse(app.buttons["Verify"].isEnabled)

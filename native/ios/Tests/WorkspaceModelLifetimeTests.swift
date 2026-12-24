@@ -180,11 +180,15 @@ final class WorkspaceModelLifetimeTests: XCTestCase {
             PatientSettingsSnapshot(subject: identity.subject, name: "Test Patient", email: "test@example.invalid",
                                     phone: nil, address: nil, preferences: nil)
         }
-        func save(identity: Identity, snapshot: PatientSettingsSnapshot, draft: PatientSettingsDraft) async throws {}
+        func save(identity: Identity, snapshot: PatientSettingsSnapshot, draft: PatientSettingsDraft) async throws {
+            if let failure { throw failure }
+        }
+        var failure: HTTPFailure?
     }
-    @MainActor private func settingsModel(_ fake: Fake) async throws -> WorkspaceModel {
+    @MainActor private func settingsModel(_ fake: Fake, saveFailure: HTTPFailure? = nil) async throws -> WorkspaceModel {
         let contract = try MobileContract(data: BundledAssets.data("mobile-contract"), policy: BundledAssets.data("session-policy"))
-        let editor = PatientSettingsEditor(service: SettingsFake(), maxNameLength: contract.patientSettings.maxNameLength)
+        let service = SettingsFake(); service.failure = saveFailure
+        let editor = PatientSettingsEditor(service: service, maxNameLength: contract.patientSettings.maxNameLength)
         let model = await makeModel(fake, settings: editor)
         let ready = expectation(description: "Profile and initial workspace refresh are ready")
         let workspaceObservation = model.$busy.filter { !$0 && model.profile.state.step == .ready }.prefix(1).sink { _ in ready.fulfill() }
@@ -211,13 +215,33 @@ final class WorkspaceModelLifetimeTests: XCTestCase {
         model.signOut(); await model.operation?.value
         XCTAssertEqual(model.settings?.state, SettingsState()); XCTAssertNil(model.identity); XCTAssertTrue(fake.required)
     }
+    @MainActor func testClosingAccountIsToldAndSignedOut() async throws {
+        let fake = Fake()
+        let model = try await settingsModel(fake, saveFailure: HTTPFailure(status: 403, code: ServerCode.accountClosing)); defer { model.hide() }
+        let editor = try XCTUnwrap(model.settings)
+        var draft = try XCTUnwrap(editor.state.draft); draft.address = "Test address"; editor.edit(draft)
+        let save = expectation(description: "The refused save ends the session")
+        let observation = model.$closingNotice.filter { $0 }.prefix(1).sink { _ in save.fulfill() }
+        editor.save(); await fulfillment(of: [save], timeout: 5); observation.cancel()
+        await model.operation?.value
+        XCTAssertNil(model.identity); XCTAssertEqual(editor.state, SettingsState()); XCTAssertTrue(fake.required)
+        XCTAssertTrue(model.closingNotice)
+    }
     @MainActor func testWorkspaceUnauthorizedRefreshClearsSettingsAndProfile() async throws {
         let fake = Fake(); let model = try await settingsModel(fake); defer { model.hide() }
         fake.appointmentFailure = HTTPFailure(status: 401)
         model.refresh(); await model.operation?.value
         XCTAssertEqual(model.settings?.state, SettingsState()); XCTAssertNil(model.identity)
         XCTAssertEqual(model.profile.state.step, .closed); XCTAssertEqual(model.message, "sessionExpired")
-        XCTAssertFalse(model.busy)
+        XCTAssertFalse(model.busy); XCTAssertTrue(fake.required)
+    }
+    @MainActor func testRefreshWithSwitchedAccountEndsTheSession() async throws {
+        let fake = Fake(); let model = try await settingsModel(fake); defer { model.hide() }
+        let other = Identity(subject: "test-other", role: .patient, expiresAt: Date().addingTimeInterval(3600))
+        fake.session = { SessionAccess(identity: other, token: "test-token") }
+        model.refresh(); await model.operation?.value
+        XCTAssertNil(model.identity); XCTAssertTrue(model.appointments.isEmpty)
+        XCTAssertEqual(model.message, "sessionExpired"); XCTAssertTrue(fake.required); XCTAssertFalse(model.busy)
     }
 
 }

@@ -21,4 +21,11 @@ enum NativeUITestProtocol {
     static let policyURLHandled = "--native-policy-url-handled"
     static let policyURLUnavailable = "--native-policy-url-unavailable"
     static let policyOpenedURL = "native-policy-opened-url"
+    static let workspace = "--native-workspace-ui-test"
+    static let workspaceRolePrefix = "--native-workspace-role-"
+    static let workspaceSectionPrefix = "workspace-section-"
+    static let workspaceSearchPrefix = "workspace-search-"
+    static let publicPagePrefix = "public-page-"
+    static let assistantInput = "assistant-input"
+    static let messagesInput = "messages-input"
 }
