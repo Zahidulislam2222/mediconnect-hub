@@ -1,5 +1,7 @@
 {
   "cookieStorage": "Essential storage supports sign-in and security. Optional features require your choice. Regional processing and clinical compliance remain subject to deployment verification.",
+  "essentialOnly": "Essential Only",
+  "acceptAll": "Accept All",
   "analyticsLabel": "Analytics (optional usage measurement)",
   "securityTitle": "HIPAA and GDPR readiness",
   "securityDescription": "Security and privacy controls are under review; clinical deployment requires additional verification.",

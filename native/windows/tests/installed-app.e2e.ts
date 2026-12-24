@@ -137,13 +137,16 @@ test('the window does not leave the app, and terms open in a second window', asy
 test('a phone number opens the phone program of Windows, and the app stays where it is', async () => {
   test.skip(!onGitHub, 'Changes which program Windows uses for phone numbers; only on a machine that is thrown away');
   const seen = path.join(process.env.RUNNER_TEMP ?? '', 'phone.txt');
-  const phone = 'HKCU\\Software\\Classes\\tel';
+  const phone = 'HKLM\\Software\\Classes\\tel'; // For the whole machine: the test runs as administrator there.
   for (const args of [[phone, '/ve', '/d', 'URL:tel'], [phone, '/v', 'URL Protocol', '/d', ''], [`${phone}\\shell\\open\\command`, '/ve', '/d', `cmd /c echo %1> "${seen}"`]]) {
     expect(spawnSync('reg', ['add', ...args, '/f']).status).toBe(0);
   }
   const page = await start();
   await page.evaluate(() => { const link = document.createElement('a'); link.href = 'tel:112'; document.body.append(link); link.click(); });
-  await expect.poll(() => existsSync(seen) && readFileSync(seen, 'utf8').trim()).toBe('tel:112');
+  await expect.poll(() => existsSync(seen) && readFileSync(seen, 'utf8').trim()).toBe('tel:112').catch(error => {
+    console.log(shell("Get-ChildItem Registry::HKEY_CLASSES_ROOT\\tel -Recurse | Out-String; Get-Process | Where-Object MainWindowTitle | ForEach-Object { $_.Name + ': ' + $_.MainWindowTitle }"));
+    throw error;
+  });
   expect(page.url()).toBe(`${HOME}/auth`);
 });
 

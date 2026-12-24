@@ -96,7 +96,7 @@ const GdprBanner = () => {
       <div className="mx-4 mb-4 sm:mx-6 sm:mb-6 max-w-2xl sm:ml-auto">
         <div className="rounded-2xl bg-foreground/95 backdrop-blur-xl text-background p-5 shadow-elevated border border-white/10">
           <p className="text-sm mb-4 text-background/80 leading-relaxed">
-            {privacyNotices.cookieStorage}
+            {privacyNotices.cookieStorage}{' '}
             See our <a href="/privacy-policy" className="underline text-primary-foreground/90 hover:text-primary-foreground">Privacy Policy</a>.
           </p>
           {showCustomize ? (
@@ -126,9 +126,12 @@ const GdprBanner = () => {
                 Accept Selected
               </button>
             )}
-            <button onClick={() => saveConsent(true, true)} className="bg-accent px-5 py-2.5 rounded-xl font-semibold text-sm text-accent-foreground shadow-sm hover:shadow-md transition-all">
-              Accept All
-            </button>
+            {/* Refusing takes one click and looks the same as accepting. */}
+            {([[privacyNotices.essentialOnly, false], [privacyNotices.acceptAll, true]] as const).map(([label, optional]) => (
+              <button key={label} onClick={() => saveConsent(optional, optional)} className="bg-accent px-5 py-2.5 rounded-xl font-semibold text-sm text-accent-foreground shadow-sm hover:shadow-md transition-all">
+                {label}
+              </button>
+            ))}
           </div>
         </div>
       </div>

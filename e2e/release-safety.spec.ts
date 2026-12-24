@@ -1,3 +1,4 @@
+import privacyNotices from '../src/content/privacy-notices.json' with { type: 'json' };
 import { test, expect } from './test';
 for (const route of ['/', '/auth']) {
   test(`security badges remain qualified at ${route}`, async ({ page }) => {
@@ -41,4 +42,15 @@ test('optional consent starts unselected and refusal does not disappear on login
   await page.goto('/privacy-policy');
   await page.goto('/auth');
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('gdpr_consent') || 'null'))).toEqual(consent);
+});
+
+test('refusing optional storage takes one click and looks the same as accepting it', async ({ page }) => {
+  await page.goto('/auth');
+  const refuse = page.getByRole('button', { name: privacyNotices.essentialOnly }); const accept = page.getByRole('button', { name: privacyNotices.acceptAll });
+  await expect(page.getByText(`${privacyNotices.cookieStorage} See our Privacy Policy.`)).toBeVisible();
+  const look = (element: Element) => { const { backgroundColor, color, fontSize, fontWeight } = getComputedStyle(element); return { backgroundColor, color, fontSize, fontWeight, height: element.getBoundingClientRect().height }; };
+  expect(await refuse.evaluate(look)).toEqual(await accept.evaluate(look));
+  await refuse.click();
+  await expect(accept).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('gdpr_consent') || 'null'))).toMatchObject({ essential: true, functional: false, analytics: false });
 });

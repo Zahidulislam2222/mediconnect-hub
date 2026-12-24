@@ -406,7 +406,7 @@ export default function StaffDashboard() {
           {/* Latest Announcements */}
           <Card className="shadow-sm border-border/50">
             <CardHeader className="pb-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Megaphone className="h-5 w-5 text-purple-600" />
                   <div>

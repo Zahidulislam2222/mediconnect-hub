@@ -336,7 +336,7 @@ export default function AdminDashboard() {
           {/* Revenue Breakdown */}
           <Card className="shadow-card border-border/50">
             <CardHeader className="pb-3 border-b mb-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-1">
                   <CardTitle className="text-lg flex items-center gap-2">
                     <DollarSign className="h-5 w-5 text-emerald-700" />
@@ -424,14 +424,14 @@ export default function AdminDashboard() {
                       const colorClass = STATUS_COLORS[status] || "bg-gray-100 text-gray-800";
 
                       return (
-                        <div key={status} className="flex items-center justify-between py-2 border-b border-border/50 last:border-b-0">
+                        <div key={status} className="flex flex-wrap items-center justify-between gap-y-1 py-2 border-b border-border/50 last:border-b-0">
                           <div className="flex items-center gap-3">
                             <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${colorClass}`}>
                               {STATUS_LABELS[status] || status}
                             </span>
                           </div>
                           <div className="flex items-center gap-4">
-                            <div className="w-32 h-2 bg-slate-100 rounded-full overflow-hidden">
+                            <div className="w-20 sm:w-32 h-2 bg-slate-100 rounded-full overflow-hidden">
                               <div
                                 className="h-full bg-slate-400 rounded-full transition-all duration-500"
                                 style={{ width: `${percentage}%` }}
