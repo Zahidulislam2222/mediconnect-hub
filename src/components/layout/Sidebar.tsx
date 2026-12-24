@@ -27,12 +27,14 @@ import {
   Beaker,
   HeartPulse,
   Crown,
+  ScanLine,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import membershipCopy from "@/content/membership";
 import copy from "@/content/signed-in-layout.json";
+import pickupCopy from "@/content/pickup-scan.json";
 
 interface SidebarProps {
   userRole: "patient" | "doctor" | "admin" | "staff";
@@ -66,6 +68,7 @@ const doctorNavItems = [
   { icon: Activity, label: "Live Monitoring", path: "/live-monitoring" },
   { icon: FileText, label: "Patient Records", path: "/patient-records" },
   { icon: Pill, label: "Prescriptions", path: "/prescriptions" },
+  { icon: ScanLine, label: pickupCopy.menu, path: "/pharmacy/scan" },
   { icon: Beaker, label: "Clinical Tools", path: "/clinical-tools" },
   { icon: BookOpen, label: "Knowledge Base", path: "/knowledge" },
 ];
