@@ -109,7 +109,25 @@ def check(contract, copy, services, web_routes):
     missing = web_routes - covered
     if missing:
         errors.append("authenticated web routes without a section: " + ", ".join(sorted(missing)))
-    return errors
+    return errors + role_errors(contract, web_roles())
+
+
+def role_errors(contract, guarded):
+    """A page belongs to the same roles in the app as behind the website's role guard."""
+    routes = {section["id"]: section["route"] for section in contract["sections"]}
+    offered = {}
+    for role, sections in contract["roles"].items():
+        for sid in sections:
+            offered.setdefault(routes.get(sid), set()).add(role)
+    return [f"{route}: app {sorted(offered.get(route, set()))}, website {sorted(roles)}"
+            for route, roles in sorted(guarded.items()) if offered.get(route, set()) != roles]
+
+
+def web_roles():
+    source = (HUB / "src/App.tsx").read_text(encoding="utf-8")
+    guards = re.findall(r'<Route path="(/[^":]*)" element=\{<RoleGuard allowedRoles=\{\[([^\]]*)\]\}>', source)
+    return {path: {"doctor" if role == "practitioner" else role for role in re.findall(r"'([a-z]+)'", names)}
+            for path, names in guards}
 
 
 def web_routes():

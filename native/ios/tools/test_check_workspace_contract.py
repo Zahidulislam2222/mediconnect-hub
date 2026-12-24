@@ -38,6 +38,15 @@ class WorkspaceContractGateTests(unittest.TestCase):
     def test_current_contract_passes(self):
         self.assertEqual(self.errors(), [])
 
+    def test_a_page_offered_to_another_role_than_on_the_website_is_caught(self):
+        self.assertGreaterEqual(len(gate.web_roles()), 30)
+
+        def patients_scan(contract):
+            contract["roles"]["doctor"].remove("pharmacy-scan")
+            contract["roles"]["patient"].append("pharmacy-scan")
+        self.assertIn("/pharmacy/scan: app ['patient'], website ['doctor']", self.mutated(patients_scan))
+        self.assertTrue(self.mutated(lambda contract: contract["roles"]["staff"].append("subscription")))
+
     def test_unknown_service_fails(self):
         self.assertTrue(self.mutated(lambda c: section(c, "billing")["request"].update(service="unknown")))
 
