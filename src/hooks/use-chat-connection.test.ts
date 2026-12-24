@@ -80,6 +80,7 @@ it('opens again when the network comes back, after sleep, and when it was quiet 
   act(() => { window.dispatchEvent(new Event('online')); window.dispatchEvent(new Event('online')); }); await pass(settings.retrySeconds[0]); expect(sockets).toHaveLength(2);
   await opens(sockets[1]); expect(result.current).toBe('live');
   vi.setSystemTime(Date.now() + 3600_000); await pass(settings.watchSeconds + settings.retrySeconds[0]); expect(sockets).toHaveLength(3); expect(sockets[1].readyState).toBe(3);
+  expect(result.current).toBe('connecting'); // after sleep nobody knows yet what was missed
   await opens(sockets[2]); await pass(settings.quietSeconds - settings.watchSeconds); expect(sockets).toHaveLength(3);
   await pass(settings.watchSeconds * 2 + settings.retrySeconds[0]); expect(sockets).toHaveLength(4);
 });

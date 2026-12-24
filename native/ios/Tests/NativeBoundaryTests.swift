@@ -23,6 +23,12 @@ final class NativeBoundaryTests: XCTestCase {
         let payload = data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         return try SessionClaims.fromSDKToken("test-header." + payload + ".test-signature", config: config(residency), contract: contract(), now: now)
     }
+    func testBuiltAppKnowsItsRegionAndVersion() throws {
+        let app = Bundle.main
+        let european = try XCTUnwrap(app.bundleIdentifier).hasSuffix(".eu")
+        XCTAssertEqual(app.object(forInfoDictionaryKey: "MediConnectResidency") as? String, european ? "EU" : "US")
+        XCTAssertNotNil(app.object(forInfoDictionaryKey: "CFBundleShortVersionString"))
+    }
     func testBlankConfigurationBlocksConnections() throws {
         XCTAssertThrowsError(try MobileConfiguration(data: resource("mobile-config.example"), residency: "US"))
     }

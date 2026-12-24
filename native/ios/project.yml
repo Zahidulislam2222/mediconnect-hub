@@ -63,7 +63,8 @@ targets:
         PRODUCT_MODULE_NAME: MediConnectApp
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: MediConnect
-        INFOPLIST_KEY_MediConnectResidency: $(MEDICONNECT_RESIDENCY)
+        # Xcode ignores INFOPLIST_KEY_ for names Apple does not know, so the region comes from a file; the rest is generated.
+        INFOPLIST_FILE: Info.plist
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight

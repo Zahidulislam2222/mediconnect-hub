@@ -334,6 +334,16 @@ describe('history and live updates', () => {
     expect(mocks.get.mock.calls.at(-1)![0]).toBe(`/chat/history?recipientId=doctor-a&since=${encodeURIComponent('2026-12-24T10:00:05Z')}`);
     expect(within(log()).getAllByText('Missed line')).toHaveLength(1); expect(scroll).not.toHaveBeenCalled();
   });
+  it('keeps an announced message in its place when a complete read asked for later does not have it yet', async () => {
+    const socket = fakeSocket(); mocks.socket.mockResolvedValue({ url: 'wss://socket.example.invalid', push: true });
+    await openAlpha(alphaHistory); await waitFor(() => expect(socket.all).toHaveLength(1));
+    act(() => { socket.all[0].onmessage?.({ data: JSON.stringify({ type: 'message', messageId: 'm-1', senderId: 'doctor-a', text: 'Just announced', timestamp: '2026-12-24T10:00:00Z' }) }); });
+    act(() => { socket.all[0].onclose?.(); });
+    answers(() => [...alphaHistory, { messageId: 'm-2', senderId: 'doctor-a', text: 'Written after it', timestamp: '2026-12-24T10:00:01Z' }]);
+    fireEvent.click(screen.getByRole('button', { name: copy.refresh }));
+    const after = await within(log()).findByText('Written after it'), announced = within(log()).getByText('Just announced');
+    expect(announced.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
   // Second review, 2026-12-24: both ways ended with "live" on screen and a message missing.
   it('asks from the last complete history, not from a later message that was announced or sent', async () => {
     const socket = fakeSocket(); mocks.socket.mockResolvedValue({ url: 'wss://socket.example.invalid', push: true });

@@ -3,6 +3,8 @@ Usage: python3 native/tools/package_ios.py OUTPUT_FOLDER   (after prepare_ios_re
 Apple installs an app on a real iPhone only with a paid developer membership, so this makes no device build."""
 from pathlib import Path
 import json
+import os
+import plistlib
 import subprocess
 import sys
 import time
@@ -21,6 +23,13 @@ def simulator():
     return next(device["udid"] for runtime in sorted(devices, reverse=True) if "iOS" in runtime for device in devices[runtime] if device["name"].startswith("iPhone"))
 
 
+def check_app(info, residency):
+    """The bundle identifier of a built app that knows its region and version. Without a region it opens and cannot connect."""
+    if info.get("MediConnectResidency") != residency or not info.get("CFBundleShortVersionString"):
+        raise SystemExit(f"The {residency} app was built without its region or version.")
+    return info["CFBundleIdentifier"]
+
+
 def main():
     output = Path(sys.argv[1]).resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -33,21 +42,25 @@ def main():
     phone = simulator()
     subprocess.run(["xcrun", "simctl", "boot", phone], check=False)
     run("xcrun", "simctl", "bootstatus", phone, "-b")
-    for scheme in CONFIG["iosSchemes"]:
-        residency = scheme.rsplit("-", 1)[1]
+    schemes = {scheme.rsplit("-", 1)[1]: scheme for scheme in CONFIG["iosSchemes"]}
+    for residency, scheme in schemes.items():
         # Signed locally ("-"), which needs no account; without any signature the app could not store its sign-in.
         run("xcodebuild", "-project", str(project), "-scheme", scheme, "-configuration", f"{residency}Release", "-destination", "generic/platform=iOS Simulator",
             "-derivedDataPath", str(data), "CODE_SIGN_IDENTITY=-", "CODE_SIGN_STYLE=Manual", "DEVELOPMENT_TEAM=", "build")
         app = data / f"Build/Products/{residency}Release-iphonesimulator/MediConnectApp.app"
-        bundle = run("plutil", "-extract", "CFBundleIdentifier", "raw", str(app / "Info.plist"), capture_output=True, text=True).stdout.strip()
+        bundle = check_app(plistlib.loads((app / "Info.plist").read_bytes()), residency)
+        run("ditto", "-c", "-k", "--keepParent", str(app), str(output / f"MediConnect-iOS-simulator-{residency}.zip"))
         run("xcrun", "simctl", "install", phone, str(app))
         run("xcrun", "simctl", "launch", phone, bundle)
         time.sleep(START_SECONDS)
         run("xcrun", "simctl", "io", phone, "screenshot", str(output / f"ios-{residency}.png"))
         # Fails when the app is no longer running.
         run("xcrun", "simctl", "terminate", phone, bundle)
-        run("ditto", "-c", "-k", "--keepParent", str(app), str(output / f"MediConnect-iOS-simulator-{residency}.zip"))
-    print("Both simulator packages were built, started and packed.")
+        other = next(value for key, value in schemes.items() if key != residency)
+        run("xcodebuild", "-project", str(project), "-scheme", other, "-destination", f"platform=iOS Simulator,id={phone}", "-derivedDataPath", str(data),
+            "-parallel-testing-enabled", "NO", "-only-testing:NativeUITests/PackagedAppUITests", "CODE_SIGNING_ALLOWED=NO", "test",
+            env={**os.environ, "TEST_RUNNER_PACKAGED_APP": bundle})
+    print("Both simulator packages were built, started, packed and reached their sign-in service.")
 
 
 if __name__ == "__main__":

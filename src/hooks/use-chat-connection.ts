@@ -96,7 +96,7 @@ export function useChatConnection(userId: string | undefined, handlers: { onMess
         else connectIn(status === TOO_MANY_REQUESTS ? longestRetry : retryAfter(failures++));
       }
     };
-    const renew = () => { leave(); connectIn(settings.retrySeconds[0]); };
+    const renew = () => { leave(); setState("connecting"); connectIn(settings.retrySeconds[0]); };
     const lost = () => { leave(); clearTimeout(retry); setState("offline"); };
     const watch = setInterval(() => {
       const now = Date.now();

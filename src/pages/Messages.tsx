@@ -18,7 +18,7 @@ import { useSignOut } from "@/hooks/use-sign-out";
 import { useToast } from "@/hooks/use-toast";
 
 interface Contact { id: string; name: string; avatar: string; detail: string }
-interface Message { sentDuringRead?: number; messageId?: string; senderId: string; text?: string; timestamp: string; resource?: { payload?: Array<{ contentString?: unknown }> } }
+interface Message { arrivedLater?: true; messageId?: string; senderId: string; text?: string; timestamp: string; resource?: { payload?: Array<{ contentString?: unknown }> } }
 /** A message of this page that the service has not confirmed; it stays with its own recipient until sent or removed. */
 interface Outgoing { payload: ChatMessagePayload; startedAt: number; state: 'sending' | 'failed' | 'unconfirmed' }
 type Loading = 'loading' | 'ready' | 'failed';
@@ -126,10 +126,13 @@ export default function Messages() {
             const answer = await api.get(`/chat/history?recipientId=${encodeURIComponent(recipientId)}`);
             if (!Array.isArray(answer)) throw new Error('INVALID_HISTORY');
             if (!current()) return null;
-            // A message sent while this read was under way may be missing from the answer; it stays on screen.
+            // A message just sent or announced may be missing from the answer; it stays on screen, in its place.
             const inAnswer = (sent: Message) => answer.some((message: Message) => message.messageId ? message.messageId === sent.messageId
                 : message.senderId === sent.senderId && message.text === sent.text);
-            setMessages(list => [...answer, ...list.filter(message => message.sentDuringRead === request && !inAnswer(message))]);
+            setMessages(list => {
+                const kept = list.filter(message => message.arrivedLater && !inAnswer(message));
+                return kept.length ? [...answer, ...kept].sort((a, b) => a.timestamp.localeCompare(b.timestamp)) : answer;
+            });
             // An unconfirmed message that the service does have is no longer in doubt.
             const stored = new Set(answer.map((message: Message) => message.messageId));
             setOutgoing(list => list.filter(item => item.state === 'sending' || !stored.has(item.payload.messageId)));
@@ -172,7 +175,7 @@ export default function Messages() {
                 setMessages(list => {
                     const present = new Set(list.map(keyOf));
                     const added = missed.filter(message => !present.has(keyOf(message)));
-                    return added.length ? [...list, ...added.map(message => ({ ...message, sentDuringRead: request }))].sort((a, b) => a.timestamp.localeCompare(b.timestamp)) : list;
+                    return added.length ? [...list, ...added.map(message => ({ ...message, arrivedLater: true as const }))].sort((a, b) => a.timestamp.localeCompare(b.timestamp)) : list;
                 });
                 setOutgoing(list => list.filter(item => item.state === 'sending' || !missed.some(message => message.messageId === item.payload.messageId)));
             }
@@ -197,7 +200,7 @@ export default function Messages() {
             if (data.senderId !== selectedRecipientRef.current) return;
             // A history answer that was on its way already may lack it, so it is kept like a message sent meanwhile.
             setMessages(shown => shown.some(message => message.messageId && data.messageId ? message.messageId === data.messageId
-                : message.timestamp === data.timestamp && message.text === data.text) ? shown : [...shown, { ...data, sentDuringRead: historyRequest.current }]);
+                : message.timestamp === data.timestamp && message.text === data.text) ? shown : [...shown, { ...data, arrivedLater: true as const }]);
         },
     });
 
@@ -219,7 +222,7 @@ export default function Messages() {
             if (selectedRecipientRef.current === payload.recipientId && userId) {
                 // A repeated send can already be in the history that was read in between.
                 setMessages(list => list.some(message => message.messageId === id) ? list
-                    : [...list, { sentDuringRead: historyRequest.current, messageId: id, senderId: userId, text: payload.content, timestamp: answer?.timestamp ?? new Date(startedAt).toISOString() }]);
+                    : [...list, { arrivedLater: true as const, messageId: id, senderId: userId, text: payload.content, timestamp: answer?.timestamp ?? new Date(startedAt).toISOString() }]);
             }
         } catch (error) {
             // The id already belongs to a different message, so nothing was stored: send once more under a new id.
