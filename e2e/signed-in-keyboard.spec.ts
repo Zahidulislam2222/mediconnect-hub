@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from './test';
 import { openSignedIn } from './signed-in/session';
 import assistant from '../src/content/assistant.json' with { type: 'json' };
 import layout from '../src/content/signed-in-layout.json' with { type: 'json' };

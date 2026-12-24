@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { openSignedIn } from './signed-in/session';
 import type { Role } from './signed-in/data';
 import policy from '../src/content/session-policy.json' with { type: 'json' };

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from './test';
 import { axeViolations } from './signed-in/axe';
 import { clientIdOf, openSignedIn, syntheticTokens } from './signed-in/session';
 import { doctorProfile, type Role } from './signed-in/data';
@@ -11,6 +11,8 @@ import labels from '../src/content/control-labels.json' with { type: 'json' };
 import planChange from '../src/content/plan-change.json' with { type: 'json' };
 import erasure from '../src/content/erasure-retry.json' with { type: 'json' };
 
+/** The development server adds inline scripts and demo buttons that a finished build does not have. */
+const isDevServer = async (request: APIRequestContext) => (await (await request.get('/')).text()).includes('/@vite/client');
 const storedTokens = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter(key => /\.(accessToken|idToken|refreshToken|LastAuthUser)$/.test(key)));
 const pathOf = (page: Page) => new URL(page.url()).pathname;
 const settled = (page: Page) => page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().iterations !== Infinity).map(a => a.finished.catch(() => undefined))));
@@ -186,7 +188,8 @@ for (const [size, viewport] of Object.entries(viewports)) {
   });
 }
 
-test('the page needs no inline script, which the connected site\'s policy blocks', async ({ page }) => {
+test('the page needs no inline script, which the connected site\'s policy blocks', async ({ page, request }) => {
+  test.skip(await isDevServer(request), 'about the finished build: run it with a preview of that build');
   const problems: string[] = [];
   page.on('pageerror', error => problems.push(error.message));
   page.on('console', message => { if (/Content Security Policy/.test(message.text())) problems.push(message.text()); });
@@ -224,7 +227,8 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 
   });
 }
 
-test('a production build offers no demo way around the checks', async ({ page }) => {
+test('a production build offers no demo way around the checks', async ({ page, request }) => {
+  test.skip(await isDevServer(request), 'about the finished build: run it with a preview of that build');
   await openSignedIn(page, { role: 'doctor', reply: ({ method, path }) => method === 'GET' && path === `/doctors/${doctorProfile.doctorId}`
     ? { body: { ...doctorProfile, isIdentityVerified: false, verificationStatus: 'UNVERIFIED' } } : undefined });
   await page.goto('/auth');

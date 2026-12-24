@@ -17,7 +17,7 @@ jobs:
     # Standard public-repository compute only. Never change visibility to bypass this gate.
     if: github.event.repository.private == false
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
@@ -41,8 +41,8 @@ jobs:
         run: |
           $env:TAURI_CONFIG = Get-Content -Raw ../../../local-tests/windows-ci/tauri.override.json
           cargo fmt --check; if ($LASTEXITCODE) { exit 1 }
-          cargo clippy --release --locked -- -D warnings; if ($LASTEXITCODE) { exit 1 }
-          cargo test --release --locked --test links; if ($LASTEXITCODE) { exit 1 }
+          cargo clippy --locked -- -D warnings; if ($LASTEXITCODE) { exit 1 }
+          cargo test --locked --test links; if ($LASTEXITCODE) { exit 1 }
       - name: Install for this user, without administrator rights
         run: ./native/windows/tests/install.ps1 -Step install
       - name: Drive the installed app

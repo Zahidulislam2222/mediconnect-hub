@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './test';
 import { axeViolations } from './signed-in/axe';
 import { openSignedIn } from './signed-in/session';
 import { person, type Role } from './signed-in/data';
