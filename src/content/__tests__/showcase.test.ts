@@ -11,7 +11,7 @@ describe("showcase content and isolation contract", () => {
   it("labels fictional records and operational limitations", () => {
     expect(showcase.hero.disclaimer).toContain("No real patient data");
     expect(showcase.preview.personDetail).toContain("Fictional");
-    expect(showcase.footer.status).toContain("Backend services inactive");
+    expect(showcase.footer.status).toContain("Services by invitation");
     expect(showcase.faq.items[0].answer).toContain("not an operating healthcare service");
   });
   it("keeps navigation inside the local preview", () => {

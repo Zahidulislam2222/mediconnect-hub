@@ -26,7 +26,7 @@ def check(config, example):
     if key.startswith(("sk_", "rk_")):
         raise ValueError("A secret Stripe key never belongs in an app")
     if not re.fullmatch(r"pk_test_[A-Za-z0-9]{10,200}", key):
-        raise ValueError("Only a public Stripe test key belongs in a demonstration build")
+        raise ValueError("Only a public Stripe test key belongs in this build")
     if config["signUp"] not in {"open", "closed"}:
         raise ValueError("Invalid setting: signUp")
     for region in config["regions"].values():

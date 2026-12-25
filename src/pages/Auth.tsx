@@ -763,12 +763,12 @@ export default function Auth() {
   const handleSkip = () => {
     // 🟢 SECURITY FIX: Completely disable this button in Production!
     if (isProductionBuild) {
-      toast({ variant: "destructive", title: "Action Blocked", description: "Demo mode is disabled in production." });
+      toast({ variant: "destructive", title: "Action Blocked", description: "This works in development builds only." });
       return;
     }
 
     const role = userType === 'provider' ? 'doctor' : 'patient';
-    // ─── SECURE STORAGE FIX: Demo mode uses encrypted storage, no raw token ───
+    // ─── SECURE STORAGE FIX: development mode uses encrypted storage, no raw token ───
     signInAs({
         id: 'demo',
         name: name || "Demo User",
@@ -779,7 +779,7 @@ export default function Auth() {
         verificationStatus: 'APPROVED'
     });
     role === 'doctor' ? navigate("/doctor-dashboard") : navigate("/patient-dashboard");
-    toast({ title: "Demo Mode", description: "Verification bypassed." });
+    toast({ title: "Development Build", description: "Verification bypassed." });
   };
 
   if (isCheckingSession) return (

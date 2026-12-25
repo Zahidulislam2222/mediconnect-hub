@@ -1,6 +1,6 @@
 {
   "brand": "MediConnect",
-  "edition": "An interactive telehealth showcase",
+  "edition": "An interactive telehealth preview",
   "navigation": [
     { "label": "The experience", "href": "#experience" },
     { "label": "Care workspace", "href": "#workspace" },
@@ -55,10 +55,10 @@
   "engineering": {
     "eyebrow": "Behind the experience",
     "title": "The interface is the beginning.\nThe engineering goes deeper.",
-    "description": "MediConnect’s source brings together role-based applications, backend services and infrastructure as code. The public site is a lightweight showcase; the larger architecture is retained for technical review.",
+    "description": "MediConnect’s source brings together role-based applications, backend services and infrastructure as code. The public site is a lightweight preview; the larger architecture is retained for technical review.",
     "items": [
       { "number": "01", "title": "Role-aware applications", "body": "Patient, clinician, staff and administrator interfaces, with protected routes in the application source.", "status": "Source retained" },
-      { "number": "02", "title": "Connected service design", "body": "Appointment, record, communication and AI integrations are preserved. They are not activated by this demo.", "status": "Services inactive" },
+      { "number": "02", "title": "Connected service design", "body": "Appointment, record, communication and AI integrations are preserved. They are not activated by this preview.", "status": "Services inactive" },
       { "number": "03", "title": "Infrastructure as evidence", "body": "Kubernetes, Terraform and CI/CD definitions remain available in the project, alongside retired Aurora/RDS and Secrets Manager integrations.", "status": "Cloud resources retired" }
     ],
     "note": "Architecture and security controls are implementation work, not a claim of regulatory certification."
@@ -68,12 +68,12 @@
     "title": "What you’re exploring.",
     "items": [
       { "question": "Can I book a real appointment?", "answer": "No. This deployment is an interactive portfolio, not an operating healthcare service. Booking, authentication, payments, video calls and AI services are not available here." },
-      { "question": "Is the patient information real?", "answer": "No. Names, dates and records in these previews are fictional examples. Please do not enter personal, medical or payment information into this showcase." },
+      { "question": "Is the patient information real?", "answer": "No. Names, dates and records in these previews are fictional examples. Please do not enter personal, medical or payment information into this preview." },
       { "question": "What happened to the cloud infrastructure?", "answer": "Costly cloud resources were intentionally retired. Their code is preserved as engineering evidence, including Kubernetes, CI/CD, Aurora/RDS and Secrets Manager integrations." },
       { "question": "Does the preview send anything to a backend?", "answer": "The care-stage and role previews use local interface state only. They do not create appointments, store patient records, call AI services or charge payments." }
     ]
   },
   "closing": { "eyebrow": "From first hello to what’s next", "title": "See the whole care journey.", "description": "Three perspectives. One connected idea. Take a closer look at the workspace.", "action": "Take another look" },
-  "footer": { "description": "A connected care concept, built to be explored.", "status": "Portfolio showcase · Backend services inactive", "note": "Not a healthcare service or medical advice.", "back": "Back to top" },
+  "footer": { "description": "A connected care concept, built to be explored.", "status": "Public preview · Services by invitation", "note": "Not a healthcare service or medical advice.", "back": "Back to top" },
   "ui": { "skip": "Skip to content", "openMenu": "Open navigation", "closeMenu": "Close navigation", "navLabel": "Main navigation", "stepsLabel": "Choose a care stage", "rolesLabel": "Workspace perspective", "previewLabel": "Preview", "noteLabel": "The idea", "detailsLabel": "Visit details", "careLabel": "Your care, connected", "reset": "Reset preview" }
 }

@@ -28,7 +28,7 @@
     "result": "Result",
     "truncated": "Showing the first results only. Narrow your search to see more.",
     "incomplete": "This list is not complete. The server could not read every entry.",
-    "demoNotice": "Demonstration app with synthetic data. Do not enter real health or payment information."
+    "demoNotice": "This service uses synthetic data. Do not enter real health or payment information."
   },
   "destinations": {
     "patientDashboard": { "title": "Dashboard", "summary": "Your profile, next visits, balance and latest reading." },
@@ -105,7 +105,7 @@
     "checkIn": { "label": "Check in", "confirmTitle": "Check in", "confirmBody": "Tell the clinic you have arrived." },
     "cancelAppointment": { "label": "Cancel visit", "confirmTitle": "Cancel this visit?", "confirmBody": "The clinic's cancellation and refund policy applies. This cannot be undone here." },
     "appointmentReceipt": { "label": "Receipt", "confirmTitle": "Receipt", "confirmBody": "Open the receipt in your browser." },
-    "payBill": { "label": "Pay", "confirmTitle": "Pay this bill?", "confirmBody": "Your card will be charged the amount shown. Use test cards only in this demo." },
+    "payBill": { "label": "Pay", "confirmTitle": "Pay this bill?", "confirmBody": "Your card will be charged the amount shown. Use test cards only: payments run in test mode." },
     "cancelSubscription": { "label": "Cancel membership", "confirmTitle": "Cancel your membership?", "confirmBody": "Your plan stays active until the end of the current period." },
     "subscriptionPortal": { "label": "Manage billing", "confirmTitle": "Manage billing", "confirmBody": "Open the billing portal in your browser." },
     "pickupCode": { "label": "Show pickup code", "confirmTitle": "Pickup code", "confirmBody": "Create a pickup code for this prescription." },
@@ -145,7 +145,7 @@
   "booking": {
     "book": "Book a visit", "chooseDoctor": "Choose a clinician", "chooseSlot": "Choose a time",
     "noSlots": "No free times in the next two weeks. Choose another clinician.", "fee": "Fee",
-    "confirmTitle": "Book this visit?", "confirmBody": "Payment is taken by card. Use test cards only in this demo.",
+    "confirmTitle": "Book this visit?", "confirmBody": "Payment is taken by card. Use test cards only: payments run in test mode.",
     "paymentUnavailable": "Card payment is not configured in this app build, so new visits can't be booked here yet.",
     "booked": "Your visit was booked. The appointment list was refreshed from the server.",
     "unconfirmed": "The booking request was accepted, but the appointment list couldn't be reloaded. Check your appointments before booking again.",
@@ -183,7 +183,7 @@
     "unexpected": "The response could not be read safely, so it is not shown."
   },
   "consultation": {
-    "videoDeferred": "Video visits are available on the website. This app offers appointment messaging; video calling is not included in this build.",
+    "videoDeferred": "Video visits are in the MediConnect app for Windows. This app offers appointment messaging; video calling is not included in this build.",
     "openMessages": "Open messages"
   },
   "erasure": {

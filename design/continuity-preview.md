@@ -1,7 +1,7 @@
 # Appointment continuity — frontend concept
 
-Derived from the private project dossier, 9 September 2026. This is a local portfolio demonstration,
-not an operating healthcare service. The previous application and architectural prototype are retained.
+A design study of 9 September 2026 with one invented appointment. It runs locally and is not part of the
+live website. The previous application and architectural prototype are retained.
 
 ## Design rationale
 
@@ -24,7 +24,7 @@ reduced-motion preferences receive a directly navigable reading layout instead o
 - Scrolling cannot book a visit, complete a consultation or issue a clinical record.
 - Login, registration and password-reset designs validate sample inputs, disclose offline status
   before entry and clear submitted fields. They send and store nothing.
-- Original backend/auth/cloud showcase source is outside this isolated preview and remains preserved.
+- Original backend, sign-in and cloud source is outside this isolated preview and remains preserved.
 
 ## Media provenance
 

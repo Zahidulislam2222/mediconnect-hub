@@ -11,7 +11,7 @@ interface CredentialUploadProps {
   setDiplomaFile: (file: File | null) => void;
   handleDiplomaUpload: () => void;
   loading: boolean;
-  /** Demo builds only: a production build gets none, so the button is not shown. */
+  /** Development builds only: a production build gets none, so the button is not shown. */
   handleSkip?: () => void;
   /** Why the earlier document was refused. */
   refusal?: { label?: string; text: string } | null;
@@ -107,14 +107,14 @@ export const CredentialUpload: React.FC<CredentialUploadProps> = ({
 
         {onBack && <Button type="button" variant="outline" className="w-full" onClick={onBack} disabled={loading}>{credentialStatus.backToDashboard}</Button>}
 
-        {/* 🟢 Demo Mode Escape Hatch */}
+        {/* Development builds only */}
         {handleSkip && <Button 
           variant="ghost" 
           className="w-full text-muted-foreground text-xs hover:text-blue-600" 
           onClick={handleSkip}
           disabled={loading}
         >
-          Skip Verification (Demo Mode)
+          Skip Verification (Development Build)
         </Button>}
       </CardContent>
     </Card>

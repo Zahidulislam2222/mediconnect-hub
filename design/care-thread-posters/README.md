@@ -2,7 +2,7 @@
 
 `care-thread-clinic-v2.webp` and `care-thread-home-v2.webp` are still pictures of the site's own live
 illustrations. They replace the v1 files that were rendered from the retired 3D room scene; the v1
-files stay in `public/media/journey/` because other local showcases still refer to them.
+files stay in `public/media/journey/` because other local previews still refer to them.
 
 | File | Drawn from | Used by |
 |---|---|---|
