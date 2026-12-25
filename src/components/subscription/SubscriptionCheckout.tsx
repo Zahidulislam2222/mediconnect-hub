@@ -6,10 +6,11 @@
  * Auto-renewal: Clear disclosure per FTC/EU/California requirements
  */
 
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { usePaymentLifetime } from '@/hooks/use-payment-lifetime';
 import { Link } from 'react-router-dom';
 import paymentCopy from '@/content/payment';
+import membershipCopy from '@/content/membership';
 import { isRejection, refusalSentence } from '@/lib/api';
 import { doubtPayment, hasUnconfirmedPayment, planConfirmed } from '@/lib/unconfirmed-payment';
 import { cardInputProblem } from '@/lib/card-input-error';
@@ -37,7 +38,7 @@ export function SubscriptionCheckout({ planId, isOpen, onClose }: SubscriptionCh
     const stripe = useStripe();
     const elements = useElements();
     const { toast } = useToast();
-    const { refresh } = useSubscription();
+    const { refresh, paymentWentThrough, starting } = useSubscription();
 
     const [loading, setLoading] = useState(false);
     const submitting = useRef(false);
@@ -50,6 +51,10 @@ export function SubscriptionCheckout({ planId, isOpen, onClose }: SubscriptionCh
     const [consentData, setConsentData] = useState(false);
     const [consentRetention, setConsentRetention] = useState(false);
 
+    // A payment from an earlier window went through meanwhile: this window must not take a second one. The window that pays closes itself.
+    const paidElsewhere = Boolean(starting);
+    useEffect(() => { if (paidElsewhere && !submitting.current) onClose(); }, [paidElsewhere, onClose]);
+
     const plan = PLAN_DISPLAY.find(p => p.id === planId);
     if (!plan) return null;
 
@@ -60,7 +65,7 @@ export function SubscriptionCheckout({ planId, isOpen, onClose }: SubscriptionCh
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         const signal = lifetime.current.signal;
-        if (!stripe || !elements || !allConsented || submitting.current || attemptLocked.current || signal.aborted || (isEU && !consentRetention)) return;
+        if (paidElsewhere || !stripe || !elements || !allConsented || submitting.current || attemptLocked.current || signal.aborted || (isEU && !consentRetention)) return;
         if (paymentAttempt.current && paymentAttempt.current.planId !== planId) return;
         const cardElement = elements.getElement(CardElement);
         if (!cardElement) return;
@@ -92,6 +97,7 @@ export function SubscriptionCheckout({ planId, isOpen, onClose }: SubscriptionCh
             // Definite answers, also when the window was left meanwhile.
             if (declined) doubt.unpaid();
             else if (problem) doubt.notCharged();
+            else if (!error && paymentIntent?.status === 'succeeded') paymentWentThrough(planId);
             if (signal.aborted) return;
             if (problem) {
                 attemptLocked.current = false;
@@ -122,13 +128,15 @@ export function SubscriptionCheckout({ planId, isOpen, onClose }: SubscriptionCh
             const refreshed = await refresh(signal);
             if (signal.aborted) return;
             if (!refreshed) {
-                toast({ title: paymentCopy.subscriptionPendingTitle, description: paymentCopy.subscriptionPendingDescription });
+                // The payment is done and the page says so and keeps checking: nothing is left to do in this window.
+                toast({ title: membershipCopy.startingTitle.replace('{plan}', plan.name), description: membershipCopy.startingDescription });
+                onClose();
                 return;
             }
             const active = refreshed.status === 'active' && refreshed.planId === planId;
             if (active) planConfirmed(planId);
-            toast({ title: active ? paymentCopy.subscriptionActiveTitle : paymentCopy.subscriptionPendingTitle,
-                description: active ? paymentCopy.subscriptionActiveDescription : paymentCopy.subscriptionPendingDescription });
+            toast({ title: active ? paymentCopy.subscriptionActiveTitle : membershipCopy.startingTitle.replace('{plan}', plan.name),
+                description: active ? paymentCopy.subscriptionActiveDescription : membershipCopy.startingDescription });
             if (!signal.aborted) onClose();
         } catch (err: any) {
             const refused = isRejection(err) && !paymentAttempt.current;

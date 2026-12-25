@@ -28,6 +28,7 @@ import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { api, serviceMessage } from "@/lib/api";
+import { isMissing } from "@/lib/profile-bootstrap";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 
 export default function PatientRecords() {
@@ -158,7 +159,8 @@ export default function PatientRecords() {
         const [profile, documents, measurements] = await Promise.allSettled([
             api.get(`/patients/${encodeURIComponent(pid)}`),
             api.post('/ehr', { action: 'list_records', patientId: pid }, { reads: true }),
-            api.get(`/vitals?patientId=${encodeURIComponent(pid)}`),
+            // The service answers 404 when a patient has no device readings: that is an answer, not a failure.
+            api.get(`/vitals?patientId=${encodeURIComponent(pid)}`).catch(error => { if (isMissing(error)) return null; throw error; }),
         ]);
         if (!current()) return;
         const patient = profile.status === 'fulfilled' ? profile.value : null;
@@ -212,7 +214,7 @@ export default function PatientRecords() {
             .sort((a, b) => new Date(b.timeSlot).getTime() - new Date(a.timeSlot).getTime());
     }, [selectedPatientId, allAppointments]);
 
-    // --- 4. CLINICAL NOTE LOGIC (MongoDB) ---
+    // --- 4. CLINICAL NOTE LOGIC ---
     const handleSaveNote = async () => {
         if (!noteText.trim() || !selectedPatientId || !noteTitle.trim()) {
             toast({ variant: "destructive", title: "Missing Info", description: "Please provide a title and note content." });
@@ -525,12 +527,12 @@ export default function PatientRecords() {
                                         </TabsTrigger>
                                     </TabsList>
 
-                                    {/* --- TAB 1: CLINICAL NOTES (MongoDB) --- */}
+                                    {/* --- TAB 1: CLINICAL NOTES --- */}
                                     <TabsContent value="clinical-notes" className="space-y-4">
                                         <Card className="border-border/50 shadow-sm">
                                             <CardHeader className="pb-2">
                                                 <CardTitle className="text-lg">New Clinical Entry</CardTitle>
-                                                <CardDescription>Records are encrypted and stored in DocumentDB.</CardDescription>
+                                                <CardDescription>Records are encrypted when stored on our servers.</CardDescription>
                                             </CardHeader>
                                             <CardContent className="space-y-4">
                                                 {/* 🟢 NEW TITLE INPUT */}

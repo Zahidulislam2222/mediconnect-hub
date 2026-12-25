@@ -96,6 +96,16 @@ it.each(['/ehr', '/vitals', '/patients/pat-1'])('PatientRecords: says that part 
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   expect(screen.getByText(/No documents found/)).toBeInTheDocument();
 });
+it('PatientRecords: a patient without device readings (404) is not reported as a missing part of the record', async () => {
+  visits = [visit];
+  const others = mocks.get.getMockImplementation() as (path: string) => Promise<unknown>;
+  mocks.get.mockImplementation((path: string) => path.startsWith('/vitals') ? Promise.reject(new HttpResponseError('404_NOT_FOUND', 404)) : others(path));
+  show(PatientRecords, '/patient-records?patientId=pat-1');
+  await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(expect.stringContaining('/vitals')));
+  openTab(/Documents/);
+  expect(await screen.findByText(/No documents found/)).toBeInTheDocument();
+  expect(screen.queryByText(lists.patientDetails)).toBeNull();
+});
 it('PatientRecords: shows the text of a used-up daily allowance for the risk analysis', async () => {
   visits = [visit];
   show(PatientRecords, '/patient-records?patientId=pat-1');

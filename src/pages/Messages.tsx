@@ -185,7 +185,11 @@ export default function Messages() {
         } catch { return false; }
     }, []);
 
-    useEffect(() => { messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' }); }, [messages, outgoing]);
+    // Only the list scrolls: scrollIntoView would also move the page, so that on a low screen its head and the contacts leave the picture.
+    useEffect(() => {
+        const list = messagesEndRef.current?.closest('[data-radix-scroll-area-viewport]');
+        list?.scrollTo?.({ top: list.scrollHeight, behavior: 'smooth' });
+    }, [messages, outgoing]);
 
     // --- 3. LIVE UPDATES ---
     const connection = useChatConnection(userId, {
@@ -255,7 +259,8 @@ export default function Messages() {
         const date = new Date(timestamp);
         return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     };
-    const bubble = (mine: boolean) => cn("max-w-[70%] rounded-2xl px-4 py-3 text-sm shadow-sm break-words",
+    // `relative` keeps the hidden screen-reader words inside: outside they stretched the frame around the list, and the newest message scrolled out of view.
+    const bubble = (mine: boolean) => cn("relative max-w-[70%] rounded-2xl px-4 py-3 text-sm shadow-sm break-words",
         mine ? "bg-primary text-primary-foreground rounded-tr-none" : "bg-muted text-foreground rounded-tl-none");
     const waiting = outgoing.filter(item => item.payload.recipientId === selectedRecipientId);
     const nearLimit = inputMessage.length > CHAT_MESSAGE_MAX_LENGTH * 0.9;
@@ -344,7 +349,7 @@ export default function Messages() {
                             </div>
                         </div>
 
-                        <ScrollArea className="flex-1 p-4">
+                        <ScrollArea className="flex-1 min-h-0 p-4">
                             {historyState === 'loading' && (
                                 <p role="status" className="flex justify-center py-4 text-muted-foreground">
                                     <Loader2 aria-hidden="true" className="h-6 w-6 animate-spin" /><span className="sr-only">{copy.historyLoading}</span>

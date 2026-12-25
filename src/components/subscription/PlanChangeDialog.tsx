@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CardElement, useElements, useStripe } from '@stripe/react-stripe-js';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -21,7 +21,7 @@ export function PlanChangeDialog({ planId, onClose }: { planId: PlanId; onClose:
   const stripe = useStripe();
   const elements = useElements();
   const lifetime = usePaymentLifetime();
-  const { subscription, refresh } = useSubscription();
+  const { subscription, refresh, changeAccepted, starting } = useSubscription();
   // Fixed when opened: the texts must keep describing the change that was agreed to, also after the plan has changed.
   const [change] = useState(() => describePlanChange(subscription?.planId ?? 'free', planId, subscription?.cycleEnd));
   const [step, setStep] = useState<Step>('review');
@@ -32,6 +32,12 @@ export function PlanChangeDialog({ planId, onClose }: { planId: PlanId; onClose:
   const secret = useRef<string>();
   // The doubt about the request that is running, until a definite answer.
   const doubt = useRef<PaymentDoubt>();
+  // An earlier window's change was accepted meanwhile: this one must not ask for it again.
+  const acceptedElsewhere = Boolean(starting);
+  useEffect(() => { if (acceptedElsewhere && step !== 'done' && !sending.current) onClose(); }, [acceptedElsewhere, step, onClose]);
+  // The new plan started while the last message was still open.
+  const runs = Boolean(change) && subscription?.status === 'active' && subscription.planId === change?.planId;
+  useEffect(() => { if (runs && step === 'done' && change) setMessage(change.say('changed')); }, [runs, step, change]);
   if (!change) return null;
   const { say } = change;
 
@@ -76,6 +82,8 @@ export function PlanChangeDialog({ planId, onClose }: { planId: PlanId; onClose:
     const answer = await requestPlanChange(change.planId);
     if (answer.status === 'payment_required') doubt.current.notCharged(); // The saved card was not charged.
     if (answer.clientSecret) openPaymentIs(change.planId, answer.clientSecret);
+    // Also when the window was left meanwhile: the page waits for the new plan and offers no second change.
+    if (answer.status === 'processing') changeAccepted(change.planId);
     if (signal.aborted) return;
     if (answer.status === 'processing') return settle(signal);
     secret.current = answer.clientSecret;
@@ -93,6 +101,7 @@ export function PlanChangeDialog({ planId, onClose }: { planId: PlanId; onClose:
     const declined = error?.payment_intent?.status === 'requires_payment_method';
     if (declined) doubt.current.unpaid();
     else if (problem) doubt.current.notCharged();
+    else if (!error && paymentIntent?.status === 'succeeded') changeAccepted(change.planId);
     if (signal.aborted) return;
     if (problem) {
       setMessage(hasUnconfirmedPayment() ? `${problem} ${paymentCopy.earlierUnknown}` : copy.cardInvalid.replace('{reason}', problem));

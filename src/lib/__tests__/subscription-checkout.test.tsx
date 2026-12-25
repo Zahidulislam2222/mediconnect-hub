@@ -1,20 +1,22 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import membershipCopy from '@/content/membership';
 import paymentCopy from '@/content/payment';
 import { HttpResponseError } from '@/lib/api';
 import { clearAllSensitive } from '@/lib/secure-storage';
 import { hasUnconfirmedPayment } from '@/lib/unconfirmed-payment';
 import { SubscriptionCheckout } from '@/components/subscription/SubscriptionCheckout';
 
-const mocks = vi.hoisted(() => ({ create: vi.fn(), confirm: vi.fn(), status: vi.fn(), toast: vi.fn(), refresh: vi.fn() }));
+const mocks = vi.hoisted(() => ({ create: vi.fn(), confirm: vi.fn(), status: vi.fn(), toast: vi.fn(), refresh: vi.fn(), paid: vi.fn() }));
 import type * as SubscriptionNamespace from '@/lib/subscription';
 type SubscriptionModule = typeof SubscriptionNamespace;
 vi.mock('@/lib/subscription', async importOriginal => ({ ...await importOriginal<SubscriptionModule>(),
   subscriptionApi: { create: mocks.create, getStatus: mocks.status },
 }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
-vi.mock('@/context/SubscriptionContext', () => ({ useSubscription: () => ({ refresh: mocks.refresh }) }));
+const STARTING = membershipCopy.startingTitle.replace('{plan}', 'MediConnect Plus');
+vi.mock('@/context/SubscriptionContext', () => ({ useSubscription: () => ({ refresh: mocks.refresh, paymentWentThrough: mocks.paid }) }));
 vi.mock('@stripe/react-stripe-js', () => ({ CardElement: () => <p>Test payment field</p>,
   useStripe: () => ({ confirmCardPayment: mocks.confirm }), useElements: () => ({ getElement: () => ({}) }),
 }));
@@ -34,7 +36,7 @@ describe('Subscription provider status and activation', () => {
   it('does not claim activation before the server confirms entitlement', async () => {
     mocks.status.mockResolvedValue({ status: 'incomplete', planId: 'plus' });
     open(); fireEvent.click(screen.getByRole('button', { name: /Subscribe -/ }));
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Subscription activation pending' })));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: STARTING })));
   });
   it('only announces activation for the selected server-confirmed plan', async () => {
     mocks.status.mockResolvedValue({ status: 'active', planId: 'plus' });
@@ -71,7 +73,7 @@ describe('Subscription provider status and activation', () => {
     mocks.status.mockResolvedValue({ status: 'active', planId: 'plus' });
     mocks.refresh.mockResolvedValue(false);
     open(); fireEvent.click(screen.getByRole('button', { name: /Subscribe -/ }));
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Subscription activation pending' })));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: STARTING })));
     expect(mocks.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Subscription active' }));
   });
 

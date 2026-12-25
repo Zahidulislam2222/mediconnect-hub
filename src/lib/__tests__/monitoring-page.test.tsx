@@ -79,3 +79,24 @@ it.each<[string, () => Promise<unknown>, string, string, boolean]>([
     cleanup();
   }
 });
+
+it('never shows the encrypted form of a name, which the FHIR copy in a profile can hold', async () => {
+  mocks.get.mockImplementation(async (path: string) => path.startsWith('/vitals') ? { history: [] }
+    : { name: 'Readable Person', patientId: 'test-b', resource: { name: [{ text: 'phi:aes1:c2VjcmV0' }] } });
+  render(<MemoryRouter initialEntries={['/monitoring?patientId=test-b']}><LiveMonitoring /></MemoryRouter>);
+  expect((await screen.findAllByText('Readable Person')).length).toBeGreaterThan(0);
+  expect(document.body.textContent).not.toMatch(/phi:/i);
+});
+
+it.each<[string, (path: string) => unknown, string]>([
+  ['the profile of a listed patient holds only the stored form, the appointment has the readable one', path => path.startsWith('/patients/')
+    ? { patientId: 'test-c', name: 'phi:aes1:c2VjcmV0', resource: { name: [{ text: 'phi:aes1:c2VjcmV0' }] } }
+    : { existingBookings: [{ patientId: 'test-c', patientName: 'Name From Booking' }] }, 'Name From Booking'],
+  ['nowhere a readable name', path => path.startsWith('/patients/') ? { patientId: 'test-c', resource: {} }
+    : { existingBookings: [{ patientId: 'test-c', patientName: 'phi:aes1:c2VjcmV0' }] }, 'Unknown Patient'],
+])('the patient list shows no encrypted name: %s', async (_, answer, shown) => {
+  mocks.get.mockImplementation(async (path: string) => answer(path));
+  render(<MemoryRouter initialEntries={['/monitoring']}><LiveMonitoring /></MemoryRouter>);
+  expect(await screen.findByText(shown)).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/phi:/i);
+});
