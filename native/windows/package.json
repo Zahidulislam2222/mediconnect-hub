@@ -1,6 +1,6 @@
 {
   "name": "mediconnect-windows",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "Windows app around the reviewed website build. See README.md.",
