@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MediConnect",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "identifier": "com.mediconnect.desktop",
   "build": { "frontendDist": "../local/missing-run-tools-build" },
   "app": {

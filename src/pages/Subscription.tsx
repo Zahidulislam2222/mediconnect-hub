@@ -5,7 +5,7 @@
  * Includes GDPR consent, auto-renewal disclosure, and subscription management.
  */
 
-import React, { useState, useRef, useLayoutEffect } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useSignOut } from '@/hooks/use-sign-out';
 import { Elements } from '@stripe/react-stripe-js';
@@ -31,16 +31,19 @@ import membershipCopy from '@/content/membership';
 
 export default function Subscription() {
     const [stripe, setStripe] = useState<Stripe | null>(null);
-    const { subscription, isLoading, error, refresh, isSubscribed, planName } = useSubscription();
+    const { subscription, isLoading, error, refresh, isSubscribed, planName, starting, checkAgain } = useSubscription();
     const user = getUser<{ name?: string; avatar?: string }>();
     // Without a confirmed status a purchase could duplicate an existing subscription, so plan changes wait for it.
     const statusUnknown = Boolean(error);
     // Only a plan that runs, or ran until its last payment failed, is the person's plan. One whose first payment never
     // succeeded has not started, and an ended one is over: both can be bought.
     const status = subscription?.status;
-    const unpaid = status === 'incomplete';
-    const pastDue = status === 'past_due';
-    const currentPlanId = !subscription ? undefined : unpaid || status === 'cancelled' ? 'free' : subscription.planId;
+    // Paid a moment ago and not confirmed yet: the plan is starting, not unpaid.
+    const waitingFor = starting?.planId;
+    const unpaid = status === 'incomplete' && !waitingFor;
+    // While a first payment is awaited, a failed payment can be the old one. A member's plan change starts from a paid plan, so there it is new.
+    const pastDue = status === 'past_due' && (!waitingFor || Boolean(starting?.change));
+    const currentPlanId = !subscription ? undefined : status === 'incomplete' || status === 'cancelled' ? 'free' : subscription.planId;
     const changeBlocked = planChangeBlocked(subscription);
     const { toast } = useToast();
     // Decided when a plan is chosen: a member changes the running plan, anyone else buys one.
@@ -52,6 +55,17 @@ export default function Subscription() {
     const selecting = useRef<AbortSignal | null>(null);
     const managing = useRef<AbortSignal | null>(null);
     const lifetime = usePaymentLifetime();
+    // The plan started while the person was waiting on this page: say so. An open payment window says it itself.
+    const notice = useRef<HTMLDivElement>(null);
+    const waited = useRef(false);
+    const running = isSubscribed && !waitingFor;
+    useEffect(() => {
+        if (waitingFor) waited.current = selectedPlan === null;
+        else if (waited.current) {
+            waited.current = false;
+            if (running) toast({ title: paymentCopy.subscriptionActiveTitle, description: paymentCopy.subscriptionActiveDescription });
+        }
+    }, [waitingFor, selectedPlan, running, toast]);
     const { key } = useLocation();
     useLayoutEffect(() => {
         const signal = lifetime.current.signal;
@@ -70,7 +84,7 @@ export default function Subscription() {
 
     const handleSelectPlan = async (planId: string) => {
         const signal = lifetime.current.signal;
-        if (statusUnknown || changeBlocked || selecting.current || managing.current || selectedPlan || signal.aborted) return;
+        if (statusUnknown || waitingFor || changeBlocked || selecting.current || managing.current || selectedPlan || signal.aborted) return;
         if (planId === 'free') { setSelectedPlan('free'); return; }
         selecting.current = signal;
         setSelectionLoading(true);
@@ -152,7 +166,7 @@ export default function Subscription() {
             onLogout={handleLogout}
         >
         {/* An open payment window stays: opened afresh it would forget what was sent and offer to pay again. */}
-        {isLoading && !selectedPlan ? (
+        {isLoading && !selectedPlan && !waitingFor ? (
             <div className="flex items-center justify-center min-h-[60vh]">
                 <Loader2 className="h-8 w-8 animate-spin text-primary" />
             </div>
@@ -169,7 +183,7 @@ export default function Subscription() {
                 </p>
             </div>
 
-            {statusUnknown && (
+            {statusUnknown && !waitingFor && (
                 <Card role="alert" className="rounded-2xl border-destructive/30 bg-destructive/5">
                     <CardContent className="p-4 sm:p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                         <div className="flex items-start gap-3">
@@ -235,6 +249,19 @@ export default function Subscription() {
                 </Card>
             )}
 
+            {waitingFor && (
+                <Card ref={notice} tabIndex={-1} role="status" className="rounded-2xl border-primary/30 bg-primary/5">
+                    <CardContent className="p-4 sm:p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                        <div>
+                        <p className="font-display font-semibold text-foreground">{(starting?.change ? membershipCopy.changingTitle : membershipCopy.startingTitle).replace('{plan}', PLAN_DISPLAY.find(plan => plan.id === waitingFor)?.name ?? planName)}</p>
+                        <p className="text-sm text-muted-foreground">{starting?.change ? (starting.slow ? membershipCopy.changingSlowDescription : membershipCopy.changingDescription)
+                            : starting?.slow ? membershipCopy.startingSlowDescription : membershipCopy.startingDescription}</p>
+                        </div>
+                        {starting?.slow && <Button variant="outline" size="sm" className="rounded-xl" onClick={() => { notice.current?.focus(); checkAgain(); }}>{membershipCopy.checkAgain}</Button>}
+                    </CardContent>
+                </Card>
+            )}
+
             {(unpaid || pastDue) && (
                 <Card role="status" className="rounded-2xl border-destructive/30 bg-destructive/5">
                     <CardContent className="p-4 sm:p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -258,7 +285,7 @@ export default function Subscription() {
                         unpaid={unpaid && plan.id === subscription?.planId}
                         changeBlocked={changeBlocked !== null}
                         onSelect={handleSelectPlan}
-                        isLoading={statusUnknown || selectionLoading || cancelLoading || portalLoading || selectedPlan !== null}
+                        isLoading={statusUnknown || Boolean(waitingFor) || selectionLoading || cancelLoading || portalLoading || selectedPlan !== null}
                     />
                 ))}
             </div>

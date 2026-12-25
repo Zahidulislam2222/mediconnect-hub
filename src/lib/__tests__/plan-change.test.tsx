@@ -11,7 +11,7 @@ import { clearAllSensitive } from '@/lib/secure-storage';
 import { hasUnconfirmedPayment } from '@/lib/unconfirmed-payment';
 import { describePlanChange, planChangeContent as copy } from '@/lib/plan-change';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), confirm: vi.fn(), refresh: vi.fn(), subscription: {} as Record<string, unknown> }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), confirm: vi.fn(), refresh: vi.fn(), accepted: vi.fn(), subscription: {} as Record<string, unknown> }));
 vi.mock('aws-amplify/auth', () => ({ signOut: vi.fn() }));
 vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof ApiModule>(), api: { get: mocks.get, post: mocks.post } }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
@@ -19,7 +19,7 @@ vi.mock('@/lib/payment-client', () => ({ getPaymentClient: async () => ({}) }));
 vi.mock('@stripe/react-stripe-js', () => ({ CardElement: () => <p>Card field</p>, Elements: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   useStripe: () => ({ confirmCardPayment: mocks.confirm }), useElements: () => ({ getElement: () => ({}) }) }));
 vi.mock('@/components/layout/DashboardLayout', () => ({ DashboardLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
-vi.mock('@/context/SubscriptionContext', () => ({ useSubscription: () => ({ isLoading: false, error: null, refresh: mocks.refresh, discountPercent: 0,
+vi.mock('@/context/SubscriptionContext', () => ({ useSubscription: () => ({ isLoading: false, error: null, refresh: mocks.refresh, changeAccepted: mocks.accepted, discountPercent: 0,
   subscription: mocks.subscription, isSubscribed: mocks.subscription.status === 'active', planName: 'MediConnect Plus' }) }));
 
 const CYCLE_END = '2027-01-20T12:00:00.000Z';
@@ -77,6 +77,7 @@ it('lets the person pay with another card when the saved one fails', async () =>
   expect(await screen.findByText(change.say('requested'))).toBeInTheDocument();
   expect(mocks.post).toHaveBeenCalledTimes(1);
   expect(mocks.confirm.mock.calls.map(call => call[0])).toEqual(['test_intent_secret', 'test_intent_secret']);
+  expect(mocks.accepted.mock.calls).toEqual([['premium']]);
 });
 it('continues the same change after the window was closed at the card step', async () => {
   mocks.post.mockResolvedValueOnce({ status: 'payment_required', requestedPlanId: 'premium', clientSecret: 'test_first_secret' })

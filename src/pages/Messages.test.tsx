@@ -330,7 +330,7 @@ describe('history and live updates', () => {
     await act(async () => socket.all[0].onopen?.());
     expect(await within(log()).findByText('Missed line')).toBeVisible(); expect(screen.getByText(copy.connectionLive)).toBeVisible();
     // From then on the service is asked from its own time on, and an answer without news leaves the list as it is.
-    const scroll = vi.fn(); Element.prototype.scrollIntoView = scroll; await act(async () => socket.all[0].onopen?.());
+    const scroll = vi.fn(); Element.prototype.scrollTo = scroll; await act(async () => socket.all[0].onopen?.());
     expect(mocks.get.mock.calls.at(-1)![0]).toBe(`/chat/history?recipientId=doctor-a&since=${encodeURIComponent('2026-12-24T10:00:05Z')}`);
     expect(within(log()).getAllByText('Missed line')).toHaveLength(1); expect(scroll).not.toHaveBeenCalled();
   });

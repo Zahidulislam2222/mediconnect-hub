@@ -1,4 +1,5 @@
 import { errorName } from "@/lib/error-name";
+import { readableText } from "@/lib/readable-text";
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useRequestedPatient } from "@/lib/patient-selection";
@@ -53,6 +54,9 @@ interface PatientProfile {
 }
 
 // --- HELPER: Smart Initials ---
+/** The first readable name. The FHIR copy inside a profile can still hold the stored, encrypted form. */
+const shownName = (...names: unknown[]) => names.map(name => readableText(name, { protected: "", missing: "" })).find(Boolean) ?? "Unknown Patient";
+
 const getInitials = (name: string) => {
     if (!name) return "PT";
     const parts = name.split(" ");
@@ -123,7 +127,7 @@ export default function LiveMonitoring() {
                         if (appt.patientId && !uniquePatientsMap.has(appt.patientId)) {
                             uniquePatientsMap.set(appt.patientId, {
                                 id: appt.patientId,
-                                name: appt.patientName || "Unknown Patient",
+                                name: shownName(appt.patientName),
                                 avatar: appt.patientAvatar || null, // 🟢 Capture the avatar key
                                 status: "Offline",
                                 lastVitals: "Waiting..."
@@ -149,7 +153,7 @@ export default function LiveMonitoring() {
                                 if (uniquePatientsMap.has(pid)) {
                                     const existing = uniquePatientsMap.get(pid);
                                     // 🟢 Map Name and Avatar from real Profile
-                                    const realName = profileData.resource?.name?.[0]?.text || profileData.name || existing.name;
+                                    const realName = shownName(profileData.name, profileData.resource?.name?.[0]?.text, existing.name);
                                     existing.name = realName;
                                     existing.avatar = profileData.avatar;
                                     uniquePatientsMap.set(pid, existing);
@@ -277,7 +281,7 @@ useEffect(() => {
                 const pInfo = pData.Item || pData;
                 setPatient({
                     // 🟢 Prioritize FHIR path for clinical professional standard
-                    name: pInfo.resource?.name?.[0]?.text || pInfo.name || "Unknown Patient",
+                    name: shownName(pInfo.name, pInfo.resource?.name?.[0]?.text),
                     id: patientId,
                     avatar: pInfo.avatar || null,
                     age: pInfo.resource?.birthDate ?

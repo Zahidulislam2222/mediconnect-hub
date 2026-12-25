@@ -47,3 +47,31 @@ test('without push the page does not promise live messages, and opens no connect
   await expect(page.getByText(copy.connectionLive, { exact: true })).toHaveCount(0);
   expect(sockets).toHaveLength(0);
 });
+
+// Found live on 2026-12-25: hidden screen-reader words stretched the frame around the list, so the page scrolled the frame too and
+// the newest message left the picture. toBeVisible() does not notice that; toBeInViewport() does.
+test('the newest message stays in the picture in a long conversation', async ({ page }) => {
+  const { sockets } = await openChat(page, true);
+  for (let i = 1; i <= 14; i++) {
+    announce(sockets[0], person.doctor.id, `Line ${i} of a long conversation`);
+    await expect(page.getByText(`Line ${i} of a long conversation`).first()).toBeAttached();
+  }
+  const newest = page.getByText('Line 14 of a long conversation').first();
+  await expect(newest).toBeInViewport({ ratio: 1 });
+  await page.waitForTimeout(800); // the smooth scrolling has ended
+  await expect(newest).toBeInViewport({ ratio: 1 });
+});
+
+test('new messages move only the list, not the page, on a low screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 560 });
+  const { sockets } = await openChat(page, true);
+  const tops = () => page.evaluate(() => [...document.querySelectorAll('html, body, main, div')]
+    .filter(e => !e.closest('[data-radix-scroll-area-viewport]')).map(e => e.scrollTop).filter(top => top > 0));
+  await page.evaluate(() => { for (const e of document.querySelectorAll('html, body, main, div')) if (!e.closest('[data-radix-scroll-area-viewport]')) e.scrollTop = 0; });
+  for (let i = 1; i <= 14; i++) {
+    announce(sockets[0], person.doctor.id, `Line ${i} of a long conversation`);
+    await expect(page.getByText(`Line ${i} of a long conversation`).first()).toBeAttached();
+  }
+  await page.waitForTimeout(800); // a smooth scroll would have ended
+  expect(await tops()).toEqual([]);
+});
